@@ -1,0 +1,555 @@
+import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import {
+  createSampleCongVan,
+  createSampleQuyetDinh,
+  type DocModel,
+} from '@/shared/docmodel/schema';
+import { SYSTEM_PROFILES, type StyleProfile } from '@/shared/profiles/vn-profiles';
+import {
+  createDefaultAiProviders,
+  createDefaultStorageProviders,
+  type UserAiProvider,
+  type UserStorageProvider,
+} from '@/shared/providers/catalog';
+
+export interface StoredDoc {
+  id: string;
+  title: string;
+  profileId: string;
+  model: DocModel;
+  version: number;
+  updatedAt: string;
+  versions?: Array<{ version: number; savedAt: string; note: string; model: DocModel }>;
+}
+
+export interface LibraryFileRecord {
+  id: string;
+  root: 'input' | 'output';
+  folder: string;
+  name: string;
+  mime: string;
+  size: number;
+  format: string;
+  blob: Blob;
+  createdAt: string;
+  deletedAt?: string | null;
+}
+
+export interface JobRecord {
+  id: string;
+  opId: string;
+  label: string;
+  runtime: 'browser' | 'server';
+  status: 'running' | 'completed' | 'failed' | 'cancelled';
+  progress: number;
+  inputSummary: string;
+  outputSummary?: string;
+  artifactFileId?: string;
+  error?: string;
+  createdAt: string;
+  finishedAt?: string;
+}
+
+export interface AppNotification {
+  id: string;
+  title: string;
+  body: string;
+  category: 'job' | 'style' | 'offline' | 'reminder' | 'system';
+  read: boolean;
+  targetView?: string;
+  createdAt: string;
+}
+
+export interface NotificationSettings {
+  enabled: boolean;
+  onJobComplete: boolean;
+  onStyleIssues: boolean;
+  onOfflineChange: boolean;
+  autoReminderMinutes: number; // 0 = off
+}
+
+export interface LocalAiConfig {
+  id: string;
+  name: string;
+  mode: 'server-gemini' | 'local-ollama';
+  baseUrl: string;
+  model: string;
+  isDefault: boolean;
+}
+
+interface TmDocumentSchema extends DBSchema {
+  docs: { key: string; value: StoredDoc; indexes: { 'by-updated': string } };
+  files: { key: string; value: LibraryFileRecord; indexes: { 'by-root': string } };
+  jobs: { key: string; value: JobRecord; indexes: { 'by-created': string } };
+  profiles: { key: string; value: StyleProfile };
+  notifications: { key: string; value: AppNotification; indexes: { 'by-created': string } };
+  kv: { key: string; value: { key: string; value: unknown; expiresAt?: number } };
+}
+
+const DB_NAME = 'tm-document-db';
+const DB_VERSION = 1;
+
+// Fast in-memory L1 cache for instant data access
+const memoryCache = new Map<string, { data: unknown; ts: number }>();
+let cacheHits = 0;
+let cacheMisses = 0;
+
+export function getMemoryCacheMetrics() {
+  return {
+    entries: memoryCache.size,
+    hits: cacheHits,
+    misses: cacheMisses,
+    hitRate:
+      cacheHits + cacheMisses > 0
+        ? Math.round((cacheHits / (cacheHits + cacheMisses)) * 100)
+        : 100,
+  };
+}
+
+export function invalidateMemoryCache(prefix?: string) {
+  if (!prefix) {
+    memoryCache.clear();
+    return;
+  }
+  for (const k of memoryCache.keys()) {
+    if (k.startsWith(prefix)) memoryCache.delete(k);
+  }
+}
+
+let dbPromise: Promise<IDBPDatabase<TmDocumentSchema>> | null = null;
+
+async function getDb(): Promise<IDBPDatabase<TmDocumentSchema>> {
+  if (typeof window === 'undefined') {
+    throw new Error('IndexedDB chỉ khả dụng trên trình duyệt.');
+  }
+  if (!dbPromise) {
+    dbPromise = openDB<TmDocumentSchema>(DB_NAME, DB_VERSION, {
+      upgrade(db) {
+        if (!db.objectStoreNames.contains('docs')) {
+          const s = db.createObjectStore('docs', { keyPath: 'id' });
+          s.createIndex('by-updated', 'updatedAt');
+        }
+        if (!db.objectStoreNames.contains('files')) {
+          const s = db.createObjectStore('files', { keyPath: 'id' });
+          s.createIndex('by-root', 'root');
+        }
+        if (!db.objectStoreNames.contains('jobs')) {
+          const s = db.createObjectStore('jobs', { keyPath: 'id' });
+          s.createIndex('by-created', 'createdAt');
+        }
+        if (!db.objectStoreNames.contains('profiles')) {
+          db.createObjectStore('profiles', { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains('notifications')) {
+          const s = db.createObjectStore('notifications', { keyPath: 'id' });
+          s.createIndex('by-created', 'createdAt');
+        }
+        if (!db.objectStoreNames.contains('kv')) {
+          db.createObjectStore('kv', { keyPath: 'key' });
+        }
+      },
+    });
+  }
+  return dbPromise;
+}
+
+export async function ensureSeededData(): Promise<void> {
+  const db = await getDb();
+  const seeded = await db.get('kv', 'seeded_v1');
+  if (seeded) return;
+
+  // Seed system style profiles
+  for (const prof of SYSTEM_PROFILES) {
+    await db.put('profiles', prof);
+  }
+
+  // Seed sample Vietnamese administrative documents
+  const congVan = createSampleCongVan();
+  const quyetDinh = createSampleQuyetDinh();
+
+  await db.put('docs', {
+    id: 'doc-cong-van-01',
+    title: congVan.meta.title || 'Công văn mẫu',
+    profileId: 'vn-nd30-2020',
+    model: congVan,
+    version: 1,
+    updatedAt: new Date().toISOString(),
+    versions: [
+      { version: 1, savedAt: new Date().toISOString(), note: 'Bản khởi tạo mẫu', model: congVan },
+    ],
+  });
+
+  await db.put('docs', {
+    id: 'doc-quyet-dinh-02',
+    title: quyetDinh.meta.title || 'Quyết định mẫu',
+    profileId: 'vn-nd30-2020',
+    model: quyetDinh,
+    version: 1,
+    updatedAt: new Date(Date.now() - 3600_000).toISOString(),
+    versions: [
+      {
+        version: 1,
+        savedAt: new Date(Date.now() - 3600_000).toISOString(),
+        note: 'Bản mẫu chuẩn NĐ 30/2020',
+        model: quyetDinh,
+      },
+    ],
+  });
+
+  // Seed a sample notification
+  await db.put('notifications', {
+    id: 'notif-welcome',
+    title: 'tm-document đã sẵn sàng ngoại tuyến',
+    body: 'Bộ nhớ đệm IndexedDB và 3 bộ quy chuẩn thể thức VN đã được đồng bộ cục bộ trên thiết bị của bạn.',
+    category: 'system',
+    read: false,
+    targetView: 'editor',
+    createdAt: new Date().toISOString(),
+  });
+
+  // Seed default notification settings
+  await db.put('kv', {
+    key: 'notification_settings',
+    value: {
+      enabled: true,
+      onJobComplete: true,
+      onStyleIssues: true,
+      onOfflineChange: true,
+      autoReminderMinutes: 0,
+    } satisfies NotificationSettings,
+  });
+
+  // Seed default AI connections (no secrets stored!)
+  await db.put('kv', {
+    key: 'ai_connections',
+    value: [
+      {
+        id: 'gemini-server',
+        name: 'Gemini AI (Máy chủ ứng dụng)',
+        mode: 'server-gemini',
+        baseUrl: '/api/v1/ai/tasks',
+        model: 'gemini-4-hydrogen',
+        isDefault: true,
+      },
+      {
+        id: 'local-ollama',
+        name: 'Ollama Cục Bộ (Trình duyệt)',
+        mode: 'local-ollama',
+        baseUrl: 'http://localhost:11434',
+        model: 'qwen2.5:7b',
+        isDefault: false,
+      },
+    ] satisfies LocalAiConfig[],
+  });
+
+  await db.put('kv', { key: 'seeded_v1', value: true });
+}
+
+// --- Docs Repository ---
+export async function listDocs(): Promise<StoredDoc[]> {
+  const cached = memoryCache.get('docs:all');
+  if (cached && Date.now() - cached.ts < 5000) {
+    cacheHits++;
+    return cached.data as StoredDoc[];
+  }
+  cacheMisses++;
+  const db = await getDb();
+  const items = await db.getAll('docs');
+  items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  memoryCache.set('docs:all', { data: items, ts: Date.now() });
+  return items;
+}
+
+export async function saveDoc(doc: StoredDoc, snapshotNote?: string): Promise<StoredDoc> {
+  const db = await getDb();
+  const existing = await db.get('docs', doc.id);
+  const nextVersion = existing ? existing.version + 1 : doc.version || 1;
+  const now = new Date().toISOString();
+  const versions = [...(existing?.versions || doc.versions || [])];
+  if (snapshotNote || !existing) {
+    versions.unshift({
+      version: nextVersion,
+      savedAt: now,
+      note: snapshotNote || 'Lưu tự động',
+      model: structuredClone(doc.model),
+    });
+  }
+  const updated: StoredDoc = {
+    ...doc,
+    version: nextVersion,
+    updatedAt: now,
+    versions: versions.slice(0, 15),
+  };
+  await db.put('docs', updated);
+  invalidateMemoryCache('docs:');
+  return updated;
+}
+
+export async function deleteDoc(id: string): Promise<void> {
+  const db = await getDb();
+  await db.delete('docs', id);
+  invalidateMemoryCache('docs:');
+}
+
+// --- Profiles Repository ---
+export async function listProfiles(): Promise<StyleProfile[]> {
+  const cached = memoryCache.get('profiles:all');
+  if (cached && Date.now() - cached.ts < 10_000) {
+    cacheHits++;
+    return cached.data as StyleProfile[];
+  }
+  cacheMisses++;
+  const db = await getDb();
+  const items = await db.getAll('profiles');
+  const result = items.length > 0 ? items : SYSTEM_PROFILES;
+  memoryCache.set('profiles:all', { data: result, ts: Date.now() });
+  return result;
+}
+
+export async function saveProfile(profile: StyleProfile): Promise<void> {
+  const db = await getDb();
+  await db.put('profiles', profile);
+  invalidateMemoryCache('profiles:');
+}
+
+export async function deleteProfile(id: string): Promise<void> {
+  const db = await getDb();
+  await db.delete('profiles', id);
+  invalidateMemoryCache('profiles:');
+}
+
+// --- Library Files Repository ---
+export async function listLibraryFiles(includeDeleted = false): Promise<LibraryFileRecord[]> {
+  const db = await getDb();
+  const all = await db.getAll('files');
+  return all
+    .filter((f) => (includeDeleted ? true : !f.deletedAt))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export async function saveLibraryFile(record: Omit<LibraryFileRecord, 'id' | 'createdAt'>): Promise<LibraryFileRecord> {
+  const db = await getDb();
+  const full: LibraryFileRecord = {
+    ...record,
+    id: `file-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    createdAt: new Date().toISOString(),
+    deletedAt: null,
+  };
+  await db.put('files', full);
+  return full;
+}
+
+export async function softDeleteLibraryFile(id: string): Promise<void> {
+  const db = await getDb();
+  const rec = await db.get('files', id);
+  if (!rec) return;
+  await db.put('files', { ...rec, deletedAt: new Date().toISOString() });
+}
+
+export async function restoreLibraryFile(id: string): Promise<void> {
+  const db = await getDb();
+  const rec = await db.get('files', id);
+  if (!rec) return;
+  await db.put('files', { ...rec, deletedAt: null });
+}
+
+export async function purgeLibraryFile(id: string): Promise<void> {
+  const db = await getDb();
+  await db.delete('files', id);
+}
+
+// --- Jobs Repository ---
+export async function listJobs(): Promise<JobRecord[]> {
+  const db = await getDb();
+  const items = await db.getAll('jobs');
+  return items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export async function saveJob(job: JobRecord): Promise<void> {
+  const db = await getDb();
+  await db.put('jobs', job);
+}
+
+export async function clearJobs(): Promise<void> {
+  const db = await getDb();
+  await db.clear('jobs');
+}
+
+// --- Notifications Repository ---
+export async function listNotifications(): Promise<AppNotification[]> {
+  const db = await getDb();
+  const items = await db.getAll('notifications');
+  return items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export async function addNotificationRecord(
+  notif: Omit<AppNotification, 'id' | 'createdAt' | 'read'>
+): Promise<AppNotification> {
+  const db = await getDb();
+  const full: AppNotification = {
+    ...notif,
+    id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    read: false,
+    createdAt: new Date().toISOString(),
+  };
+  await db.put('notifications', full);
+  return full;
+}
+
+export async function markAllNotificationsRead(): Promise<void> {
+  const db = await getDb();
+  const all = await db.getAll('notifications');
+  for (const n of all) {
+    if (!n.read) await db.put('notifications', { ...n, read: true });
+  }
+}
+
+export async function clearNotifications(): Promise<void> {
+  const db = await getDb();
+  await db.clear('notifications');
+}
+
+// --- Settings / KV ---
+export async function getKvValue<T>(key: string, fallback: T): Promise<T> {
+  const cached = memoryCache.get(`kv:${key}`);
+  if (cached && Date.now() - cached.ts < 10_000) {
+    cacheHits++;
+    return cached.data as T;
+  }
+  cacheMisses++;
+  const db = await getDb();
+  const rec = await db.get('kv', key);
+  const val = rec ? (rec.value as T) : fallback;
+  memoryCache.set(`kv:${key}`, { data: val, ts: Date.now() });
+  return val;
+}
+
+export async function setKvValue<T>(key: string, value: T): Promise<void> {
+  const db = await getDb();
+  await db.put('kv', { key, value });
+  memoryCache.set(`kv:${key}`, { data: value, ts: Date.now() });
+}
+
+export async function getStorageQuotaEstimate(): Promise<{ usedBytes: number; quotaBytes: number }> {
+  if (typeof navigator !== 'undefined' && navigator.storage && navigator.storage.estimate) {
+    const est = await navigator.storage.estimate();
+    return { usedBytes: est.usage || 0, quotaBytes: est.quota || 0 };
+  }
+  return { usedBytes: 0, quotaBytes: 0 };
+}
+
+export async function wipeAllLocalData(): Promise<void> {
+  const db = await getDb();
+  await Promise.all([
+    db.clear('docs'),
+    db.clear('files'),
+    db.clear('jobs'),
+    db.clear('notifications'),
+    db.clear('kv'),
+  ]);
+  invalidateMemoryCache();
+  await ensureSeededData();
+}
+
+// --- Multi-Provider AI Repository (metadata only; secrets never stored here) ---
+const AI_PROVIDERS_KEY = 'ai_providers_v2';
+const STORAGE_PROVIDERS_KEY = 'storage_providers_v2';
+
+export async function listAiProviders(): Promise<UserAiProvider[]> {
+  const existing = await getKvValue<UserAiProvider[] | null>(AI_PROVIDERS_KEY, null);
+  if (existing && Array.isArray(existing) && existing.length > 0) {
+    return existing;
+  }
+  const seeded = createDefaultAiProviders();
+  await setKvValue(AI_PROVIDERS_KEY, seeded);
+  return seeded;
+}
+
+export async function saveAiProvider(provider: UserAiProvider): Promise<UserAiProvider[]> {
+  const list = await listAiProviders();
+  const idx = list.findIndex((p) => p.id === provider.id);
+  const now = new Date().toISOString();
+  let next: UserAiProvider[];
+  if (idx >= 0) {
+    next = list.map((p) => (p.id === provider.id ? { ...provider, updatedAt: now } : p));
+  } else {
+    next = [...list, { ...provider, createdAt: provider.createdAt || now, updatedAt: now }];
+  }
+  if (provider.isDefault) {
+    next = next.map((p) => ({ ...p, isDefault: p.id === provider.id }));
+  } else if (!next.some((p) => p.isDefault) && next.length > 0) {
+    next[0] = { ...next[0], isDefault: true };
+  }
+  await setKvValue(AI_PROVIDERS_KEY, next);
+  return next;
+}
+
+export async function deleteAiProvider(id: string): Promise<UserAiProvider[]> {
+  const list = await listAiProviders();
+  let next = list.filter((p) => p.id !== id);
+  if (next.length === 0) {
+    next = createDefaultAiProviders();
+  } else if (!next.some((p) => p.isDefault)) {
+    next[0] = { ...next[0], isDefault: true };
+  }
+  await setKvValue(AI_PROVIDERS_KEY, next);
+  return next;
+}
+
+export async function setDefaultAiProvider(id: string): Promise<UserAiProvider[]> {
+  const list = await listAiProviders();
+  const next = list.map((p) => ({ ...p, isDefault: p.id === id }));
+  await setKvValue(AI_PROVIDERS_KEY, next);
+  return next;
+}
+
+// --- Multi-Provider Storage Repository (metadata only; secrets never stored here) ---
+export async function listStorageProviders(): Promise<UserStorageProvider[]> {
+  const existing = await getKvValue<UserStorageProvider[] | null>(STORAGE_PROVIDERS_KEY, null);
+  if (existing && Array.isArray(existing) && existing.length > 0) {
+    return existing;
+  }
+  const seeded = createDefaultStorageProviders();
+  await setKvValue(STORAGE_PROVIDERS_KEY, seeded);
+  return seeded;
+}
+
+export async function saveStorageProvider(
+  storage: UserStorageProvider
+): Promise<UserStorageProvider[]> {
+  const list = await listStorageProviders();
+  const idx = list.findIndex((s) => s.id === storage.id);
+  const now = new Date().toISOString();
+  let next: UserStorageProvider[];
+  if (idx >= 0) {
+    next = list.map((s) => (s.id === storage.id ? { ...storage, updatedAt: now } : s));
+  } else {
+    next = [...list, { ...storage, createdAt: storage.createdAt || now, updatedAt: now }];
+  }
+  if (storage.isDefault) {
+    next = next.map((s) => ({ ...s, isDefault: s.id === storage.id }));
+  } else if (!next.some((s) => s.isDefault) && next.length > 0) {
+    next[0] = { ...next[0], isDefault: true };
+  }
+  await setKvValue(STORAGE_PROVIDERS_KEY, next);
+  return next;
+}
+
+export async function deleteStorageProvider(id: string): Promise<UserStorageProvider[]> {
+  const list = await listStorageProviders();
+  let next = list.filter((s) => s.id !== id);
+  if (next.length === 0) {
+    next = createDefaultStorageProviders();
+  } else if (!next.some((s) => s.isDefault)) {
+    next[0] = { ...next[0], isDefault: true };
+  }
+  await setKvValue(STORAGE_PROVIDERS_KEY, next);
+  return next;
+}
+
+export async function setDefaultStorageProvider(id: string): Promise<UserStorageProvider[]> {
+  const list = await listStorageProviders();
+  const next = list.map((s) => ({ ...s, isDefault: s.id === id }));
+  await setKvValue(STORAGE_PROVIDERS_KEY, next);
+  return next;
+}

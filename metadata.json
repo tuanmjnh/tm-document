@@ -1,0 +1,6 @@
+{
+  "name": "tm-document",
+  "description": "Studio xử lý văn bản, thể thức hành chính Việt Nam, công cụ PDF/Ảnh/Excel và AI trợ lý văn thư — hoạt động mượt mà ngoại tuyến với PWA.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

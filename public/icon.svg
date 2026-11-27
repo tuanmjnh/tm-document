@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="tm-bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="tm-accent" x1="288" y1="96" x2="392" y2="200" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#tm-bg)"/>
+  <rect x="16" y="16" width="480" height="480" rx="98" stroke="#334155" stroke-opacity="0.55" stroke-width="4"/>
+  <!-- Folded Document Sheet -->
+  <path d="M132 96C132 82.745 142.745 72 156 72H292L388 168V416C388 429.255 377.255 440 364 440H156C142.745 440 132 429.255 132 416V96Z" fill="#F8FAFC"/>
+  <!-- Folded Corner -->
+  <path d="M292 72L388 168H316C302.745 168 292 157.255 292 144V72Z" fill="url(#tm-accent)"/>
+  <!-- Administrative Header Lines (Two-Column VN Standard Motif) -->
+  <rect x="168" y="120" width="76" height="12" rx="6" fill="#0F172A"/>
+  <rect x="168" y="144" width="52" height="8" rx="4" fill="#64748B"/>
+  <!-- Body Content Lines -->
+  <rect x="168" y="212" width="176" height="14" rx="7" fill="#1E293B"/>
+  <rect x="168" y="246" width="152" height="12" rx="6" fill="#94A3B8"/>
+  <rect x="168" y="276" width="168" height="12" rx="6" fill="#94A3B8"/>
+  <rect x="168" y="306" width="118" height="12" rx="6" fill="#CBD5E1"/>
+  <!-- TM Seal Mark -->
+  <rect x="168" y="352" width="102" height="44" rx="10" fill="#1D4ED8"/>
+  <path d="M188 364H214V371H205V386H197V371H188V364ZM220 364H228L235 376L242 364H250V386H243V374L237 384H233L227 374V386H220V364Z" fill="#FFFFFF"/>
+  <!-- Verification Check Accent -->
+  <circle cx="332" cy="374" r="22" fill="#0F172A"/>
+  <path d="M322 374L329 381L343 367" stroke="#38BDF8" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
