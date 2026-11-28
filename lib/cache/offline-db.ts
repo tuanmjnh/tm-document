@@ -199,7 +199,7 @@ export async function ensureSeededData(): Promise<void> {
   // Seed a sample notification
   await db.put('notifications', {
     id: 'notif-welcome',
-    title: 'tm-document đã sẵn sàng ngoại tuyến',
+    title: 'TM Document đã sẵn sàng ngoại tuyến',
     body: 'Bộ nhớ đệm IndexedDB và 3 bộ quy chuẩn thể thức VN đã được đồng bộ cục bộ trên thiết bị của bạn.',
     category: 'system',
     read: false,

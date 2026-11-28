@@ -22,7 +22,8 @@ import {
   type LibraryFileRecord,
 } from '@/lib/cache/offline-db';
 import { useI18n } from '@/lib/i18n/I18nProvider';
-import { DropdownActions, Modal } from '@/components/ui/Overlays';
+import { ConfirmModal, DropdownActions, Modal } from '@/components/ui/Overlays';
+import { TextInput } from '@/components/ui/FormControls';
 
 interface LibraryActivityViewProps {
   files: LibraryFileRecord[];
@@ -97,7 +98,7 @@ export function LibraryActivityView({
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">
+          <h1 className="text-sm sm:text-base font-medium text-slate-900 dark:text-slate-100">
             {t.library.title}
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -109,7 +110,7 @@ export function LibraryActivityView({
           <button
             type="button"
             onClick={() => setSection('files')}
-            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+            className={`rounded-lg px-3 py-1.5 text-xs font-normal transition-colors ${
               section === 'files'
                 ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                 : 'text-slate-600 dark:text-slate-400'
@@ -120,7 +121,7 @@ export function LibraryActivityView({
           <button
             type="button"
             onClick={() => setSection('jobs')}
-            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+            className={`rounded-lg px-3 py-1.5 text-xs font-normal transition-colors ${
               section === 'jobs'
                 ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                 : 'text-slate-600 dark:text-slate-400'
@@ -147,7 +148,7 @@ export function LibraryActivityView({
                   key={r.id}
                   type="button"
                   onClick={() => setRootFilter(r.id)}
-                  className={`rounded-lg px-3 py-1 text-xs font-medium transition-colors ${
+                  className={`rounded-lg px-3 py-1 text-xs font-normal transition-colors ${
                     rootFilter === r.id
                       ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                       : 'text-slate-600 dark:text-slate-400'
@@ -158,16 +159,15 @@ export function LibraryActivityView({
               ))}
             </div>
 
-            <div className="relative w-full sm:w-64">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              <input
-                type="search"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={t.library.searchPlaceholder}
-                className="w-full rounded-xl border border-slate-200/80 dark:border-slate-700/80 bg-white/80 dark:bg-slate-900/80 py-2 pl-9 pr-3 text-xs text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
-              />
-            </div>
+            <TextInput
+              type="search"
+              value={query}
+              maxLength={80}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t.library.searchPlaceholder}
+              leftIcon={<Search className="h-3.5 w-3.5" />}
+              containerClassName="w-full sm:w-68"
+            />
           </div>
 
           <div className="glass-surface rounded-2xl overflow-hidden">
@@ -290,7 +290,7 @@ export function LibraryActivityView({
               <button
                 type="button"
                 onClick={() => setConfirmClearJobs(true)}
-                className="text-xs font-medium text-red-600 dark:text-red-400 hover:underline"
+                className="text-xs font-normal text-red-600 dark:text-red-400 hover:underline"
               >
                 {t.library.clearLogs}
               </button>
@@ -366,14 +366,14 @@ export function LibraryActivityView({
               <button
                 type="button"
                 onClick={closePreview}
-                className="rounded-xl border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200"
+                className="rounded-md border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-xs font-normal text-slate-700 dark:text-slate-200"
               >
                 {t.common.close}
               </button>
               <button
                 type="button"
                 onClick={() => handleDownload(previewFile.record)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                className="btn-glass-primary h-8 px-3"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>{t.common.download}</span>
@@ -409,37 +409,19 @@ export function LibraryActivityView({
       </Modal>
 
       {/* Confirm Clear Logs Modal */}
-      <Modal
+      <ConfirmModal
         open={confirmClearJobs}
         onClose={() => setConfirmClearJobs(false)}
+        variant="danger"
         title={t.library.clearLogsTitle}
-        footer={
-          <>
-            <button
-              type="button"
-              onClick={() => setConfirmClearJobs(false)}
-              className="rounded-xl border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200"
-            >
-              {t.common.cancel}
-            </button>
-            <button
-              type="button"
-              onClick={async () => {
-                setConfirmClearJobs(false);
-                await clearJobs();
-                await onDataChanged();
-              }}
-              className="rounded-xl bg-red-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-red-700"
-            >
-              {t.common.confirm}
-            </button>
-          </>
-        }
-      >
-        <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-          {t.library.clearLogsBody}
-        </p>
-      </Modal>
+        description={t.library.clearLogsBody}
+        confirmLabel={t.common.confirm}
+        onConfirm={async () => {
+          setConfirmClearJobs(false);
+          await clearJobs();
+          await onDataChanged();
+        }}
+      />
     </div>
   );
 }

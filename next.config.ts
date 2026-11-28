@@ -2,6 +2,19 @@ import type {NextConfig} from 'next';
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  allowedDevOrigins: [
+    '*.run.app',
+    '**.run.app',
+    '*.googleusercontent.com',
+    '**.googleusercontent.com',
+    '*.usercontent.goog',
+    '**.usercontent.goog',
+    '*.aistudio.google.com',
+    '**.aistudio.google.com',
+    'aistudio.google.com',
+    'localhost',
+    '127.0.0.1',
+  ],
   eslint: {
     ignoreDuringBuilds: true,
   },
@@ -19,8 +32,20 @@ const nextConfig: NextConfig = {
       },
     ],
   },
-  output: 'standalone',
-  transpilePackages: ['motion'],
+  async headers() {
+    return [
+      {
+        source: '/:path*',
+        headers: [
+          {
+            key: 'Content-Security-Policy',
+            value:
+              "frame-ancestors 'self' https://aistudio.google.com https://*.google.com https://*.googleusercontent.com https://*.usercontent.goog https://*.run.app http://localhost:* http://127.0.0.1:*;",
+          },
+        ],
+      },
+    ];
+  },
   webpack: (config, {dev}) => {
     // HMR is disabled in AI Studio via DISABLE_HMR env var.
     // Do not modify—file watching is disabled to prevent flickering during agent edits.

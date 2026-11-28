@@ -48,7 +48,7 @@ export function PWASplashScreen({ ready }: { ready: boolean }) {
           }}
           className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#090D16] text-white select-none"
           role="status"
-          aria-label="Loading tm-document"
+          aria-label="Loading TM Document"
         >
           <motion.div
             initial={reducedMotion ? { opacity: 1 } : { opacity: 0, y: 12, scale: 0.94 }}
@@ -58,15 +58,15 @@ export function PWASplashScreen({ ready }: { ready: boolean }) {
           >
             <motion.img
               src="/icon.svg"
-              alt="tm-document"
-              className="h-20 w-20 rounded-[22px] shadow-2xl shadow-blue-950/60"
+              alt="TM Document"
+              className="h-20 w-20 rounded-xl shadow-2xl shadow-blue-950/60"
               referrerPolicy="no-referrer"
               animate={reducedMotion ? undefined : { scale: [1, 1.03, 1] }}
               transition={{ duration: 1.6, repeat: Infinity, ease: 'easeInOut' }}
             />
 
             <div className="space-y-1.5">
-              <h1 className="text-2xl font-bold tracking-tight text-white">tm-document</h1>
+              <h1 className="text-sm sm:text-base font-medium tracking-tight text-white">TM Document</h1>
               <p className="text-sm text-slate-400">{t.pwa.splashSubtitle}</p>
             </div>
 

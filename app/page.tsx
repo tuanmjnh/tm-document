@@ -1,10 +1,10 @@
-import { I18nProvider } from '@/lib/i18n/I18nProvider';
+import { Suspense } from 'react';
 import { TmDocumentShell } from '@/components/TmDocumentShell';
 
 export default function HomePage() {
   return (
-    <I18nProvider>
-      <TmDocumentShell />
-    </I18nProvider>
+    <Suspense fallback={null}>
+      <TmDocumentShell routeView="dashboard" />
+    </Suspense>
   );
 }

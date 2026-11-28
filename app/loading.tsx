@@ -4,24 +4,24 @@ import { motion } from 'motion/react';
 
 export default function Loading() {
   return (
-    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#F8FAFC] dark:bg-[#0B1120]">
+    <div className="min-h-dvh w-full flex flex-col items-center justify-center bg-[#F8FAFC] dark:bg-[#0B1120]">
       <motion.div
         initial={{ opacity: 0, scale: 0.94 }}
         animate={{ opacity: 1, scale: 1 }}
         transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
         className="flex flex-col items-center gap-5"
       >
-        <div className="relative h-16 w-16">
+        <div className="relative h-12 w-12">
           <img
             src="/icon.svg"
-            alt="tm-document"
-            className="h-16 w-16 rounded-2xl shadow-sm"
+            alt="TM Document"
+            className="h-12 w-12 rounded-lg shadow-sm"
             referrerPolicy="no-referrer"
           />
         </div>
         <div className="flex flex-col items-center gap-2">
-          <span className="text-base font-semibold tracking-tight text-slate-900 dark:text-slate-100">
-            tm-document
+          <span className="text-sm font-medium tracking-tight text-slate-900 dark:text-slate-100">
+            TM Document
           </span>
           <div className="h-1 w-40 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
             <motion.div

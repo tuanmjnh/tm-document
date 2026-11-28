@@ -65,7 +65,10 @@ import { useI18n } from '@/lib/i18n/I18nProvider';
 import type { ProviderDisplayMode } from '@/components/studio/QuickSettingsSlideover';
 import { ProviderBadge, getHealthMeta } from '@/components/providers/ProviderBadge';
 import { ModelSelector } from '@/components/ai/ModelSelector';
-import { DropdownActions, Modal, Slideover } from '@/components/ui/Overlays';
+import { ConfirmModal, DropdownActions, Slideover } from '@/components/ui/Overlays';
+import { BasePage, BentoCard, CompactButton, PageHeader } from '@/components/ui/BasePage';
+import { TextInput, TextArea } from '@/components/ui/FormControls';
+import { AppSelect } from '@/components/ui/select';
 
 type SettingsTab = 'ai' | 'storage' | 'pwa' | 'notifications';
 
@@ -350,11 +353,7 @@ export function SettingsPwaView({
     await saveAiProvider(record);
     await onDataChanged();
     setAiDrawerOpen(false);
-    setStatusBanner(
-      locale === 'en'
-        ? `Saved AI provider "${record.name}".`
-        : `Đã lưu nhà cung cấp AI "${record.name}".`
-    );
+    setStatusBanner(t.shell.savedAiBanner.replace('{name}', record.name));
   };
 
   const openAddStorageDrawer = (driver: StorageDriverType = 'cloudflare_r2') => {
@@ -423,11 +422,7 @@ export function SettingsPwaView({
     await saveStorageProvider(record);
     await onDataChanged();
     setStorageDrawerOpen(false);
-    setStatusBanner(
-      locale === 'en'
-        ? `Saved Storage provider "${record.name}".`
-        : `Đã lưu nhà cung cấp Storage "${record.name}".`
-    );
+    setStatusBanner(t.shell.savedStorageBanner.replace('{name}', record.name));
   };
 
   const handleConfirmDelete = async () => {
@@ -439,11 +434,7 @@ export function SettingsPwaView({
       await deleteStorageProvider(deleteTarget.id);
     }
     await onDataChanged();
-    setStatusBanner(
-      locale === 'en'
-        ? `Deleted "${deleteTarget.name}".`
-        : `Đã xóa "${deleteTarget.name}".`
-    );
+    setStatusBanner(t.shell.deletedBanner.replace('{name}', deleteTarget.name));
     setDeleteTarget(null);
   };
 
@@ -462,11 +453,7 @@ export function SettingsPwaView({
       for (const p of aiProviders.filter((x) => x.isActive)) {
         await onTestAiProvider(p);
       }
-      setStatusBanner(
-        locale === 'en'
-          ? 'Completed connection & quota checks for all active AI providers.'
-          : 'Đã hoàn tất kiểm tra kết nối & hạn mức quota cho toàn bộ nhà cung cấp AI.'
-      );
+      setStatusBanner(t.shell.testedAllAiBanner);
     } finally {
       setTestingAllAi(false);
     }
@@ -493,11 +480,8 @@ export function SettingsPwaView({
       setPerm(p);
     }
     await dispatchSmartNotification({
-      title: locale === 'en' ? 'Test alert from tm-document' : 'Thông báo thử nghiệm từ tm-document',
-      body:
-        locale === 'en'
-          ? 'Automated push notifications and synchronized icons are working normally.'
-          : 'Hệ thống thông báo đẩy tự động và biểu tượng đồng bộ đang hoạt động ổn định.',
+      title: t.shell.testNotifTitle,
+      body: t.shell.testNotifBody,
       category: 'system',
       forcePush: true,
     });
@@ -528,54 +512,49 @@ export function SettingsPwaView({
   const currentStorageDef = getStorageDefinition(storageForm.driver);
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
-            {t.settings.title}
-          </h1>
-          <p className="mt-1 text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-            {t.settings.subtitle}
-          </p>
-        </div>
-
-        <div className="flex items-center gap-1 overflow-x-auto rounded-xl bg-slate-200/70 dark:bg-slate-800/80 p-1">
-          {(
-            [
-              { id: 'ai', label: `${t.settings.tabAi} (${aiProviders.length})`, icon: Cpu },
-              {
-                id: 'storage',
-                label: `${t.settings.tabStorage} (${storageProviders.length})`,
-                icon: Database,
-              },
-              { id: 'pwa', label: t.settings.tabPwa, icon: HardDrive },
-              { id: 'notifications', label: t.settings.tabNotif, icon: BellRing },
-            ] as const
-          ).map((tabItem) => {
-            const Icon = tabItem.icon;
-            return (
-              <button
-                key={tabItem.id}
-                type="button"
-                onClick={() => setActiveTab(tabItem.id)}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  activeTab === tabItem.id
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                <span>{tabItem.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
+    <BasePage className="gap-4">
+      <PageHeader
+        title={t.settings.title}
+        subtitle={t.settings.subtitle}
+        actions={
+          <div className="flex items-center gap-1 overflow-x-auto rounded-lg bg-slate-200/70 dark:bg-slate-800/80 p-0.5">
+            {(
+              [
+                { id: 'ai', label: `${t.settings.tabAi} (${aiProviders.length})`, icon: Cpu },
+                {
+                  id: 'storage',
+                  label: `${t.settings.tabStorage} (${storageProviders.length})`,
+                  icon: Database,
+                },
+                { id: 'pwa', label: t.settings.tabPwa, icon: HardDrive },
+                { id: 'notifications', label: t.settings.tabNotif, icon: BellRing },
+              ] as const
+            ).map((tabItem) => {
+              const Icon = tabItem.icon;
+              return (
+                <button
+                  key={tabItem.id}
+                  type="button"
+                  onClick={() => setActiveTab(tabItem.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-normal transition-colors whitespace-nowrap shrink-0 ${
+                    activeTab === tabItem.id
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{tabItem.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        }
+      />
 
       {statusBanner && (
-        <div className="glass-surface flex items-center justify-between gap-3 rounded-xl px-4 py-2.5 text-xs text-slate-700 dark:text-slate-200">
+        <div className="glass-surface flex items-center justify-between gap-3 rounded-lg px-3.5 py-2 text-xs text-slate-700 dark:text-slate-200">
           <span className="flex items-center gap-2">
-            <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
             {statusBanner}
           </span>
           <button
@@ -590,19 +569,14 @@ export function SettingsPwaView({
 
       {/* TAB 1: MULTI AI PROVIDERS */}
       {activeTab === 'ai' && (
-        <div className="space-y-5">
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-            <div className="glass-surface rounded-2xl p-5 lg:col-span-7 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    {t.settings.selectorTitle}
-                  </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {t.settings.selectorSub}
-                  </p>
-                </div>
-                <div className="flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800/80 p-0.5 text-[11px]">
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
+            <BentoCard
+              title={t.settings.selectorTitle}
+              subtitle={t.settings.selectorSub}
+              className="lg:col-span-7"
+              actions={
+                <div className="flex items-center gap-0.5 rounded-md bg-slate-100 dark:bg-slate-800/80 p-0.5 text-[11px]">
                   {(
                     [
                       { id: 'both', label: t.quickSettings.badgeBoth },
@@ -614,7 +588,7 @@ export function SettingsPwaView({
                       key={m.id}
                       type="button"
                       onClick={() => onChangeBadgeMode(m.id)}
-                      className={`rounded-md px-2 py-1 font-medium transition-colors ${
+                      className={`rounded px-2 py-0.5 font-normal transition-colors ${
                         badgeMode === m.id
                           ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                           : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
@@ -624,8 +598,8 @@ export function SettingsPwaView({
                     </button>
                   ))}
                 </div>
-              </div>
-
+              }
+            >
               <ModelSelector
                 providers={aiProviders}
                 selectedProviderId={selectedProviderId}
@@ -634,14 +608,17 @@ export function SettingsPwaView({
                 onTestProvider={handleRunSingleAiTest}
                 displayMode={badgeMode}
               />
-            </div>
+            </BentoCard>
 
-            <div className="glass-surface rounded-2xl p-5 lg:col-span-5 grid grid-cols-2 gap-4 content-between">
+            <BentoCard
+              className="lg:col-span-5"
+              bodyClassName="grid grid-cols-2 gap-3 content-between"
+            >
               <div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
                   {t.settings.configuredProviders}
                 </p>
-                <p className="mt-1 text-2xl font-bold font-mono-tabular text-slate-900 dark:text-slate-100">
+                <p className="mt-0.5 text-xl font-bold font-mono-tabular text-slate-900 dark:text-slate-100">
                   {aiProviders.length}
                 </p>
                 <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
@@ -649,17 +626,17 @@ export function SettingsPwaView({
                 </p>
               </div>
               <div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
                   {t.settings.totalModels}
                 </p>
-                <p className="mt-1 text-2xl font-bold font-mono-tabular text-slate-900 dark:text-slate-100">
+                <p className="mt-0.5 text-xl font-bold font-mono-tabular text-slate-900 dark:text-slate-100">
                   {totalModelsCount}
                 </p>
                 <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
                   {healthyAiCount} {t.settings.healthyCount}
                 </p>
               </div>
-              <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 dark:border-slate-800/80 pt-3">
+              <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 dark:border-white/[0.06] pt-2.5">
                 <span className="text-xs text-slate-600 dark:text-slate-400">
                   {quotaIssueCount > 0 ? (
                     <span className="text-amber-600 dark:text-amber-400 font-medium">
@@ -669,42 +646,43 @@ export function SettingsPwaView({
                     t.settings.noQuotaIssues
                   )}
                 </span>
-                <button
+                <CompactButton
                   type="button"
+                  variant="secondary"
+                  size="sm"
                   disabled={testingAllAi}
                   onClick={handleRunAllAiTests}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-900/70 px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
                 >
                   <Activity className={`h-3.5 w-3.5 ${testingAllAi ? 'animate-spin' : ''}`} />
                   <span>{testingAllAi ? t.settings.testing : t.settings.testAll}</span>
-                </button>
+                </CompactButton>
               </div>
-            </div>
+            </BentoCard>
           </div>
 
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="relative flex-1 max-w-md">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              <input
-                type="search"
-                value={aiQuery}
-                onChange={(e) => setAiQuery(e.target.value)}
-                placeholder={t.settings.searchAiPlaceholder}
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/70 py-2.5 pl-9 pr-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
-              />
-            </div>
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+            <TextInput
+              type="search"
+              value={aiQuery}
+              maxLength={80}
+              onChange={(e) => setAiQuery(e.target.value)}
+              placeholder={t.settings.searchAiPlaceholder}
+              leftIcon={<Search className="h-3.5 w-3.5" />}
+              containerClassName="flex-1 max-w-md"
+            />
 
-            <button
+            <CompactButton
               type="button"
+              variant="primary"
+              size="md"
               onClick={() => openAddAiDrawer('openai')}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0"
             >
-              <Plus className="h-4 w-4" />
+              <Plus className="h-3.5 w-3.5" />
               <span>{t.settings.addAiBtn}</span>
-            </button>
+            </CompactButton>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
             {filteredAiProviders.map((provider) => {
               const def = getAiDefinition(provider.definitionKey);
               const health = getHealthMeta(provider.health.status, locale);
@@ -717,7 +695,7 @@ export function SettingsPwaView({
               return (
                 <div
                   key={provider.id}
-                  className={`glass-surface rounded-2xl p-5 flex flex-col justify-between gap-4 transition-opacity ${
+                  className={`glass-surface rounded-lg p-4 flex flex-col justify-between gap-3 transition-opacity ${
                     provider.isActive ? '' : 'opacity-60'
                   }`}
                 >
@@ -732,7 +710,7 @@ export function SettingsPwaView({
                         />
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
-                            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            <h3 className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
                               {provider.name}
                             </h3>
                             {provider.isDefault && (
@@ -855,7 +833,7 @@ export function SettingsPwaView({
                     <button
                       type="button"
                       onClick={() => openEditAiDrawer(provider)}
-                      className="text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400"
+                      className="text-xs font-normal text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400"
                     >
                       {t.settings.configModelsBtn}
                     </button>
@@ -863,7 +841,7 @@ export function SettingsPwaView({
                       type="button"
                       disabled={isTesting}
                       onClick={() => handleRunSingleAiTest(provider)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-normal text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
                     >
                       <RefreshCw className={`h-3.5 w-3.5 ${isTesting ? 'animate-spin' : ''}`} />
                       <span>{t.settings.testBtn}</span>
@@ -927,7 +905,7 @@ export function SettingsPwaView({
             <button
               type="button"
               onClick={() => openAddStorageDrawer('cloudflare_r2')}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0"
+              className="btn-glass-primary h-8 px-3 whitespace-nowrap shrink-0"
             >
               <Plus className="h-4 w-4" />
               <span>{t.settings.addStorageBtn}</span>
@@ -958,7 +936,7 @@ export function SettingsPwaView({
                         />
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
-                            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            <h3 className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
                               {storage.name}
                             </h3>
                             {storage.isDefault && (
@@ -1066,7 +1044,7 @@ export function SettingsPwaView({
                     <button
                       type="button"
                       onClick={() => openEditStorageDrawer(storage)}
-                      className="text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400"
+                      className="text-xs font-normal text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400"
                     >
                       {t.settings.detailsBucket}
                     </button>
@@ -1074,7 +1052,7 @@ export function SettingsPwaView({
                       type="button"
                       disabled={isTesting}
                       onClick={() => handleRunSingleStorageTest(storage)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-normal text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
                     >
                       <RefreshCw className={`h-3.5 w-3.5 ${isTesting ? 'animate-spin' : ''}`} />
                       <span>{t.settings.testBtn}</span>
@@ -1094,7 +1072,7 @@ export function SettingsPwaView({
             <div className="flex items-center gap-2.5">
               <HardDrive className="h-5 w-5 text-blue-600" />
               <div>
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                <h2 className="text-sm font-medium text-slate-900 dark:text-slate-100">
                   {t.settings.pwaTitle}
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">{t.settings.pwaSub}</p>
@@ -1144,7 +1122,7 @@ export function SettingsPwaView({
             <button
               type="button"
               onClick={handleClearStaticCaches}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-xs font-normal text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
             >
               <RefreshCw className="h-3.5 w-3.5" />
               <span>{t.settings.refreshStaticCache}</span>
@@ -1152,7 +1130,7 @@ export function SettingsPwaView({
             <button
               type="button"
               onClick={() => setWipeModalOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 dark:border-red-900/70 px-3.5 py-2 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
+              className="inline-flex items-center gap-1.5 rounded-md border border-red-200 dark:border-red-900/70 px-3.5 py-2 text-xs font-normal text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
             >
               <Trash2 className="h-3.5 w-3.5" />
               <span>{t.settings.wipeLocalData}</span>
@@ -1168,7 +1146,7 @@ export function SettingsPwaView({
             <div className="flex items-center gap-2.5">
               <BellRing className="h-5 w-5 text-blue-600" />
               <div>
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                <h2 className="text-sm font-medium text-slate-900 dark:text-slate-100">
                   {t.settings.notifTitle}
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">{t.settings.notifSub}</p>
@@ -1177,7 +1155,7 @@ export function SettingsPwaView({
             <button
               type="button"
               onClick={handleTestPush}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-700"
+              className="btn-glass-primary h-8 px-3"
             >
               <Send className="h-3.5 w-3.5" />
               <span>{t.settings.sendTestNotif}</span>
@@ -1201,7 +1179,7 @@ export function SettingsPwaView({
               <button
                 type="button"
                 onClick={async () => setPerm(await requestBrowserNotificationPermission())}
-                className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700"
+                className="btn-glass-primary h-8 px-3"
               >
                 {t.settings.grantNow}
               </button>
@@ -1230,18 +1208,18 @@ export function SettingsPwaView({
 
             <div className="flex items-center justify-between gap-3 pt-3 border-t border-slate-200/80 dark:border-slate-800/80">
               <span className="text-slate-700 dark:text-slate-300">{t.settings.notifReminder}</span>
-              <select
+              <AppSelect
                 value={notifSettings.autoReminderMinutes}
                 onChange={(e) =>
                   handleUpdateNotifSetting({ autoReminderMinutes: Number(e.target.value) })
                 }
-                className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100"
+                className="w-auto min-w-[140px]"
               >
                 <option value={0}>{t.settings.reminderOff}</option>
                 <option value={15}>{t.settings.reminder15}</option>
                 <option value={30}>{t.settings.reminder30}</option>
                 <option value={60}>{t.settings.reminder60}</option>
-              </select>
+              </AppSelect>
             </div>
           </div>
         </div>
@@ -1258,14 +1236,14 @@ export function SettingsPwaView({
             <button
               type="button"
               onClick={() => setAiDrawerOpen(false)}
-              className="rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+              className="rounded-md border border-slate-200 dark:border-slate-700 px-4 py-2 text-xs font-normal text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
             >
               {t.common.cancel}
             </button>
             <button
               type="submit"
               form="ai-provider-form"
-              className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+              className="btn-glass-primary h-8 px-3"
             >
               {aiForm.id ? t.settings.saveChanges : t.settings.addProviderSubmit}
             </button>
@@ -1305,7 +1283,7 @@ export function SettingsPwaView({
                     key={d.key}
                     type="button"
                     onClick={() => handleSelectAiDef(d.key)}
-                    className={`flex items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-colors ${
+                    className={`flex items-center gap-2 rounded-md border px-2.5 py-2 text-left transition-colors ${
                       selected
                         ? 'border-blue-500 bg-blue-50/70 dark:bg-blue-950/40'
                         : 'border-slate-200/80 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60'
@@ -1322,79 +1300,64 @@ export function SettingsPwaView({
           </div>
 
           <div className="space-y-3 pt-2 border-t border-slate-200/80 dark:border-slate-800/80">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                {t.settings.displayName}
-              </label>
-              <input
-                type="text"
-                required
-                value={aiForm.name}
-                onChange={(e) => setAiForm({ ...aiForm, name: e.target.value })}
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
-              />
-            </div>
+            <TextInput
+              label={t.settings.displayName}
+              type="text"
+              required
+              maxLength={80}
+              value={aiForm.name}
+              onChange={(e) => setAiForm({ ...aiForm, name: e.target.value })}
+            />
 
             {currentAiDef.adapterType !== 'google_gemini_server' ? (
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  {t.settings.endpointUrl}
-                </label>
-                <input
-                  type="url"
-                  required
-                  value={aiForm.baseUrl}
-                  onChange={(e) => setAiForm({ ...aiForm, baseUrl: e.target.value })}
-                  placeholder={currentAiDef.baseUrlDefault}
-                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs font-mono-tabular text-slate-900 dark:text-slate-100"
-                />
-                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                  {currentAiDef.isLocalOnly || isLoopbackUrl(aiForm.baseUrl)
+              <TextInput
+                label={t.settings.endpointUrl}
+                type="url"
+                required
+                maxLength={300}
+                value={aiForm.baseUrl}
+                onChange={(e) => setAiForm({ ...aiForm, baseUrl: e.target.value })}
+                placeholder={currentAiDef.baseUrlDefault}
+                className="font-mono-tabular"
+                hint={
+                  currentAiDef.isLocalOnly || isLoopbackUrl(aiForm.baseUrl)
                     ? t.settings.localEndpointHint
-                    : t.settings.httpsEndpointHint}
-                </p>
-              </div>
+                    : t.settings.httpsEndpointHint
+                }
+              />
             ) : (
-              <div className="flex items-start gap-2.5 rounded-xl bg-blue-50/80 dark:bg-blue-950/40 p-3 text-xs text-blue-900 dark:text-blue-200">
+              <div className="flex items-start gap-2.5 rounded-lg bg-blue-50/80 dark:bg-blue-950/40 p-3 text-xs text-blue-900 dark:text-blue-200">
                 <ShieldCheck className="h-4 w-4 shrink-0 mt-0.5 text-blue-600 dark:text-blue-400" />
                 <span>{t.settings.geminiServerNote}</span>
               </div>
             )}
 
             {currentAiDef.adapterType !== 'google_gemini_server' && currentAiDef.requiresKey && (
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  {t.settings.sessionTokenLabel}
-                </label>
-                <input
-                  type="password"
-                  autoComplete="off"
-                  value={aiForm.sessionSecret}
-                  onChange={(e) => setAiForm({ ...aiForm, sessionSecret: e.target.value })}
-                  placeholder={
-                    aiForm.id && hasSessionSecret(aiForm.id)
-                      ? t.settings.sessionTokenLoadedPh
-                      : t.settings.sessionTokenEmptyPh
-                  }
-                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs font-mono-tabular text-slate-900 dark:text-slate-100"
-                />
-                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                  {t.settings.sessionTokenHint}
-                </p>
-              </div>
+              <TextInput
+                label={t.settings.sessionTokenLabel}
+                type="password"
+                autoComplete="off"
+                maxLength={400}
+                value={aiForm.sessionSecret}
+                onChange={(e) => setAiForm({ ...aiForm, sessionSecret: e.target.value })}
+                placeholder={
+                  aiForm.id && hasSessionSecret(aiForm.id)
+                    ? t.settings.sessionTokenLoadedPh
+                    : t.settings.sessionTokenEmptyPh
+                }
+                className="font-mono-tabular"
+                hint={t.settings.sessionTokenHint}
+              />
             )}
 
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                {t.settings.modelsListLabel}
-              </label>
-              <textarea
-                rows={2}
-                value={aiForm.modelsCsv}
-                onChange={(e) => setAiForm({ ...aiForm, modelsCsv: e.target.value })}
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs font-mono-tabular text-slate-900 dark:text-slate-100"
-              />
-            </div>
+            <TextArea
+              label={t.settings.modelsListLabel}
+              rows={2}
+              maxLength={1000}
+              value={aiForm.modelsCsv}
+              onChange={(e) => setAiForm({ ...aiForm, modelsCsv: e.target.value })}
+              className="font-mono-tabular"
+            />
 
             <div className="flex items-center gap-6 pt-1 text-xs">
               <label className="flex items-center gap-2 cursor-pointer">
@@ -1431,14 +1394,14 @@ export function SettingsPwaView({
             <button
               type="button"
               onClick={() => setStorageDrawerOpen(false)}
-              className="rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+              className="rounded-md border border-slate-200 dark:border-slate-700 px-4 py-2 text-xs font-normal text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
             >
               {t.common.cancel}
             </button>
             <button
               type="submit"
               form="storage-provider-form"
-              className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+              className="btn-glass-primary h-8 px-3"
             >
               {storageForm.id ? t.settings.saveChanges : t.settings.addStorageSubmit}
             </button>
@@ -1465,7 +1428,7 @@ export function SettingsPwaView({
                         endpoint: d.isLocal ? d.defaultEndpointHint : prev.endpoint,
                       }))
                     }
-                    className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                    className={`flex items-center gap-2 rounded-md border px-3 py-2.5 text-left transition-colors ${
                       selected
                         ? 'border-blue-500 bg-blue-50/70 dark:bg-blue-950/40'
                         : 'border-slate-200/80 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60'
@@ -1484,113 +1447,91 @@ export function SettingsPwaView({
             </p>
           </div>
 
-          <div className="space-y-3 pt-2 border-t border-slate-200/80 dark:border-slate-800/80">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                {t.settings.storageNameLabel}
-              </label>
-              <input
-                type="text"
-                required
-                value={storageForm.name}
-                onChange={(e) => setStorageForm({ ...storageForm, name: e.target.value })}
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
-              />
-            </div>
+          <div className="space-y-3 pt-2 border-t border-slate-200/80 dark:border-white/[0.06]">
+            <TextInput
+              label={t.settings.storageNameLabel}
+              type="text"
+              required
+              maxLength={80}
+              value={storageForm.name}
+              onChange={(e) => setStorageForm({ ...storageForm, name: e.target.value })}
+            />
 
             <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  {t.settings.bucketLabel}
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={storageForm.bucket}
-                  onChange={(e) => setStorageForm({ ...storageForm, bucket: e.target.value })}
-                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs font-mono-tabular text-slate-900 dark:text-slate-100"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  {t.settings.quotaWarnLabel}
-                </label>
-                <input
-                  type="number"
-                  min={64}
-                  value={storageForm.maxQuotaMb}
-                  onChange={(e) =>
-                    setStorageForm({ ...storageForm, maxQuotaMb: Number(e.target.value) })
-                  }
-                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs font-mono-tabular text-slate-900 dark:text-slate-100"
-                />
-              </div>
+              <TextInput
+                label={t.settings.bucketLabel}
+                type="text"
+                required
+                maxLength={80}
+                value={storageForm.bucket}
+                onChange={(e) => setStorageForm({ ...storageForm, bucket: e.target.value })}
+                className="font-mono-tabular"
+              />
+              <TextInput
+                label={t.settings.quotaWarnLabel}
+                type="number"
+                min={64}
+                showCount={false}
+                value={storageForm.maxQuotaMb}
+                onChange={(e) =>
+                  setStorageForm({ ...storageForm, maxQuotaMb: Number(e.target.value) })
+                }
+                className="font-mono-tabular"
+              />
             </div>
 
             {!currentStorageDef.isLocal && (
               <>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                    {t.settings.endpointHttpsLabel}
-                  </label>
-                  <input
-                    type="url"
-                    required
-                    value={storageForm.endpoint}
-                    onChange={(e) => setStorageForm({ ...storageForm, endpoint: e.target.value })}
-                    placeholder={currentStorageDef.defaultEndpointHint}
-                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs font-mono-tabular text-slate-900 dark:text-slate-100"
-                  />
-                </div>
+                <TextInput
+                  label={t.settings.endpointHttpsLabel}
+                  type="url"
+                  required
+                  maxLength={300}
+                  value={storageForm.endpoint}
+                  onChange={(e) => setStorageForm({ ...storageForm, endpoint: e.target.value })}
+                  placeholder={currentStorageDef.defaultEndpointHint}
+                  className="font-mono-tabular"
+                />
 
                 <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                      {t.settings.regionLabel}
-                    </label>
-                    <input
-                      type="text"
-                      value={storageForm.region}
-                      onChange={(e) => setStorageForm({ ...storageForm, region: e.target.value })}
-                      placeholder="auto / ap-southeast-1"
-                      className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs font-mono-tabular text-slate-900 dark:text-slate-100"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                      {t.settings.publicCdnLabel}
-                    </label>
-                    <input
-                      type="url"
-                      value={storageForm.publicUrl}
-                      onChange={(e) =>
-                        setStorageForm({ ...storageForm, publicUrl: e.target.value })
-                      }
-                      placeholder="https://files.example.com"
-                      className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs font-mono-tabular text-slate-900 dark:text-slate-100"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                    {t.settings.storageSecretLabel}
-                  </label>
-                  <input
-                    type="password"
-                    autoComplete="off"
-                    value={storageForm.sessionSecret}
+                  <TextInput
+                    label={t.settings.regionLabel}
+                    type="text"
+                    maxLength={60}
+                    value={storageForm.region}
+                    onChange={(e) => setStorageForm({ ...storageForm, region: e.target.value })}
+                    placeholder="auto / ap-southeast-1"
+                    className="font-mono-tabular"
+                  />
+                  <TextInput
+                    label={t.settings.publicCdnLabel}
+                    type="url"
+                    maxLength={300}
+                    value={storageForm.publicUrl}
                     onChange={(e) =>
-                      setStorageForm({ ...storageForm, sessionSecret: e.target.value })
+                      setStorageForm({ ...storageForm, publicUrl: e.target.value })
                     }
-                    placeholder={
-                      storageForm.id && hasSessionSecret(storageForm.id)
-                        ? t.settings.sessionTokenLoadedPh
-                        : t.settings.sessionTokenEmptyPh
-                    }
-                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs font-mono-tabular text-slate-900 dark:text-slate-100"
+                    placeholder="https://files.example.com"
+                    className="font-mono-tabular"
                   />
                 </div>
+
+                <TextInput
+                  label={t.settings.storageSecretLabel}
+                  type="password"
+                  autoComplete="off"
+                  maxLength={400}
+                  value={storageForm.sessionSecret}
+                  onChange={(e) =>
+                    setStorageForm({ ...storageForm, sessionSecret: e.target.value })
+                  }
+                  placeholder={
+                    storageForm.id && hasSessionSecret(storageForm.id)
+                      ? t.settings.sessionTokenLoadedPh
+                      : t.settings.sessionTokenEmptyPh
+                  }
+                  className="font-mono-tabular"
+                />
               </>
             )}
 
@@ -1621,71 +1562,39 @@ export function SettingsPwaView({
       </Slideover>
 
       {/* MODAL: DELETE PROVIDER CONFIRMATION */}
-      <Modal
+      <ConfirmModal
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
+        variant="danger"
         title={t.settings.deleteConfirmTitle}
         subtitle={t.settings.deleteConfirmSub}
-        footer={
+        confirmLabel={t.common.deleteForever}
+        onConfirm={handleConfirmDelete}
+        description={
           <>
-            <button
-              type="button"
-              onClick={() => setDeleteTarget(null)}
-              className="rounded-lg border border-slate-200 dark:border-slate-700 px-3.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              {t.common.cancel}
-            </button>
-            <button
-              type="button"
-              onClick={handleConfirmDelete}
-              className="rounded-lg bg-red-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
-            >
-              {t.common.deleteForever}
-            </button>
+            {t.settings.deleteConfirmBody}{' '}
+            <strong className="text-slate-900 dark:text-slate-100">{deleteTarget?.name}</strong>?
           </>
         }
-      >
-        <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-          {t.settings.deleteConfirmBody}{' '}
-          <strong className="text-slate-900 dark:text-slate-100">{deleteTarget?.name}</strong>?
-        </p>
-      </Modal>
+      />
 
       {/* MODAL: WIPE LOCAL DATA CONFIRMATION */}
-      <Modal
+      <ConfirmModal
         open={wipeModalOpen}
         onClose={() => setWipeModalOpen(false)}
+        variant="warning"
         title={t.quickSettings.resetModalTitle}
         subtitle={t.quickSettings.resetModalSub}
-        footer={
-          <>
-            <button
-              type="button"
-              onClick={() => setWipeModalOpen(false)}
-              className="rounded-lg border border-slate-200 dark:border-slate-700 px-3.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              {t.common.cancel}
-            </button>
-            <button
-              type="button"
-              onClick={async () => {
-                await wipeAllLocalData();
-                await onDataChanged();
-                setWipeModalOpen(false);
-                setStatusBanner(t.quickSettings.cacheRefreshedMsg);
-                await refreshDiagnostics();
-              }}
-              className="rounded-lg bg-red-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
-            >
-              {t.quickSettings.resetConfirmBtn}
-            </button>
-          </>
-        }
-      >
-        <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-          {t.quickSettings.resetModalBody}
-        </p>
-      </Modal>
-    </div>
+        description={t.quickSettings.resetModalBody}
+        confirmLabel={t.quickSettings.resetConfirmBtn}
+        onConfirm={async () => {
+          await wipeAllLocalData();
+          await onDataChanged();
+          setWipeModalOpen(false);
+          setStatusBanner(t.quickSettings.cacheRefreshedMsg);
+          await refreshDiagnostics();
+        }}
+      />
+    </BasePage>
   );
 }

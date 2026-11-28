@@ -28,6 +28,8 @@ import {
   type Block,
   type DocModel,
 } from '@/shared/docmodel/schema';
+import { TextInput, TextArea } from '@/components/ui/FormControls';
+import { AppSelect } from '@/components/ui/select';
 import {
   autoFixDocModel,
   validateDocModel,
@@ -571,26 +573,26 @@ export function DocumentEditorView({
       {/* Top Document Toolbar */}
       <div className="glass-surface flex flex-col gap-3 rounded-2xl p-4 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap items-center gap-2">
-          <select
+          <AppSelect
             value={effectiveDocId}
             onChange={(e) => {
               setSelectedDocId(e.target.value);
               setDraftDoc(null);
             }}
             aria-label={t.editor.selectDoc}
-            className="max-w-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-900 px-3 py-1.5 text-sm font-medium text-slate-900 dark:text-slate-100"
+            className="w-auto min-w-[200px] max-w-xs"
           >
             {docs.map((d) => (
               <option key={d.id} value={d.id}>
                 {d.title}
               </option>
             ))}
-          </select>
+          </AppSelect>
 
           <button
             type="button"
             onClick={handleCreateNew}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-normal text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>{t.editor.createNew}</span>
@@ -618,7 +620,7 @@ export function DocumentEditorView({
             <button
               type="button"
               onClick={() => setMode('edit')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-normal transition-colors whitespace-nowrap ${
                 mode === 'edit'
                   ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                   : 'text-slate-600 dark:text-slate-400'
@@ -630,7 +632,7 @@ export function DocumentEditorView({
             <button
               type="button"
               onClick={() => setMode('preview')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-normal transition-colors whitespace-nowrap ${
                 mode === 'preview'
                   ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                   : 'text-slate-600 dark:text-slate-400'
@@ -645,7 +647,7 @@ export function DocumentEditorView({
             type="button"
             onClick={() => handleSave()}
             disabled={saving}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-normal text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
           >
             <Save className="h-3.5 w-3.5" />
             <span>{saving ? t.common.saving : t.common.save}</span>
@@ -655,7 +657,7 @@ export function DocumentEditorView({
             type="button"
             onClick={() => handleExport('docx')}
             disabled={exporting !== null}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60 whitespace-nowrap"
+            className="btn-glass-primary h-8 px-3 disabled:opacity-60 whitespace-nowrap"
           >
             <Download className="h-3.5 w-3.5" />
             <span>{exporting === 'docx' ? t.editor.exporting : t.editor.exportDocx}</span>
@@ -665,7 +667,7 @@ export function DocumentEditorView({
             type="button"
             onClick={() => handleExport('pdf')}
             disabled={exporting !== null}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 dark:bg-slate-100 px-3.5 py-1.5 text-xs font-semibold text-white dark:text-slate-900 hover:opacity-90 disabled:opacity-60 whitespace-nowrap"
+            className="btn-glass h-8 px-3 disabled:opacity-60 whitespace-nowrap"
           >
             <FileDown className="h-3.5 w-3.5" />
             <span>{exporting === 'pdf' ? t.editor.exporting : t.editor.exportPdf}</span>
@@ -701,7 +703,7 @@ export function DocumentEditorView({
               {/* Metadata & Vietnamese Header Fields */}
               <div className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 dark:border-slate-800/80 pb-2.5">
-                  <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  <h2 className="text-sm font-medium text-slate-900 dark:text-slate-100">
                     {t.editor.headerSection}
                   </h2>
                   <span className="text-xs font-mono-tabular text-slate-500 dark:text-slate-400">
@@ -714,134 +716,108 @@ export function DocumentEditorView({
                 </div>
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                      {t.editor.parentAgency}
-                    </label>
-                    <input
-                      type="text"
-                      value={vn.coQuanChuQuan || ''}
-                      onChange={(e) =>
-                        updateModel((m) => {
-                          m.meta.vn = { ...(m.meta.vn || { tenCoQuan: '' }), coQuanChuQuan: e.target.value };
-                          return m;
-                        })
-                      }
-                      placeholder="ỦY BAN NHÂN DÂN THÀNH PHỐ HÀ NỘI"
-                      className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-950/80 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                      {t.editor.issuingAgency}
-                    </label>
-                    <input
-                      type="text"
-                      value={vn.tenCoQuan || ''}
-                      onChange={(e) =>
-                        updateModel((m) => {
-                          m.meta.vn = { ...(m.meta.vn || { tenCoQuan: '' }), tenCoQuan: e.target.value };
-                          return m;
-                        })
-                      }
-                      placeholder="SỞ KHOA HỌC VÀ CÔNG NGHỆ"
-                      className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-950/80 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                      {t.editor.docNumber}
-                    </label>
-                    <input
-                      type="text"
-                      value={vn.soKyHieu || ''}
-                      onChange={(e) =>
-                        updateModel((m) => {
-                          m.meta.vn = { ...(m.meta.vn || { tenCoQuan: '' }), soKyHieu: e.target.value };
-                          return m;
-                        })
-                      }
-                      placeholder="1248/SKHCN-VP"
-                      className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-950/80 px-3 py-2 text-sm font-mono-tabular text-slate-900 dark:text-slate-100"
-                    />
-                  </div>
+                  <TextInput
+                    label={t.editor.parentAgency}
+                    type="text"
+                    maxLength={120}
+                    value={vn.coQuanChuQuan || ''}
+                    onChange={(e) =>
+                      updateModel((m) => {
+                        m.meta.vn = { ...(m.meta.vn || { tenCoQuan: '' }), coQuanChuQuan: e.target.value };
+                        return m;
+                      })
+                    }
+                    placeholder="ỦY BAN NHÂN DÂN THÀNH PHỐ HÀ NỘI"
+                  />
+                  <TextInput
+                    label={t.editor.issuingAgency}
+                    type="text"
+                    maxLength={120}
+                    value={vn.tenCoQuan || ''}
+                    onChange={(e) =>
+                      updateModel((m) => {
+                        m.meta.vn = { ...(m.meta.vn || { tenCoQuan: '' }), tenCoQuan: e.target.value };
+                        return m;
+                      })
+                    }
+                    placeholder="SỞ KHOA HỌC VÀ CÔNG NGHỆ"
+                  />
+                  <TextInput
+                    label={t.editor.docNumber}
+                    type="text"
+                    maxLength={60}
+                    value={vn.soKyHieu || ''}
+                    onChange={(e) =>
+                      updateModel((m) => {
+                        m.meta.vn = { ...(m.meta.vn || { tenCoQuan: '' }), soKyHieu: e.target.value };
+                        return m;
+                      })
+                    }
+                    placeholder="1248/SKHCN-VP"
+                    className="font-mono-tabular"
+                  />
                   <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                        {t.editor.location}
-                      </label>
-                      <input
-                        type="text"
-                        value={vn.diaDanh || ''}
-                        onChange={(e) =>
-                          updateModel((m) => {
-                            m.meta.vn = { ...(m.meta.vn || { tenCoQuan: '' }), diaDanh: e.target.value };
-                            return m;
-                          })
-                        }
-                        placeholder="Hà Nội"
-                        className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-950/80 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                        {t.editor.issueDate}
-                      </label>
-                      <input
-                        type="date"
-                        value={vn.ngayThangNam || ''}
-                        onChange={(e) =>
-                          updateModel((m) => {
-                            m.meta.vn = { ...(m.meta.vn || { tenCoQuan: '' }), ngayThangNam: e.target.value };
-                            return m;
-                          })
-                        }
-                        className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-950/80 px-2.5 py-2 text-sm font-mono-tabular text-slate-900 dark:text-slate-100"
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                      {t.editor.docType}
-                    </label>
-                    <input
+                    <TextInput
+                      label={t.editor.location}
                       type="text"
-                      value={vn.tenLoai || ''}
+                      maxLength={60}
+                      value={vn.diaDanh || ''}
                       onChange={(e) =>
                         updateModel((m) => {
-                          m.meta.vn = { ...(m.meta.vn || { tenCoQuan: '' }), tenLoai: e.target.value };
+                          m.meta.vn = { ...(m.meta.vn || { tenCoQuan: '' }), diaDanh: e.target.value };
                           return m;
                         })
                       }
-                      placeholder="QUYẾT ĐỊNH, THÔNG BÁO..."
-                      className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-950/80 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+                      placeholder="Hà Nội"
                     />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                      {t.editor.abstract}
-                    </label>
-                    <input
-                      type="text"
-                      value={vn.trichYeu || ''}
+                    <TextInput
+                      label={t.editor.issueDate}
+                      type="date"
+                      showCount={false}
+                      value={vn.ngayThangNam || ''}
                       onChange={(e) =>
                         updateModel((m) => {
-                          m.meta.vn = { ...(m.meta.vn || { tenCoQuan: '' }), trichYeu: e.target.value };
-                          m.meta.title = e.target.value || m.meta.title;
+                          m.meta.vn = { ...(m.meta.vn || { tenCoQuan: '' }), ngayThangNam: e.target.value };
                           return m;
                         })
                       }
-                      placeholder="V/v ..."
-                      className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-950/80 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+                      className="font-mono-tabular"
                     />
                   </div>
+                  <TextInput
+                    label={t.editor.docType}
+                    type="text"
+                    maxLength={80}
+                    value={vn.tenLoai || ''}
+                    onChange={(e) =>
+                      updateModel((m) => {
+                        m.meta.vn = { ...(m.meta.vn || { tenCoQuan: '' }), tenLoai: e.target.value };
+                        return m;
+                      })
+                    }
+                    placeholder="QUYẾT ĐỊNH, THÔNG BÁO..."
+                  />
+                  <TextInput
+                    label={t.editor.abstract}
+                    type="text"
+                    maxLength={240}
+                    value={vn.trichYeu || ''}
+                    onChange={(e) =>
+                      updateModel((m) => {
+                        m.meta.vn = { ...(m.meta.vn || { tenCoQuan: '' }), trichYeu: e.target.value };
+                        m.meta.title = e.target.value || m.meta.title;
+                        return m;
+                      })
+                    }
+                    placeholder="V/v ..."
+                  />
                 </div>
               </div>
 
               {/* Body Blocks Editor */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between border-b border-slate-200/80 dark:border-slate-800/80 pb-2.5">
-                  <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  <h2 className="text-sm font-medium text-slate-900 dark:text-slate-100">
                     {t.editor.bodyContent} ({activeDoc.model.body.length} {t.editor.blocks})
                   </h2>
                   <div className="flex items-center gap-1.5">
@@ -863,7 +839,7 @@ export function DocumentEditorView({
                           return m;
                         })
                       }
-                      className="rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      className="rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1 text-xs font-normal text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                     >
                       {t.editor.addHeading}
                     </button>
@@ -879,7 +855,7 @@ export function DocumentEditorView({
                           return m;
                         })
                       }
-                      className="rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      className="rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1 text-xs font-normal text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                     >
                       {t.editor.addParagraph}
                     </button>
@@ -912,8 +888,9 @@ export function DocumentEditorView({
                       </div>
 
                       {(blk.type === 'heading' || blk.type === 'paragraph') && (
-                        <textarea
+                        <TextArea
                           rows={blk.type === 'heading' ? 1 : 3}
+                          maxLength={blk.type === 'heading' ? 300 : 10000}
                           value={inlineToPlainText(blk.content)}
                           onChange={(e) => {
                             const val = e.target.value;
@@ -931,15 +908,14 @@ export function DocumentEditorView({
                               return m;
                             });
                           }}
-                          className={`w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900/90 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none ${
-                            blk.type === 'heading' ? 'font-semibold' : ''
-                          }`}
+                          className={blk.type === 'heading' ? 'font-semibold' : ''}
                         />
                       )}
 
                       {blk.type === 'list' && (
-                        <textarea
+                        <TextArea
                           rows={3}
+                          maxLength={5000}
                           value={blk.items.map((it) => inlineToPlainText(it.content)).join('\n')}
                           onChange={(e) => {
                             const lines = e.target.value.split('\n');
@@ -953,7 +929,6 @@ export function DocumentEditorView({
                               return m;
                             });
                           }}
-                          className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900/90 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
                         />
                       )}
 
@@ -1001,8 +976,9 @@ export function DocumentEditorView({
                       )}
 
                       {blk.type === 'recipients' && (
-                        <textarea
+                        <TextArea
                           rows={2}
+                          maxLength={2000}
                           value={blk.items.join('\n')}
                           onChange={(e) => {
                             const lines = e.target.value.split('\n');
@@ -1012,14 +988,14 @@ export function DocumentEditorView({
                               return m;
                             });
                           }}
-                          className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900/90 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
                         />
                       )}
 
                       {blk.type === 'signature' && (
                         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                          <input
+                          <TextInput
                             type="text"
+                            maxLength={20}
                             value={blk.block.quyenHan || ''}
                             onChange={(e) =>
                               updateModel((m) => {
@@ -1037,10 +1013,10 @@ export function DocumentEditorView({
                               })
                             }
                             placeholder="KT. / TM."
-                            className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900/90 px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
                           />
-                          <input
+                          <TextInput
                             type="text"
+                            maxLength={100}
                             value={blk.block.chucVu}
                             onChange={(e) =>
                               updateModel((m) => {
@@ -1050,10 +1026,10 @@ export function DocumentEditorView({
                               })
                             }
                             placeholder={locale === 'en' ? 'Signer title' : 'Chức vụ người ký'}
-                            className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900/90 px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
                           />
-                          <input
+                          <TextInput
                             type="text"
+                            maxLength={80}
                             value={blk.block.hoTen}
                             onChange={(e) =>
                               updateModel((m) => {
@@ -1063,7 +1039,6 @@ export function DocumentEditorView({
                               })
                             }
                             placeholder={locale === 'en' ? 'Full name' : 'Họ và tên'}
-                            className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900/90 px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
                           />
                         </div>
                       )}
@@ -1134,7 +1109,7 @@ export function DocumentEditorView({
                   {activeDoc.model.body.map((b, i) => {
                     if (b.type === 'heading') {
                       return (
-                        <h2 key={i} className="font-bold mt-3">
+                        <h2 key={i} className="font-medium mt-3">
                           {inlineToPlainText(b.content)}
                         </h2>
                       );
@@ -1250,7 +1225,7 @@ export function DocumentEditorView({
                   key={tabItem.id}
                   type="button"
                   onClick={() => setRightTab(tabItem.id)}
-                  className={`flex-1 py-3 text-xs font-medium border-b-2 transition-colors whitespace-nowrap ${
+                  className={`flex-1 py-3 text-xs font-normal border-b-2 transition-colors whitespace-nowrap ${
                     rightTab === tabItem.id
                       ? 'border-blue-600 text-blue-600 dark:text-blue-400'
                       : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -1267,20 +1242,19 @@ export function DocumentEditorView({
                   <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
                     {t.editor.styleProfileLabel}
                   </label>
-                  <select
+                  <AppSelect
                     value={activeDoc.profileId}
                     onChange={(e) => {
                       const nextId = e.target.value;
                       setDraftDoc({ ...activeDoc, profileId: nextId });
                     }}
-                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-900 px-3 py-2 text-xs font-medium text-slate-900 dark:text-slate-100"
                   >
                     {profiles.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name} ({p.verified ? t.editor.verifiedLabel : 'Seed'})
                       </option>
                     ))}
-                  </select>
+                  </AppSelect>
                 </div>
 
                 {/* Summary line */}
@@ -1292,7 +1266,7 @@ export function DocumentEditorView({
                     <button
                       type="button"
                       onClick={() => handlePreviewAutoFix()}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-700 transition-colors"
+                      className="btn-glass-primary h-8 px-3"
                     >
                       <Wand2 className="h-3.5 w-3.5" />
                       <span>{t.editor.autoFixAll}</span>
@@ -1339,7 +1313,7 @@ export function DocumentEditorView({
                             <button
                               type="button"
                               onClick={() => handlePreviewAutoFix([v.ruleId])}
-                              className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                              className="text-xs font-normal text-blue-600 dark:text-blue-400 hover:underline"
                             >
                               {t.editor.viewDiffFix}
                             </button>
@@ -1392,7 +1366,7 @@ export function DocumentEditorView({
                       type="button"
                       disabled={aiBusy !== null}
                       onClick={() => runAiTask(taskItem.id)}
-                      className="flex items-center justify-between rounded-xl border border-slate-200 dark:border-slate-700 bg-white/50 dark:bg-slate-950/40 px-3 py-2 text-xs font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors"
+                      className="flex items-center justify-between rounded-md border border-slate-200 dark:border-slate-700 bg-white/50 dark:bg-slate-950/40 px-3 py-2 text-xs font-normal text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors"
                     >
                       <span className="flex items-center gap-2">
                         <Sparkles className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
@@ -1458,7 +1432,7 @@ export function DocumentEditorView({
                       <button
                         type="button"
                         onClick={applyAiResultToDoc}
-                        className="rounded-lg bg-blue-600 px-3 py-1 text-xs font-medium text-white hover:bg-blue-700"
+                        className="btn-glass-primary h-8 px-3"
                       >
                         {t.editor.approveApply}
                       </button>
@@ -1493,7 +1467,7 @@ export function DocumentEditorView({
                         onClick={() =>
                           setDraftDoc({ ...activeDoc, model: structuredClone(v.model) })
                         }
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1 text-xs font-normal text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
                       >
                         <History className="h-3 w-3" />
                         <span>{t.common.restore}</span>
@@ -1523,14 +1497,14 @@ export function DocumentEditorView({
             <button
               type="button"
               onClick={() => setPendingFixes(null)}
-              className="rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200"
+              className="rounded-md border border-slate-200 dark:border-slate-700 px-4 py-2 text-xs font-normal text-slate-700 dark:text-slate-200"
             >
               {t.common.cancel}
             </button>
             <button
               type="button"
               onClick={handleApplyPendingFixes}
-              className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+              className="btn-glass-primary h-8 px-3"
             >
               {t.editor.acceptApply}
             </button>

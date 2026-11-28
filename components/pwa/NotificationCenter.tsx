@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Bell, Check, Trash2, BellRing, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
@@ -15,6 +15,7 @@ import {
   requestBrowserNotificationPermission,
   subscribeInAppNotifications,
 } from '@/lib/pwa/notifications';
+import { Slideover } from '@/components/ui/Overlays';
 import { useI18n } from '@/lib/i18n/I18nProvider';
 
 export function NotificationCenter({
@@ -27,30 +28,11 @@ export function NotificationCenter({
   const [items, setItems] = useState<AppNotification[]>([]);
   const [toasts, setToasts] = useState<AppNotification[]>([]);
   const [permission, setPermission] = useState<NotificationPermission | 'unsupported'>('default');
-  const rootRef = useRef<HTMLDivElement>(null);
 
   const refresh = async () => {
     const list = await listNotifications();
     setItems(list);
   };
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('mousedown', onDown);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDown);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
 
   useEffect(() => {
     let active = true;
@@ -103,118 +85,109 @@ export function NotificationCenter({
 
   return (
     <>
-      <div ref={rootRef} className="relative">
-        <button
-          type="button"
-          onClick={() => setOpen((o) => !o)}
-          className="relative flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200/80 dark:border-slate-700/80 bg-white/75 dark:bg-slate-900/75 text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 transition-colors"
-          aria-label={t.notifications.ariaOpen}
-          aria-expanded={open}
-        >
-          <Bell className="h-4 w-4" />
-          {unreadCount > 0 && (
-            <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-blue-600 px-1 text-[10px] font-semibold text-white tabular-nums">
-              {unreadCount > 9 ? '9+' : unreadCount}
-            </span>
-          )}
-        </button>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="btn-glass relative h-8 w-8 p-0"
+        aria-label={t.notifications.ariaOpen}
+        aria-expanded={open}
+      >
+        <Bell className="h-3.5 w-3.5" />
+        {unreadCount > 0 && (
+          <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-blue-600 px-1 text-[10px] font-medium text-white tabular-nums">
+            {unreadCount > 9 ? '9+' : unreadCount}
+          </span>
+        )}
+      </button>
 
-        <AnimatePresence>
-          {open && (
-            <motion.div
-              initial={{ opacity: 0, y: 6, scale: 0.98 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 6, scale: 0.98 }}
-              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-              className="glass-overlay absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl shadow-2xl z-40 overflow-hidden"
+      <Slideover
+        open={open}
+        onClose={() => setOpen(false)}
+        title={t.notifications.title}
+        subtitle={
+          unreadCount > 0 ? `${unreadCount} ${t.notifications.unread}` : t.notifications.allRead
+        }
+        widthClass="sm:max-w-md"
+        footer={
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={handleMarkAllRead}
+              disabled={items.length === 0 || unreadCount === 0}
+              className="btn-glass h-7 px-2.5"
             >
-              <div className="flex items-center justify-between border-b border-slate-200/80 dark:border-slate-800/80 px-4 py-3">
-                <div>
-                  <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    {t.notifications.title}
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {unreadCount > 0
-                      ? `${unreadCount} ${t.notifications.unread}`
-                      : t.notifications.allRead}
-                  </p>
-                </div>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={handleMarkAllRead}
-                    className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100"
-                    title={t.notifications.markAllRead}
-                  >
-                    <Check className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleClear}
-                    className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-red-600"
-                    title={t.notifications.clearHistory}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
+              <Check className="h-3.5 w-3.5" />
+              <span>{t.notifications.markAllRead}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleClear}
+              disabled={items.length === 0}
+              className="btn-glass-danger h-7 px-2.5"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>{t.notifications.clearHistory}</span>
+            </button>
+          </div>
+        }
+      >
+        <div className="space-y-3">
+          {permission === 'default' && (
+            <div className="glass-surface flex items-center justify-between gap-3 rounded-lg p-3">
+              <div className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200 min-w-0">
+                <BellRing className="h-4 w-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                <span>{t.notifications.enablePrompt}</span>
               </div>
-
-              {permission === 'default' && (
-                <div className="flex items-center justify-between gap-3 border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-100/80 dark:bg-slate-800/70 px-4 py-2.5">
-                  <div className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200">
-                    <BellRing className="h-4 w-4 text-blue-600 dark:text-blue-400 shrink-0" />
-                    <span>{t.notifications.enablePrompt}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleEnablePush}
-                    className="rounded-lg bg-blue-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap shrink-0"
-                  >
-                    {t.notifications.enableNow}
-                  </button>
-                </div>
-              )}
-
-              <div className="max-h-80 overflow-y-auto divide-y divide-slate-200/60 dark:divide-slate-800/70">
-                {items.length === 0 ? (
-                  <div className="px-4 py-8 text-center text-xs text-slate-500 dark:text-slate-400">
-                    {t.notifications.empty}
-                  </div>
-                ) : (
-                  items.slice(0, 20).map((n) => (
-                    <button
-                      key={n.id}
-                      type="button"
-                      onClick={() => {
-                        if (n.targetView) onNavigate(n.targetView);
-                        setOpen(false);
-                      }}
-                      className={`w-full text-left px-4 py-3 hover:bg-slate-100/60 dark:hover:bg-slate-800/60 transition-colors ${
-                        !n.read ? 'bg-blue-50/50 dark:bg-blue-950/30' : ''
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 line-clamp-1">
-                          {n.title}
-                        </span>
-                        <span className="text-[11px] font-mono-tabular text-slate-400 shrink-0">
-                          {new Date(n.createdAt).toLocaleTimeString(dateLocale, {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </span>
-                      </div>
-                      <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 line-clamp-2">
-                        {n.body}
-                      </p>
-                    </button>
-                  ))
-                )}
-              </div>
-            </motion.div>
+              <button
+                type="button"
+                onClick={handleEnablePush}
+                className="btn-glass-primary h-7 px-2.5 shrink-0"
+              >
+                {t.notifications.enableNow}
+              </button>
+            </div>
           )}
-        </AnimatePresence>
-      </div>
+
+          {items.length === 0 ? (
+            <div className="py-12 text-center text-xs text-slate-500 dark:text-slate-400">
+              {t.notifications.empty}
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {items.map((n) => (
+                <button
+                  key={n.id}
+                  type="button"
+                  onClick={() => {
+                    if (n.targetView) onNavigate(n.targetView);
+                    setOpen(false);
+                  }}
+                  className={`w-full rounded-lg border p-3 text-left transition-colors ${
+                    !n.read
+                      ? 'border-blue-500/30 bg-blue-50/50 dark:bg-blue-950/30 hover:bg-blue-50/80 dark:hover:bg-blue-950/45'
+                      : 'border-slate-200/70 dark:border-white/[0.06] bg-white/50 dark:bg-slate-900/40 hover:bg-slate-100/70 dark:hover:bg-slate-800/60'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-slate-900 dark:text-slate-100 line-clamp-1">
+                      {n.title}
+                    </span>
+                    <span className="text-[11px] font-mono-tabular text-slate-400 shrink-0">
+                      {new Date(n.createdAt).toLocaleTimeString(dateLocale, {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 line-clamp-2 leading-relaxed">
+                    {n.body}
+                  </p>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </Slideover>
 
       {/* Live non-intrusive toast stack */}
       <div
@@ -229,16 +202,16 @@ export function NotificationCenter({
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 8, scale: 0.96 }}
               transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-              className="glass-overlay pointer-events-auto flex items-start gap-3 rounded-2xl p-3.5 shadow-xl"
+              className="glass-overlay pointer-events-auto flex items-start gap-3 rounded-lg p-3.5 shadow-xl"
             >
               <img
                 src="/icon.svg"
                 alt=""
-                className="h-8 w-8 rounded-lg shrink-0 mt-0.5"
+                className="h-8 w-8 rounded-md shrink-0 mt-0.5"
                 referrerPolicy="no-referrer"
               />
               <div className="min-w-0 flex-1">
-                <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                <p className="text-xs font-medium text-slate-900 dark:text-slate-100">
                   {toast.title}
                 </p>
                 <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400 line-clamp-2">

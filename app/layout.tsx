@@ -1,18 +1,20 @@
 import type { Metadata, Viewport } from 'next';
-import { Plus_Jakarta_Sans, IBM_Plex_Mono, Lora } from 'next/font/google';
+import { Be_Vietnam_Pro, JetBrains_Mono, Lora } from 'next/font/google';
+import { Toaster } from 'sonner';
+import { I18nProvider } from '@/lib/i18n/I18nProvider';
 import './globals.css';
 
-const plusJakarta = Plus_Jakarta_Sans({
+const beVietnamPro = Be_Vietnam_Pro({
   subsets: ['latin', 'vietnamese'],
   weight: ['400', '500', '600', '700'],
-  variable: '--font-jakarta',
+  variable: '--font-sans-vi',
   display: 'swap',
 });
 
-const ibmPlexMono = IBM_Plex_Mono({
+const jetbrainsMono = JetBrains_Mono({
   subsets: ['latin', 'vietnamese'],
   weight: ['400', '500', '600'],
-  variable: '--font-plex-mono',
+  variable: '--font-jetbrains-mono',
   display: 'swap',
 });
 
@@ -35,14 +37,14 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: 'tm-document — Studio Văn Bản, Thể Thức Việt Nam & Công Cụ Tài Liệu',
+  title: 'TM Document — Studio Văn Bản, Thể Thức Việt Nam & Công Cụ Tài Liệu',
   description:
     'Studio xử lý văn bản, chuẩn hóa thể thức hành chính Việt Nam, công cụ PDF/Ảnh/Excel và AI trợ lý văn thư — hoạt động mượt mà ngoại tuyến với PWA.',
-  applicationName: 'tm-document',
+  applicationName: 'TM Document',
   appleWebApp: {
     capable: true,
     statusBarStyle: 'black-translucent',
-    title: 'tm-document',
+    title: 'TM Document',
   },
   icons: {
     icon: [
@@ -54,7 +56,7 @@ export const metadata: Metadata = {
     apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
   },
   openGraph: {
-    title: 'tm-document — Studio Văn Bản & Thể Thức Việt Nam',
+    title: 'TM Document — Studio Văn Bản & Thể Thức Việt Nam',
     description:
       'Xử lý văn bản, kiểm tra thể thức NĐ 30/2020, chuyển đổi DOCX/PDF/Excel, chỉnh sửa ảnh/icon cục bộ và hỗ trợ ngoại tuyến PWA.',
     type: 'website',
@@ -62,7 +64,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'tm-document — Studio Văn Bản & Thể Thức Việt Nam',
+    title: 'TM Document — Studio Văn Bản & Thể Thức Việt Nam',
     description:
       'Studio xử lý văn bản, thể thức Việt Nam, công cụ PDF/Ảnh và hỗ trợ ngoại tuyến tối ưu.',
   },
@@ -72,14 +74,18 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html
       lang="vi"
+      data-scroll-behavior="smooth"
       suppressHydrationWarning
-      className={`${plusJakarta.variable} ${ibmPlexMono.variable} ${lora.variable}`}
+      className={`${beVietnamPro.variable} ${jetbrainsMono.variable} ${lora.variable}`}
     >
       <body
         suppressHydrationWarning
         className="min-h-screen bg-[#F8FAFC] text-slate-900 dark:bg-[#0B1120] dark:text-slate-100 antialiased selection:bg-blue-600/20 selection:text-blue-900 dark:selection:text-blue-200"
       >
-        {children}
+        <I18nProvider>
+          {children}
+          <Toaster position="bottom-right" richColors closeButton />
+        </I18nProvider>
       </body>
     </html>
   );

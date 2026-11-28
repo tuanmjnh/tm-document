@@ -1,7 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import pkg from '@/package.json';
 import {
   LayoutGrid,
   FileText,
@@ -15,6 +18,7 @@ import {
   WifiOff,
   SlidersHorizontal,
   Grid2x2,
+  BookOpen,
 } from 'lucide-react';
 import {
   ensureSeededData,
@@ -62,7 +66,7 @@ import { LibraryActivityView } from '@/components/studio/LibraryActivityView';
 import { ProfilesView } from '@/components/studio/ProfilesView';
 import { SettingsPwaView } from '@/components/studio/SettingsPwaView';
 
-type ViewId =
+export type ViewId =
   | 'dashboard'
   | 'editor'
   | 'convert'
@@ -90,14 +94,20 @@ function applyThemePreference(pref: ThemePreference) {
   document.documentElement.classList.toggle('dark', shouldDark);
 }
 
-export function TmDocumentShell() {
-  const { t, locale } = useI18n();
+export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewId }) {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const { t } = useI18n();
   const reducedMotion = useReducedMotion();
   const isOnline = useOnlineStatus();
   const prevOnlineRef = useRef<boolean | null>(null);
 
   const [ready, setReady] = useState(false);
-  const [activeView, setActiveView] = useState<ViewId>('dashboard');
+  const queryView = searchParams.get('view') as ViewId | null;
+  const activeView: ViewId =
+    routeView === 'dashboard' && queryView && VALID_VIEWS.includes(queryView)
+      ? queryView
+      : routeView;
   const [viewTransitioning, setViewTransitioning] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [quickSettingsOpen, setQuickSettingsOpen] = useState(false);
@@ -105,9 +115,17 @@ export function TmDocumentShell() {
   const [themePref, setThemePref] = useState<ThemePreference>('system');
   const [badgeMode, setBadgeMode] = useState<ProviderDisplayMode>('both');
 
-  const [editorDocId, setEditorDocId] = useState<string | undefined>(undefined);
-  const [libraryTab, setLibraryTab] = useState<'files' | 'jobs'>('files');
-  const [settingsSubTab, setSettingsSubTab] = useState<'ai' | 'storage' | 'pwa' | 'notifications'>('ai');
+  const queryDocId = searchParams.get('docId') || undefined;
+  const querySubTab = searchParams.get('tab') || undefined;
+  const [editorDocId, setEditorDocId] = useState<string | undefined>(queryDocId);
+  const [libraryTab, setLibraryTab] = useState<'files' | 'jobs'>(
+    querySubTab === 'jobs' ? 'jobs' : 'files'
+  );
+  const [settingsSubTab, setSettingsSubTab] = useState<'ai' | 'storage' | 'pwa' | 'notifications'>(
+    querySubTab === 'storage' || querySubTab === 'pwa' || querySubTab === 'notifications'
+      ? querySubTab
+      : 'ai'
+  );
 
   // Cached workspace datasets
   const [docs, setDocs] = useState<StoredDoc[]>([]);
@@ -138,10 +156,10 @@ export function TmDocumentShell() {
     () => [
       { id: 'dashboard', label: t.nav.dashboard, icon: LayoutGrid },
       { id: 'editor', label: t.common.compose, icon: FileText },
-      { id: 'convert', label: locale === 'en' ? 'Convert' : 'Chuyển đổi', icon: ArrowRightLeft },
+      { id: 'convert', label: t.nav.mobileConvert, icon: ArrowRightLeft },
       { id: 'settings', label: t.nav.mobileAiStorage, icon: SlidersHorizontal },
     ],
-    [t, locale]
+    [t]
   );
 
   const loadWorkspaceData = useCallback(async () => {
@@ -217,17 +235,14 @@ export function TmDocumentShell() {
 
       if (result.status === 'quota_exceeded') {
         await dispatchSmartNotification({
-          title:
-            locale === 'en'
-              ? `${provider.name}: Quota exceeded (HTTP 429)`
-              : `${provider.name}: Hết hạn mức Quota (HTTP 429)`,
+          title: t.shell.quotaExceededTitle.replace('{name}', provider.name),
           body: result.message,
           category: 'system',
           targetView: 'settings',
         });
       }
     },
-    [loadWorkspaceData, locale]
+    [loadWorkspaceData, t]
   );
 
   const handleTestStorageProvider = useCallback(
@@ -275,9 +290,6 @@ export function TmDocumentShell() {
         ? savedBadge
         : 'both';
 
-    const params = new URLSearchParams(window.location.search);
-    const initialView = params.get('view') as ViewId | null;
-
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker
         .register('/sw.js', { scope: '/' })
@@ -290,7 +302,7 @@ export function TmDocumentShell() {
             const url = new URL(event.data.url, window.location.origin);
             const v = url.searchParams.get('view') as ViewId | null;
             if (v && VALID_VIEWS.includes(v)) {
-              setActiveView(v);
+              router.push(v === 'dashboard' ? '/' : `/${v}`);
             }
           } catch {
             // ignore
@@ -316,9 +328,6 @@ export function TmDocumentShell() {
         if (!active) return;
         setThemePref(resolvedTheme);
         setBadgeMode(resolvedBadge);
-        if (initialView && VALID_VIEWS.includes(initialView)) {
-          setActiveView(initialView);
-        }
         setReady(true);
       });
 
@@ -326,7 +335,7 @@ export function TmDocumentShell() {
       active = false;
       media.removeEventListener('change', onMediaChange);
     };
-  }, [loadWorkspaceData]);
+  }, [loadWorkspaceData, router]);
 
   // Automated online/offline connectivity notification
   useEffect(() => {
@@ -338,27 +347,21 @@ export function TmDocumentShell() {
       prevOnlineRef.current = isOnline;
       if (!isOnline) {
         dispatchSmartNotification({
-          title: locale === 'en' ? 'Switched to offline mode' : 'Đã chuyển sang chế độ ngoại tuyến',
-          body:
-            locale === 'en'
-              ? 'Local document editing, conversions, and IndexedDB caching remain fully available.'
-              : 'Mọi công cụ soạn thảo, chuyển đổi DOCX/PDF/Ảnh và bộ nhớ đệm cục bộ vẫn hoạt động bình thường.',
+          title: t.shell.offlineNotifTitle,
+          body: t.shell.offlineNotifBody,
           category: 'offline',
           targetView: 'settings',
         }).catch(() => undefined);
       } else {
         dispatchSmartNotification({
-          title: locale === 'en' ? 'Network connection restored' : 'Đã khôi phục kết nối mạng',
-          body:
-            locale === 'en'
-              ? 'Cloud AI providers and remote Storage endpoints are ready again.'
-              : 'Trợ lý AI đám mây và các điểm cuối Storage đã sẵn sàng trở lại.',
+          title: t.shell.onlineNotifTitle,
+          body: t.shell.onlineNotifBody,
           category: 'offline',
           targetView: 'dashboard',
         }).catch(() => undefined);
       }
     }
-  }, [isOnline, locale]);
+  }, [isOnline, t]);
 
   // Automated periodic reminder scheduler
   useEffect(() => {
@@ -368,14 +371,8 @@ export function TmDocumentShell() {
         if (settings.enabled && settings.autoReminderMinutes > 0) {
           intervalId = window.setInterval(() => {
             dispatchSmartNotification({
-              title:
-                locale === 'en'
-                  ? 'Document compliance review reminder'
-                  : 'Nhắc rà soát thể thức tài liệu',
-              body:
-                locale === 'en'
-                  ? 'Review your drafts saved in tm-document before publishing.'
-                  : 'Kiểm tra lại các bản thảo đang lưu trong tm-document trước khi ban hành.',
+              title: t.shell.reminderNotifTitle,
+              body: t.shell.reminderNotifBody,
               category: 'reminder',
               targetView: 'editor',
             }).catch(() => undefined);
@@ -387,32 +384,43 @@ export function TmDocumentShell() {
     return () => {
       if (intervalId !== null) window.clearInterval(intervalId);
     };
-  }, [activeView, locale]);
+  }, [activeView, t]);
 
-  const navigate = (view: string, opts?: { docId?: string; subTab?: string }) => {
-    const target: ViewId = VALID_VIEWS.includes(view as ViewId)
-      ? (view as ViewId)
-      : 'dashboard';
-    if (opts?.docId) setEditorDocId(opts.docId);
-    if (target === 'library' && opts?.subTab === 'jobs') setLibraryTab('jobs');
-    else if (target === 'library') setLibraryTab('files');
-    if (
-      target === 'settings' &&
-      (opts?.subTab === 'ai' ||
-        opts?.subTab === 'storage' ||
-        opts?.subTab === 'pwa' ||
-        opts?.subTab === 'notifications')
-    ) {
-      setSettingsSubTab(opts.subTab);
-    }
+  const navigate = useCallback(
+    (view: string, opts?: { docId?: string; subTab?: string }) => {
+      const target: ViewId = VALID_VIEWS.includes(view as ViewId)
+        ? (view as ViewId)
+        : 'dashboard';
+      if (opts?.docId) setEditorDocId(opts.docId);
+      if (target === 'library' && opts?.subTab === 'jobs') setLibraryTab('jobs');
+      else if (target === 'library') setLibraryTab('files');
+      if (
+        target === 'settings' &&
+        (opts?.subTab === 'ai' ||
+          opts?.subTab === 'storage' ||
+          opts?.subTab === 'pwa' ||
+          opts?.subTab === 'notifications')
+      ) {
+        setSettingsSubTab(opts.subTab);
+      }
 
-    if (target !== activeView) {
-      setViewTransitioning(true);
-      setActiveView(target);
-      window.setTimeout(() => setViewTransitioning(false), 220);
-    }
-    setMobileMoreOpen(false);
-  };
+      const nextParams = new URLSearchParams();
+      if (target === 'editor' && opts?.docId) nextParams.set('docId', opts.docId);
+      if ((target === 'library' || target === 'settings') && opts?.subTab) {
+        nextParams.set('tab', opts.subTab);
+      }
+      const qs = nextParams.toString();
+      const href = (target === 'dashboard' ? '/' : `/${target}`) + (qs ? `?${qs}` : '');
+
+      if (target !== activeView) {
+        setViewTransitioning(true);
+        window.setTimeout(() => setViewTransitioning(false), 200);
+      }
+      router.push(href);
+      setMobileMoreOpen(false);
+    },
+    [activeView, router]
+  );
 
   const currentNavLabel = navItems.find((n) => n.id === activeView)?.label || t.nav.dashboard;
   const isSecondaryMobileView =
@@ -422,7 +430,7 @@ export function TmDocumentShell() {
     activeView === 'profiles';
 
   return (
-    <div className="min-h-screen flex text-slate-900 dark:text-slate-100">
+    <div className="h-dvh overflow-hidden flex text-slate-900 dark:text-slate-100">
       <PWASplashScreen ready={ready} />
 
       {/* Top smooth animated route loading bar */}
@@ -440,21 +448,29 @@ export function TmDocumentShell() {
         )}
       </AnimatePresence>
 
-      {/* Desktop Linear Glass Sidebar (256px) */}
-      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 glass-bar border-r z-30">
-        <div className="flex h-14 items-center gap-2.5 border-b border-slate-200/70 dark:border-slate-800/80 px-5">
+      {/* Desktop Linear Glass Sidebar (240px, independent scroll) */}
+      <aside className="hidden lg:flex lg:w-60 lg:shrink-0 lg:flex-col h-full min-h-0 glass-bar border-r z-30">
+        <div className="flex h-12 shrink-0 items-center gap-2.5 border-b border-slate-200/70 dark:border-white/[0.06] px-4">
           <img
             src="/icon.svg"
-            alt="tm-document"
-            className="h-7 w-7 rounded-lg shrink-0"
+            alt="TM Document"
+            className="h-6 w-6 rounded-md shrink-0"
             referrerPolicy="no-referrer"
           />
-          <span className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
-            tm-document
-          </span>
+          <div className="min-w-0 leading-tight">
+            <span className="block text-xs sm:text-sm font-medium tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
+              TM Document
+            </span>
+            <span className="block font-mono-tabular text-[10px] text-slate-400 dark:text-slate-500">
+              v{pkg.version}
+            </span>
+          </div>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1" aria-label={t.nav.mainNavigation}>
+        <nav
+          className="flex-1 min-h-0 overflow-y-auto px-2.5 py-3 space-y-0.5"
+          aria-label={t.nav.mainNavigation}
+        >
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = activeView === item.id;
@@ -463,56 +479,101 @@ export function TmDocumentShell() {
                 key={item.id}
                 type="button"
                 onClick={() => navigate(item.id)}
-                className={`flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
+                className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-xs font-normal transition-colors whitespace-nowrap ${
                   active
-                    ? 'bg-blue-600/12 dark:bg-blue-500/18 text-blue-700 dark:text-blue-300'
-                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100'
+                    ? 'bg-blue-600/12 dark:bg-blue-500/18 text-blue-700 dark:text-blue-300 border border-blue-500/20'
+                    : 'text-slate-600 dark:text-slate-400 border border-transparent hover:bg-slate-200/50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
               >
-                <Icon className="h-4 w-4 shrink-0" />
+                <Icon className="h-3.5 w-3.5 shrink-0" />
                 <span className="truncate">{item.label}</span>
               </button>
             );
           })}
+
+          <div className="pt-2 mt-2 border-t border-slate-200/60 dark:border-white/[0.06]">
+            <Link
+              href="/guide"
+              className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-xs font-normal text-slate-600 dark:text-slate-400 border border-transparent hover:bg-slate-200/50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100 transition-colors whitespace-nowrap"
+            >
+              <BookOpen className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{t.nav.guide}</span>
+            </Link>
+          </div>
         </nav>
 
-        <div className="border-t border-slate-200/70 dark:border-slate-800/80 p-3.5 space-y-2.5">
+        <div className="shrink-0 border-t border-slate-200/70 dark:border-white/[0.06] p-3 space-y-2">
           <PWAInstallButton compact />
           <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center">
             {isOnline ? t.common.onlineCacheSynced : t.common.offlineLocalMode}
           </p>
+          <div className="flex items-center justify-center gap-3 text-[10px] text-slate-400 dark:text-slate-500">
+            <Link href="/privacy" className="hover:text-slate-700 dark:hover:text-slate-300">
+              {t.nav.privacyShort}
+            </Link>
+            <span aria-hidden="true">·</span>
+            <Link href="/terms" className="hover:text-slate-700 dark:hover:text-slate-300">
+              {t.nav.termsShort}
+            </Link>
+            <span aria-hidden="true">·</span>
+            <Link href="/guide" className="hover:text-slate-700 dark:hover:text-slate-300">
+              {t.nav.guideShort}
+            </Link>
+          </div>
         </div>
       </aside>
 
-      {/* Main Content Shell */}
-      <div className="flex flex-1 flex-col lg:pl-64 min-w-0">
-        {/* Compact Linear Glass Header
-            Exact right-side order requested:
-            [ModelSelector (md+)]  [+ Compose]  [Notify]  [Quick Settings (far-rightmost corner)] */}
-        <header className="sticky top-0 z-20 flex h-13 sm:h-14 items-center justify-between gap-3 border-b glass-bar px-3.5 sm:px-6">
-          <div className="flex items-center gap-2.5 min-w-0">
+      {/* Main Content Shell (independent scroll & min-h-0) */}
+      <div className="flex flex-1 flex-col min-w-0 min-h-0 h-full">
+        {/* Compact Linear Glass Header */}
+        <header className="shrink-0 z-20 flex h-12 items-center justify-between gap-3 border-b glass-bar px-3.5 sm:px-5">
+          <div className="flex items-center gap-2 min-w-0">
             <img
               src="/icon.svg"
-              alt="tm-document"
-              className="h-7 w-7 rounded-lg lg:hidden shrink-0"
+              alt="TM Document"
+              className="h-6 w-6 rounded-md lg:hidden shrink-0"
               referrerPolicy="no-referrer"
             />
-            <div className="flex items-center gap-2 text-sm min-w-0">
+            <div className="flex items-center gap-2 text-xs sm:text-sm min-w-0">
               <button
                 type="button"
                 onClick={() => navigate('dashboard')}
-                className="font-bold text-slate-900 dark:text-slate-100 hover:text-blue-600 whitespace-nowrap shrink-0"
+                className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 hover:text-blue-600 whitespace-nowrap shrink-0"
               >
-                tm-document
+                TM Document
               </button>
               <span className="text-slate-400 hidden sm:inline" aria-hidden="true">/</span>
-              <span className="font-medium text-slate-600 dark:text-slate-300 truncate hidden sm:inline">
+              <span className="text-xs font-normal text-slate-500 dark:text-slate-400 truncate hidden sm:inline">
                 {currentNavLabel}
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
+            {/* 1. Compose primary button */}
+            <button
+              type="button"
+              onClick={() => navigate('editor')}
+              className="hidden sm:inline-flex btn-glass-primary h-8 px-2.5 shrink-0"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>{t.common.compose}</span>
+            </button>
+
+             {/* 2. Notification icon */}
+             <div className="md:hidden">
+              <ModelSelector
+                providers={aiProviders}
+                selectedProviderId={effectiveProviderId}
+                selectedModel={effectiveModel}
+                onSelect={handleSelectModel}
+                onTestProvider={handleTestAiProvider}
+                onOpenManage={() => navigate('settings', { subTab: 'ai' })}
+                displayMode={badgeMode}
+                mobileIconOnly
+              />
+            </div>
+
             <div className="hidden md:block">
               <ModelSelector
                 providers={aiProviders}
@@ -527,50 +588,42 @@ export function TmDocumentShell() {
               />
             </div>
 
-            {/* 1. Compose primary button (inward of Notify) */}
-            <button
-              type="button"
-              onClick={() => navigate('editor')}
-              className="hidden sm:inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>{t.common.compose}</span>
-            </button>
-
-            {/* 2. Notification icon (between Compose and Quick Settings) */}
+            {/* 3. Notification icon */}
             <NotificationCenter onNavigate={(v) => navigate(v)} />
 
-            {/* 3. Quick System Settings icon — far-rightmost corner */}
+            {/* 4. Quick System Settings icon */}
             <button
               type="button"
               onClick={() => setQuickSettingsOpen(true)}
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200/80 dark:border-slate-700/80 bg-white/75 dark:bg-slate-900/75 text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 transition-colors"
+              className="btn-glass h-8 w-8 p-0 shrink-0"
               aria-label={t.quickSettings.openAria}
               title={t.quickSettings.title}
             >
-              <Settings className="h-4 w-4" />
+              <Settings className="h-3.5 w-3.5" />
             </button>
           </div>
         </header>
 
         {/* Non-intrusive offline connectivity bar */}
         {!isOnline && (
-          <div className="flex items-center justify-center gap-2 border-b border-amber-200/80 dark:border-amber-900/80 bg-amber-50/90 dark:bg-amber-950/70 px-4 py-1.5 text-xs font-medium text-amber-900 dark:text-amber-200">
+          <div className="shrink-0 flex items-center justify-center gap-2 border-b border-amber-200/80 dark:border-amber-900/80 bg-amber-50/90 dark:bg-amber-950/70 px-4 py-1 text-xs font-medium text-amber-900 dark:text-amber-200">
             <WifiOff className="h-3.5 w-3.5 shrink-0" />
             <span className="truncate">{t.common.offlineBanner}</span>
           </div>
         )}
 
-        {/* Animated Main Viewport */}
-        <main className="flex-1 mx-auto w-full max-w-7xl px-3.5 pt-4 pb-24 sm:px-6 sm:py-6 lg:px-8 lg:pb-8">
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={activeView}
-              initial={reducedMotion ? { opacity: 1 } : { opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={reducedMotion ? { opacity: 1 } : { opacity: 0, y: -6 }}
-              transition={{ duration: reducedMotion ? 0.05 : 0.16, ease: [0.16, 1, 0.3, 1] }}
-            >
+        {/* Independent Scrolling Main Content Area (wider body + min-h-0) */}
+        <main className="flex-1 min-h-0 overflow-y-auto">
+          <div className="mx-auto w-full max-w-[1600px] min-h-full flex flex-col px-4 pt-4 pb-24 sm:px-6 sm:py-5 lg:px-8 lg:pb-6">
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={activeView}
+                initial={reducedMotion ? { opacity: 1 } : { opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={reducedMotion ? { opacity: 1 } : { opacity: 0, y: -4 }}
+                transition={{ duration: reducedMotion ? 0.05 : 0.14, ease: [0.16, 1, 0.3, 1] }}
+                className="flex-1 min-h-0 flex flex-col"
+              >
               {activeView === 'dashboard' && (
                 <DashboardView
                   docs={docs}
@@ -635,8 +688,9 @@ export function TmDocumentShell() {
                   onDataChanged={loadWorkspaceData}
                 />
               )}
-            </motion.div>
-          </AnimatePresence>
+              </motion.div>
+            </AnimatePresence>
+          </div>
         </main>
       </div>
 

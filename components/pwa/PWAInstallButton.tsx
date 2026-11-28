@@ -55,7 +55,7 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
           <button
             type="button"
             onClick={() => setShowGuide(false)}
-            className="rounded-lg bg-slate-900 dark:bg-slate-100 px-4 py-2 text-xs font-medium text-white dark:text-slate-900 hover:opacity-90 transition-opacity"
+            className="btn-glass h-8 px-3"
           >
             {t.common.understand}
           </button>

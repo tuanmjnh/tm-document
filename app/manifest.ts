@@ -3,8 +3,8 @@ import type { MetadataRoute } from 'next';
 export default function manifest(): MetadataRoute.Manifest {
   return {
     id: '/',
-    name: 'tm-document — Studio Văn Bản & Thể Thức',
-    short_name: 'tm-document',
+    name: 'TM Document — Studio Văn Bản & Thể Thức',
+    short_name: 'TM Document',
     description:
       'Studio xử lý văn bản, chuẩn hóa thể thức hành chính Việt Nam, công cụ PDF/Ảnh/Excel và AI trợ lý văn thư — hoạt động mượt mà ngoại tuyến.',
     start_url: '/',
@@ -40,21 +40,21 @@ export default function manifest(): MetadataRoute.Manifest {
         name: 'Soạn thảo & Thể thức',
         short_name: 'Soạn thảo',
         description: 'Mở trình soạn thảo kiểm tra thể thức NĐ 30/2020',
-        url: '/?view=editor',
+        url: '/editor',
         icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
       },
       {
         name: 'Chuyển đổi tài liệu',
         short_name: 'Chuyển đổi',
         description: 'Chuyển đổi DOCX, PDF, Markdown, HTML, Excel',
-        url: '/?view=convert',
+        url: '/convert',
         icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
       },
       {
         name: 'Công cụ PDF & Ảnh',
         short_name: 'PDF & Ảnh',
         description: 'Tách ghép PDF, xóa nền và chuyển đổi icon cục bộ',
-        url: '/?view=pdf',
+        url: '/pdf',
         icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
       },
     ],

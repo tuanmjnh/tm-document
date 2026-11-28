@@ -26,6 +26,8 @@ import type { DocModel } from '@/shared/docmodel/schema';
 import { saveJob, saveLibraryFile } from '@/lib/cache/offline-db';
 import { dispatchSmartNotification } from '@/lib/pwa/notifications';
 import { useI18n } from '@/lib/i18n/I18nProvider';
+import { TextArea } from '@/components/ui/FormControls';
+import { AppSelect } from '@/components/ui/select';
 
 interface ConverterStudioViewProps {
   profiles: StyleProfile[];
@@ -157,7 +159,7 @@ export function ConverterStudioView({ profiles, onDataChanged }: ConverterStudio
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-1">
-        <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">
+        <h1 className="text-sm sm:text-base font-medium text-slate-900 dark:text-slate-100">
           {t.converter.title}
         </h1>
         <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -194,10 +196,10 @@ export function ConverterStudioView({ profiles, onDataChanged }: ConverterStudio
               <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
                 {t.converter.orPaste}
               </span>
-              <select
+              <AppSelect
                 value={pasteFormat}
                 onChange={(e) => setPasteFormat(e.target.value as FormatId)}
-                className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-900 px-2.5 py-1 text-xs text-slate-800 dark:text-slate-200"
+                className="w-auto min-w-[110px] h-7"
               >
                 <option value="md">Markdown</option>
                 <option value="html">HTML</option>
@@ -205,17 +207,18 @@ export function ConverterStudioView({ profiles, onDataChanged }: ConverterStudio
                 <option value="json">JSON</option>
                 <option value="xml">XML</option>
                 <option value="txt">{t.converter.plainText}</option>
-              </select>
+              </AppSelect>
             </div>
-            <textarea
+            <TextArea
               rows={7}
+              maxLength={50000}
               value={pasteText}
               onChange={(e) => {
                 setPasteText(e.target.value);
                 if (e.target.value.trim()) setSourceFile(null);
               }}
               placeholder={t.converter.pastePlaceholder}
-              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-950/80 p-3 text-sm font-mono text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
+              className="font-mono-tabular"
             />
           </div>
         </div>
@@ -232,10 +235,8 @@ export function ConverterStudioView({ profiles, onDataChanged }: ConverterStudio
                   key={fmt}
                   type="button"
                   onClick={() => setTargetFormat(fmt)}
-                  className={`rounded-xl border px-3 py-2 text-xs font-medium uppercase transition-colors ${
-                    targetFormat === fmt
-                      ? 'border-blue-600 bg-blue-600 text-white'
-                      : 'border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-slate-950/60 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  className={`h-8 px-3 uppercase ${
+                    targetFormat === fmt ? 'btn-glass-primary' : 'btn-glass'
                   }`}
                 >
                   {fmt}
@@ -257,17 +258,16 @@ export function ConverterStudioView({ profiles, onDataChanged }: ConverterStudio
             </label>
 
             {applyVnProfile && (
-              <select
+              <AppSelect
                 value={selectedProfileId}
                 onChange={(e) => setSelectedProfileId(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
               >
                 {profiles.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
                   </option>
                 ))}
-              </select>
+              </AppSelect>
             )}
           </div>
 
@@ -282,7 +282,7 @@ export function ConverterStudioView({ profiles, onDataChanged }: ConverterStudio
             type="button"
             onClick={handleConvert}
             disabled={busy}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60 transition-colors"
+            className="btn-glass-primary h-8 px-3 w-full disabled:opacity-60"
           >
             <ArrowRightLeft className="h-4 w-4" />
             <span>
@@ -314,7 +314,7 @@ export function ConverterStudioView({ profiles, onDataChanged }: ConverterStudio
               <button
                 type="button"
                 onClick={handleDownload}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 dark:bg-slate-100 px-3 py-2 text-xs font-semibold text-white dark:text-slate-900 hover:opacity-90"
+                className="btn-glass h-8 px-3 w-full"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>{t.converter.downloadResult}</span>

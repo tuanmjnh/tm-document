@@ -22,6 +22,8 @@ import type { UserAiProvider, UserStorageProvider } from '@/shared/providers/cat
 import type { ProviderDisplayMode } from '@/components/studio/QuickSettingsSlideover';
 import { ModelSelector } from '@/components/ai/ModelSelector';
 import { ProviderBadge, getHealthMeta } from '@/components/providers/ProviderBadge';
+import { BasePage, BentoCard, CompactButton } from '@/components/ui/BasePage';
+import { TextInput } from '@/components/ui/FormControls';
 import { useI18n } from '@/lib/i18n/I18nProvider';
 
 interface DashboardViewProps {
@@ -98,89 +100,94 @@ export function DashboardView({
   };
 
   return (
-    <div className="space-y-6 sm:space-y-8">
+    <BasePage className="gap-5">
       {/* Linear Flat Glassmorphism Bento Hero Row */}
-      <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <div className="glass-surface rounded-2xl p-5 sm:p-7 lg:col-span-8 flex flex-col justify-between gap-6">
-          <div className="space-y-3">
-            <p className="text-xs font-medium text-blue-600 dark:text-blue-400">
+      <section className="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
+        <BentoCard
+          className="lg:col-span-8 p-5 sm:p-6"
+          bodyClassName="justify-between gap-5"
+        >
+          <div className="space-y-2.5">
+            <p className="text-[11px] font-normal text-blue-600 dark:text-blue-400">
               {t.dashboard.eyebrow}
             </p>
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-50 [text-wrap:balance]">
+            <h1 className="text-base sm:text-lg font-medium tracking-tight text-slate-900 dark:text-slate-50 [text-wrap:balance]">
               {t.dashboard.headline}
             </h1>
-            <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-400 max-w-2xl">
+            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400 max-w-2xl">
               {t.dashboard.subheadline}
             </p>
-            <div className="flex flex-wrap items-center gap-2.5 pt-1">
-              <button
+            <div className="flex flex-wrap items-center gap-2 pt-2">
+              <CompactButton
                 type="button"
+                variant="primary"
+                size="md"
                 onClick={() => onNavigate('editor')}
-                className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0"
               >
                 <span>{t.dashboard.ctaEditor}</span>
-                <ArrowRight className="h-4 w-4" />
-              </button>
-              <button
+                <ArrowRight className="h-3.5 w-3.5" />
+              </CompactButton>
+              <CompactButton
                 type="button"
+                variant="secondary"
+                size="md"
                 onClick={() => onNavigate('convert')}
-                className="inline-flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/75 dark:bg-slate-900/75 px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
               >
-                <FileSpreadsheet className="h-4 w-4" />
+                <FileSpreadsheet className="h-3.5 w-3.5" />
                 <span>{t.dashboard.ctaConvert}</span>
-              </button>
+              </CompactButton>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-4 border-t border-slate-200/80 dark:border-slate-800/80 pt-4 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3.5 border-t border-slate-200/70 dark:border-white/[0.06] pt-3.5 sm:grid-cols-4">
             <div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">{t.dashboard.statDocs}</p>
-              <p className="mt-1 text-xl font-bold text-slate-900 dark:text-slate-100 font-mono-tabular">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">{t.dashboard.statDocs}</p>
+              <p className="mt-0.5 text-base font-medium text-slate-900 dark:text-slate-100 font-mono-tabular">
                 {docs.length}
               </p>
             </div>
             <div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">{t.dashboard.statJobs}</p>
-              <p className="mt-1 text-xl font-bold text-slate-900 dark:text-slate-100 font-mono-tabular">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">{t.dashboard.statJobs}</p>
+              <p className="mt-0.5 text-base font-medium text-slate-900 dark:text-slate-100 font-mono-tabular">
                 {jobs.length}
               </p>
             </div>
             <div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">{t.dashboard.statCache}</p>
-              <p className="mt-1 text-xl font-bold text-slate-900 dark:text-slate-100 font-mono-tabular">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">{t.dashboard.statCache}</p>
+              <p className="mt-0.5 text-base font-medium text-slate-900 dark:text-slate-100 font-mono-tabular">
                 {cacheHitRate}%
               </p>
             </div>
             <div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">{t.dashboard.statConnection}</p>
-              <p className="mt-1 text-xs font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">{t.dashboard.statConnection}</p>
+              <p className="mt-1 text-xs font-normal text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
                 {isOnline ? (
                   <>
-                    <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                     <span>{t.common.online}</span>
                   </>
                 ) : (
                   <>
-                    <HardDrive className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                    <HardDrive className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
                     <span>{t.common.offline}</span>
                   </>
                 )}
               </p>
             </div>
           </div>
-        </div>
+        </BentoCard>
 
         {/* Side Bento Stack: Active AI Model & Storage Provider */}
-        <div className="lg:col-span-4 flex flex-col gap-4">
-          <div className="glass-surface rounded-2xl p-5 flex-1 flex flex-col justify-between gap-3">
+        <div className="lg:col-span-4 flex flex-col gap-3.5">
+          <BentoCard className="flex-1" bodyClassName="justify-between gap-3">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              <h2 className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 {t.dashboard.activeModelTitle}
               </h2>
               <button
                 type="button"
                 onClick={() => onNavigate('settings', { subTab: 'ai' })}
-                className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                className="inline-flex items-center gap-1 text-xs font-normal text-blue-600 dark:text-blue-400 hover:underline"
               >
                 <Settings2 className="h-3.5 w-3.5" />
                 <span>
@@ -199,9 +206,9 @@ export function DashboardView({
               displayMode={badgeMode}
               align="right"
             />
-          </div>
+          </BentoCard>
 
-          <div className="glass-surface rounded-2xl p-5 flex items-center justify-between gap-3">
+          <BentoCard bodyClassName="flex-row items-center justify-between gap-3">
             {defaultStorage ? (
               <div className="flex items-center gap-3 min-w-0">
                 <ProviderBadge
@@ -214,7 +221,7 @@ export function DashboardView({
                   <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                     {t.dashboard.defaultStorageLabel} ({storageProviders.length})
                   </p>
-                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                  <p className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
                     {defaultStorage.name}
                   </p>
                   <p
@@ -229,45 +236,45 @@ export function DashboardView({
             ) : (
               <span className="text-xs text-slate-500">{t.dashboard.noStorage}</span>
             )}
-            <button
+            <CompactButton
               type="button"
+              variant="secondary"
+              size="sm"
               onClick={() => onNavigate('settings', { subTab: 'storage' })}
-              className="rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
             >
               {t.common.manage}
-            </button>
-          </div>
+            </CompactButton>
+          </BentoCard>
         </div>
       </section>
 
       {/* Capability Registry Bento Grid */}
-      <section className="space-y-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <section className="space-y-3">
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
+            <h2 className="text-sm font-medium text-slate-900 dark:text-slate-100">
               {t.dashboard.catalogTitle}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">{t.dashboard.catalogSub}</p>
           </div>
-          <div className="relative w-full sm:w-64">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={t.dashboard.searchPlaceholder}
-              className="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/70 py-2 pl-9 pr-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
-            />
-          </div>
+          <TextInput
+            type="search"
+            value={query}
+            maxLength={80}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t.dashboard.searchPlaceholder}
+            leftIcon={<Search className="h-3.5 w-3.5" />}
+            containerClassName="w-full sm:w-68"
+          />
         </div>
 
-        <div className="flex items-center gap-1 overflow-x-auto rounded-xl bg-slate-200/70 dark:bg-slate-800/70 p-1 w-full sm:w-fit">
+        <div className="flex items-center gap-1 overflow-x-auto rounded-lg bg-slate-200/70 dark:bg-slate-800/70 p-0.5 w-full sm:w-fit">
           {(['all', 'document', 'pdf', 'image', 'ai'] as const).map((g) => (
             <button
               key={g}
               type="button"
               onClick={() => setGroupFilter(g)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              className={`rounded-md px-2.5 py-1 text-xs font-normal transition-colors whitespace-nowrap shrink-0 ${
                 groupFilter === g
                   ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -279,8 +286,8 @@ export function DashboardView({
         </div>
 
         {filteredOps.length === 0 ? (
-          <div className="glass-surface rounded-2xl p-10 text-center">
-            <p className="text-sm text-slate-600 dark:text-slate-400">
+          <BentoCard className="p-8 text-center">
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
               {t.dashboard.noToolsFound} &ldquo;{query}&rdquo;.
             </p>
             <button
@@ -289,13 +296,13 @@ export function DashboardView({
                 setQuery('');
                 setGroupFilter('all');
               }}
-              className="mt-3 text-xs font-medium text-blue-600 hover:underline"
+              className="mt-2.5 text-xs font-normal text-blue-600 hover:underline"
             >
               {t.dashboard.resetFilter}
             </button>
-          </div>
+          </BentoCard>
         ) : (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
             {filteredOps.map((op) => {
               const Icon = getGroupIcon(op.group);
               return (
@@ -303,20 +310,20 @@ export function DashboardView({
                   key={op.id}
                   type="button"
                   onClick={() => onNavigate(op.viewTarget, { subTab: op.id })}
-                  className="glass-surface group flex flex-col justify-between rounded-2xl p-5 text-left hover:border-blue-400/70 dark:hover:border-blue-500/70 transition-colors"
+                  className="glass-surface group flex flex-col justify-between rounded-lg p-3.5 text-left hover:border-blue-400/70 dark:hover:border-blue-500/70 transition-colors"
                 >
-                  <div className="space-y-2.5">
-                    <div className="flex items-start justify-between gap-3">
-                      <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
+                  <div className="space-y-1.5">
+                    <div className="flex items-start justify-between gap-2.5">
+                      <h3 className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
                         {op.label}
                       </h3>
-                      <Icon className="h-4 w-4 text-slate-400 group-hover:text-blue-600 dark:group-hover:text-blue-400 shrink-0 mt-0.5 transition-colors" />
+                      <Icon className="h-3.5 w-3.5 text-slate-400 group-hover:text-blue-600 dark:group-hover:text-blue-400 shrink-0 mt-0.5 transition-colors" />
                     </div>
                     <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
                       {op.description}
                     </p>
                   </div>
-                  <div className="mt-4 flex items-center justify-between gap-2 border-t border-slate-200/60 dark:border-slate-800/80 pt-3 text-[11px] text-slate-500 dark:text-slate-400">
+                  <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-200/60 dark:border-white/[0.06] pt-2.5 text-[11px] text-slate-500 dark:text-slate-400">
                     <span className="truncate">{op.runtimeLabel}</span>
                     <span className="font-mono-tabular uppercase shrink-0">
                       {op.inputs.slice(0, 3).join('/')} → {op.outputs.slice(0, 2).join('/')}
@@ -330,23 +337,23 @@ export function DashboardView({
       </section>
 
       {/* Recent Documents & Activity Bento Split */}
-      <section className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        <div className="glass-surface rounded-2xl overflow-hidden">
-          <div className="flex items-center justify-between border-b border-slate-200/80 dark:border-slate-800/80 px-5 py-3.5">
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              {t.dashboard.recentDocs}
-            </h2>
+      <section className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
+        <BentoCard
+          title={t.dashboard.recentDocs}
+          noPadding
+          actions={
             <button
               type="button"
               onClick={() => onNavigate('editor')}
-              className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
+              className="text-xs font-normal text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
             >
               {t.common.openAll}
             </button>
-          </div>
-          <div className="divide-y divide-slate-200/60 dark:divide-slate-800/70">
+          }
+        >
+          <div className="divide-y divide-slate-200/60 dark:divide-white/[0.06]">
             {docs.length === 0 ? (
-              <div className="px-5 py-8 text-center text-xs text-slate-500">
+              <div className="px-4 py-6 text-center text-xs text-slate-500">
                 {t.dashboard.noDocs}
               </div>
             ) : (
@@ -355,60 +362,60 @@ export function DashboardView({
                   key={d.id}
                   type="button"
                   onClick={() => onNavigate('editor', { docId: d.id })}
-                  className="flex w-full items-center justify-between gap-4 px-5 py-3.5 text-left hover:bg-slate-100/60 dark:hover:bg-slate-800/50 transition-colors"
+                  className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left hover:bg-slate-100/60 dark:hover:bg-slate-800/50 transition-colors"
                 >
                   <div className="min-w-0">
-                    <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                    <p className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
                       {d.title}
                     </p>
-                    <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
                       {d.profileId} · {t.dashboard.version} {d.version} ·{' '}
                       <span className="font-mono-tabular">
                         {new Date(d.updatedAt).toLocaleDateString(dateLocale)}
                       </span>
                     </p>
                   </div>
-                  <BookOpen className="h-4 w-4 text-slate-400 shrink-0" />
+                  <BookOpen className="h-3.5 w-3.5 text-slate-400 shrink-0" />
                 </button>
               ))
             )}
           </div>
-        </div>
+        </BentoCard>
 
-        <div className="glass-surface rounded-2xl overflow-hidden">
-          <div className="flex items-center justify-between border-b border-slate-200/80 dark:border-slate-800/80 px-5 py-3.5">
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              {t.dashboard.recentJobs}
-            </h2>
+        <BentoCard
+          title={t.dashboard.recentJobs}
+          noPadding
+          actions={
             <button
               type="button"
               onClick={() => onNavigate('library', { subTab: 'jobs' })}
-              className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
+              className="text-xs font-normal text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
             >
               {t.dashboard.viewLogs}
             </button>
-          </div>
-          <div className="divide-y divide-slate-200/60 dark:divide-slate-800/70">
+          }
+        >
+          <div className="divide-y divide-slate-200/60 dark:divide-white/[0.06]">
             {jobs.length === 0 ? (
-              <div className="px-5 py-8 text-center text-xs text-slate-500">
+              <div className="px-4 py-6 text-center text-xs text-slate-500">
                 {t.dashboard.noJobs}
               </div>
             ) : (
               jobs.slice(0, 4).map((job) => (
                 <div
                   key={job.id}
-                  className="flex items-center justify-between gap-4 px-5 py-3.5"
+                  className="flex items-center justify-between gap-3 px-4 py-2.5"
                 >
                   <div className="min-w-0">
-                    <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                    <p className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
                       {job.label}
                     </p>
-                    <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 truncate">
+                    <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 truncate">
                       {job.inputSummary}
                       {job.outputSummary ? ` → ${job.outputSummary}` : ''}
                     </p>
                   </div>
-                  <div className="flex items-center gap-1.5 text-xs shrink-0">
+                  <div className="flex items-center gap-1.5 text-[11px] shrink-0">
                     {job.status === 'completed' ? (
                       <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                     ) : job.status === 'failed' ? (
@@ -427,8 +434,8 @@ export function DashboardView({
               ))
             )}
           </div>
-        </div>
+        </BentoCard>
       </section>
-    </div>
+    </BasePage>
   );
 }
