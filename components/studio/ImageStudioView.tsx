@@ -32,7 +32,7 @@ interface ImageStudioViewProps {
 }
 
 export function ImageStudioView({ onDataChanged }: ImageStudioViewProps) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const [tab, setTab] = useState<ImageTab>('convert');
   const [encoders, setEncoders] = useState({ png: true, jpeg: true, webp: true, avif: false });
 
@@ -121,7 +121,7 @@ export function ImageStudioView({ onDataChanged }: ImageStudioViewProps) {
         results.push(res);
         await saveLibraryFile({
           root: 'output',
-          folder: locale === 'en' ? 'Images & Icons' : 'Ảnh & Icon',
+          folder: t.image.folderName,
           name: res.filename,
           mime: res.blob.type,
           size: res.blob.size,
@@ -133,10 +133,9 @@ export function ImageStudioView({ onDataChanged }: ImageStudioViewProps) {
       await saveJob({
         id: `job-img-${Date.now()}`,
         opId: 'image.convert',
-        label:
-          locale === 'en'
-            ? `Convert ${results.length} images to ${target.toUpperCase()}`
-            : `Chuyển đổi ${results.length} ảnh sang ${target.toUpperCase()}`,
+        label: t.image.convertJobLabel
+          .replace('{count}', String(results.length))
+          .replace('{format}', target.toUpperCase()),
         runtime: 'browser',
         status: 'completed',
         progress: 100,
@@ -147,14 +146,8 @@ export function ImageStudioView({ onDataChanged }: ImageStudioViewProps) {
       });
       await onDataChanged();
       await dispatchSmartNotification({
-        title:
-          locale === 'en'
-            ? `Converted ${results.length} images`
-            : `Đã chuyển đổi ${results.length} tệp ảnh`,
-        body:
-          locale === 'en'
-            ? `Exported to ${target.toUpperCase()} locally on your device.`
-            : `Xuất định dạng ${target.toUpperCase()} thành công ngay trên thiết bị.`,
+        title: t.image.convertNotifTitle.replace('{count}', String(results.length)),
+        body: t.image.convertNotifBody.replace('{format}', target.toUpperCase()),
         category: 'job',
         targetView: 'image',
       });
@@ -199,9 +192,10 @@ export function ImageStudioView({ onDataChanged }: ImageStudioViewProps) {
     const resultCanvas = removeBackgroundChroma(previewCanvasRef.current, keyHex, tolerance, feather);
     setProcessedDataUrl(resultCanvas.toDataURL('image/png'));
     setStatusMsg(
-      locale === 'en'
-        ? `Removed key color ${keyHex} (tolerance ${tolerance}, feather ${feather}).`
-        : `Đã tách màu nền ${keyHex} (dung sai ${tolerance}, làm mịn ${feather}).`
+      t.image.removeBgStatus
+        .replace('{hex}', keyHex)
+        .replace('{tolerance}', String(tolerance))
+        .replace('{feather}', String(feather))
     );
   };
 
@@ -222,11 +216,7 @@ export function ImageStudioView({ onDataChanged }: ImageStudioViewProps) {
     if (!previewCanvasRef.current || !maskCanvasRef.current) return;
     const outCanvas = inpaintMaskedRegions(previewCanvasRef.current, maskCanvasRef.current, 45);
     setProcessedDataUrl(outCanvas.toDataURL('image/png'));
-    setStatusMsg(
-      locale === 'en'
-        ? 'Restored selected mask locally using inpainting. Original image remains untouched.'
-        : 'Đã phục hồi vùng chọn bằng thuật toán inpaint cục bộ. Bản gốc được giữ nguyên.'
-    );
+    setStatusMsg(t.image.inpaintStatus);
   };
 
   const handleSaveCanvasResult = async () => {
@@ -236,7 +226,7 @@ export function ImageStudioView({ onDataChanged }: ImageStudioViewProps) {
     const filename = `${studioFile.name.replace(/\.[^.]+$/, '')}-${suffix}.png`;
     await saveLibraryFile({
       root: 'output',
-      folder: locale === 'en' ? 'Images & Icons' : 'Ảnh & Icon',
+      folder: t.image.folderName,
       name: filename,
       mime: 'image/png',
       size: blob.size,
@@ -246,14 +236,7 @@ export function ImageStudioView({ onDataChanged }: ImageStudioViewProps) {
     await saveJob({
       id: `job-studio-${Date.now()}`,
       opId: tab === 'remove-bg' ? 'image.remove-bg' : 'image.inpaint',
-      label:
-        tab === 'remove-bg'
-          ? locale === 'en'
-            ? 'Local background removal'
-            : 'Tách nền ảnh cục bộ'
-          : locale === 'en'
-          ? 'Clean image watermark (Inpaint)'
-          : 'Xóa watermark ảnh (Inpaint)',
+      label: tab === 'remove-bg' ? t.image.removeBgJobLabel : t.image.inpaintJobLabel,
       runtime: 'browser',
       status: 'completed',
       progress: 100,
@@ -265,11 +248,8 @@ export function ImageStudioView({ onDataChanged }: ImageStudioViewProps) {
     await onDataChanged();
     downloadBlob(blob, filename);
     await dispatchSmartNotification({
-      title: locale === 'en' ? 'Edited image exported' : 'Xuất ảnh đã chỉnh sửa thành công',
-      body:
-        locale === 'en'
-          ? `"${filename}" was downloaded and saved to Library.`
-          : `Tệp "${filename}" đã tải xuống và lưu vào Thư viện.`,
+      title: t.image.exportedNotifTitle,
+      body: t.image.exportedNotifBody.replace('{name}', filename),
       category: 'job',
       targetView: 'library',
     });

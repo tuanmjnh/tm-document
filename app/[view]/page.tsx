@@ -10,6 +10,7 @@ const ROUTE_VIEWS: ViewId[] = [
   'image',
   'library',
   'profiles',
+  'ai',
   'settings',
 ];
 

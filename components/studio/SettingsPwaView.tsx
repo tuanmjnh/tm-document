@@ -69,6 +69,12 @@ import { ConfirmModal, DropdownActions, Slideover } from '@/components/ui/Overla
 import { BasePage, BentoCard, CompactButton, PageHeader } from '@/components/ui/BasePage';
 import { TextInput, TextArea } from '@/components/ui/FormControls';
 import { AppSelect } from '@/components/ui/select';
+import {
+  checkSupabaseStatus,
+  syncWorkspaceHybrid,
+  type SupabaseSyncStatus,
+} from '@/lib/supabase/sync';
+import { AiProvidersView } from '@/components/studio/AiProvidersView';
 
 type SettingsTab = 'ai' | 'storage' | 'pwa' | 'notifications';
 
@@ -129,6 +135,8 @@ export function SettingsPwaView({
 }: SettingsPwaViewProps) {
   const { t, locale } = useI18n();
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialSubTab || 'ai');
+  const [supabaseStatus, setSupabaseStatus] = useState<SupabaseSyncStatus | null>(null);
+  const [syncingSupabase, setSyncingSupabase] = useState(false);
 
   const [aiQuery, setAiQuery] = useState('');
   const [storageQuery, setStorageQuery] = useState('');
@@ -185,14 +193,16 @@ export function SettingsPwaView({
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
 
   const refreshDiagnostics = async () => {
-    const [est, notif] = await Promise.all([
+    const [est, notif, sbStatus] = await Promise.all([
       getStorageQuotaEstimate(),
       getNotificationSettings(),
+      checkSupabaseStatus(),
     ]);
     setMemStats(getMemoryCacheMetrics());
     setQuota(est);
     setPerm(getBrowserNotificationPermission());
     setNotifSettings(notif);
+    setSupabaseStatus(sbStatus);
 
     if ('serviceWorker' in navigator) {
       const reg = await navigator.serviceWorker.getRegistration();
@@ -569,294 +579,79 @@ export function SettingsPwaView({
 
       {/* TAB 1: MULTI AI PROVIDERS */}
       {activeTab === 'ai' && (
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
-            <BentoCard
-              title={t.settings.selectorTitle}
-              subtitle={t.settings.selectorSub}
-              className="lg:col-span-7"
-              actions={
-                <div className="flex items-center gap-0.5 rounded-md bg-slate-100 dark:bg-slate-800/80 p-0.5 text-[11px]">
-                  {(
-                    [
-                      { id: 'both', label: t.quickSettings.badgeBoth },
-                      { id: 'icon', label: t.quickSettings.badgeIcon },
-                      { id: 'text', label: t.quickSettings.badgeText },
-                    ] as const
-                  ).map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => onChangeBadgeMode(m.id)}
-                      className={`rounded px-2 py-0.5 font-normal transition-colors ${
-                        badgeMode === m.id
-                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                          : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
-                      }`}
-                    >
-                      {m.label}
-                    </button>
-                  ))}
-                </div>
-              }
-            >
-              <ModelSelector
-                providers={aiProviders}
-                selectedProviderId={selectedProviderId}
-                selectedModel={selectedModel}
-                onSelect={onSelectModel}
-                onTestProvider={handleRunSingleAiTest}
-                displayMode={badgeMode}
-              />
-            </BentoCard>
-
-            <BentoCard
-              className="lg:col-span-5"
-              bodyClassName="grid grid-cols-2 gap-3 content-between"
-            >
-              <div>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {t.settings.configuredProviders}
-                </p>
-                <p className="mt-0.5 text-xl font-bold font-mono-tabular text-slate-900 dark:text-slate-100">
-                  {aiProviders.length}
-                </p>
-                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                  {t.settings.from21Defs}
-                </p>
-              </div>
-              <div>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {t.settings.totalModels}
-                </p>
-                <p className="mt-0.5 text-xl font-bold font-mono-tabular text-slate-900 dark:text-slate-100">
-                  {totalModelsCount}
-                </p>
-                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                  {healthyAiCount} {t.settings.healthyCount}
-                </p>
-              </div>
-              <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 dark:border-white/[0.06] pt-2.5">
-                <span className="text-xs text-slate-600 dark:text-slate-400">
-                  {quotaIssueCount > 0 ? (
-                    <span className="text-amber-600 dark:text-amber-400 font-medium">
-                      {quotaIssueCount} {t.settings.quotaIssues}
-                    </span>
-                  ) : (
-                    t.settings.noQuotaIssues
-                  )}
-                </span>
-                <CompactButton
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  disabled={testingAllAi}
-                  onClick={handleRunAllAiTests}
-                >
-                  <Activity className={`h-3.5 w-3.5 ${testingAllAi ? 'animate-spin' : ''}`} />
-                  <span>{testingAllAi ? t.settings.testing : t.settings.testAll}</span>
-                </CompactButton>
-              </div>
-            </BentoCard>
-          </div>
-
-          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-            <TextInput
-              type="search"
-              value={aiQuery}
-              maxLength={80}
-              onChange={(e) => setAiQuery(e.target.value)}
-              placeholder={t.settings.searchAiPlaceholder}
-              leftIcon={<Search className="h-3.5 w-3.5" />}
-              containerClassName="flex-1 max-w-md"
-            />
-
-            <CompactButton
-              type="button"
-              variant="primary"
-              size="md"
-              onClick={() => openAddAiDrawer('openai')}
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>{t.settings.addAiBtn}</span>
-            </CompactButton>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
-            {filteredAiProviders.map((provider) => {
-              const def = getAiDefinition(provider.definitionKey);
-              const health = getHealthMeta(provider.health.status, locale);
-              const isTesting = testingId === provider.id;
-              const sessionKeyLoaded =
-                provider.adapterType === 'google_gemini_server' ||
-                !def.requiresKey ||
-                hasSessionSecret(provider.id);
-
-              return (
-                <div
-                  key={provider.id}
-                  className={`glass-surface rounded-lg p-4 flex flex-col justify-between gap-3 transition-opacity ${
-                    provider.isActive ? '' : 'opacity-60'
-                  }`}
-                >
-                  <div className="space-y-3">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <ProviderBadge
-                          kind="ai"
-                          providerKey={provider.definitionKey}
-                          display="icon"
-                          size="md"
-                        />
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <h3 className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
-                              {provider.name}
-                            </h3>
-                            {provider.isDefault && (
-                              <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 shrink-0">
-                                · {t.common.defaultBadge}
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-xs text-slate-500 dark:text-slate-400 truncate font-mono-tabular">
-                            {provider.baseUrl}
-                          </p>
-                        </div>
-                      </div>
-
-                      <DropdownActions
-                        label={`${t.common.actions} ${provider.name}`}
-                        items={[
-                          {
-                            id: 'test',
-                            label: t.settings.testQuotaAction,
-                            icon: RefreshCw,
-                            disabled: isTesting,
-                            onClick: () => handleRunSingleAiTest(provider),
-                          },
-                          {
-                            id: 'default',
-                            label: t.common.setDefault,
-                            icon: Star,
-                            disabled: provider.isDefault,
-                            onClick: async () => {
-                              await setDefaultAiProvider(provider.id);
-                              await onDataChanged();
-                            },
-                          },
-                          {
-                            id: 'edit',
-                            label: t.settings.editConfigAction,
-                            icon: Pencil,
-                            onClick: () => openEditAiDrawer(provider),
-                          },
-                          {
-                            id: 'toggle',
-                            label: provider.isActive
-                              ? t.settings.disableProvider
-                              : t.settings.enableProvider,
-                            icon: Power,
-                            onClick: async () => {
-                              await saveAiProvider({ ...provider, isActive: !provider.isActive });
-                              await onDataChanged();
-                            },
-                          },
-                          {
-                            id: 'delete',
-                            label: t.settings.deleteProvider,
-                            icon: Trash2,
-                            danger: true,
-                            disabled: aiProviders.length <= 1,
-                            onClick: () =>
-                              setDeleteTarget({ kind: 'ai', id: provider.id, name: provider.name }),
-                          },
-                        ]}
-                      />
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600 dark:text-slate-400">
-                      <span className="font-mono-tabular text-slate-800 dark:text-slate-200">
-                        {provider.selectedModel}
-                      </span>
-                      <span>·</span>
-                      <span>{provider.models.length} models</span>
-                      <span>·</span>
-                      <span>
-                        {provider.mode === 'browser_local'
-                          ? t.settings.browserDirect
-                          : t.settings.viaServer}
-                      </span>
-                      <span>·</span>
-                      <span>
-                        {provider.adapterType === 'google_gemini_server'
-                          ? t.settings.serverKeySafe
-                          : !def.requiresKey
-                          ? t.settings.noKeyRequired
-                          : sessionKeyLoaded
-                          ? t.settings.sessionKeyLoaded
-                          : t.settings.sessionKeyMissing}
-                      </span>
-                    </div>
-
-                    <div className="flex items-start gap-2 rounded-xl bg-slate-100/80 dark:bg-slate-800/70 px-3 py-2.5 text-xs">
-                      {isTesting ? (
-                        <Loader2 className="h-4 w-4 animate-spin text-blue-600 shrink-0 mt-0.5" />
-                      ) : provider.health.status === 'healthy' ? (
-                        <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-                      ) : provider.health.status === 'quota_exceeded' ? (
-                        <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-                      ) : provider.health.status === 'auth_error' ||
-                        provider.health.status === 'error' ? (
-                        <XCircle className="h-4 w-4 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
-                      ) : (
-                        <Activity className="h-4 w-4 text-slate-400 shrink-0 mt-0.5" />
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <p className={`font-medium ${health.textClass}`}>
-                          {health.label}
-                          {provider.health.latencyMs ? ` · ${provider.health.latencyMs} ms` : ''}
-                          {provider.health.quotaRemaining
-                            ? ` · ${t.modelSelector.remaining}: ${provider.health.quotaRemaining}`
-                            : ''}
-                        </p>
-                        {provider.health.message && (
-                          <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">
-                            {provider.health.message}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2 border-t border-slate-200/70 dark:border-slate-800/80 pt-3">
-                    <button
-                      type="button"
-                      onClick={() => openEditAiDrawer(provider)}
-                      className="text-xs font-normal text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400"
-                    >
-                      {t.settings.configModelsBtn}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isTesting}
-                      onClick={() => handleRunSingleAiTest(provider)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-normal text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
-                    >
-                      <RefreshCw className={`h-3.5 w-3.5 ${isTesting ? 'animate-spin' : ''}`} />
-                      <span>{t.settings.testBtn}</span>
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+        <AiProvidersView
+          embedded
+          aiProviders={aiProviders}
+          onDataChanged={onDataChanged}
+          onTestAiProvider={onTestAiProvider}
+        />
       )}
 
       {/* TAB 2: MULTI STORAGE PROVIDERS */}
       {activeTab === 'storage' && (
         <div className="space-y-5">
+          {/* Supabase Cloud Hybrid Sync Card */}
+          <div className="glass-surface rounded-2xl p-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-1 min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500 shrink-0" />
+                <h3 className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                  {t.settings.supabaseSyncTitle}
+                </h3>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                    supabaseStatus?.configured
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  {supabaseStatus?.configured
+                    ? t.settings.supabaseConnected
+                    : t.settings.supabaseUnconfigured}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {t.settings.supabaseSyncSub}
+              </p>
+              {supabaseStatus?.configured && supabaseStatus.counts && (
+                <p className="text-[11px] font-mono-tabular text-slate-600 dark:text-slate-300">
+                  Bucket: {supabaseStatus.bucket} · Docs: {supabaseStatus.counts.docs} · Profiles:{' '}
+                  {supabaseStatus.counts.profiles} · Files: {supabaseStatus.counts.libraryFiles}
+                </p>
+              )}
+            </div>
+            <CompactButton
+              type="button"
+              variant="primary"
+              size="md"
+              disabled={!supabaseStatus?.configured || syncingSupabase || !isOnline}
+              onClick={async () => {
+                setSyncingSupabase(true);
+                try {
+                  const res = await syncWorkspaceHybrid();
+                  await onDataChanged();
+                  await refreshDiagnostics();
+                  if (res.ok) {
+                    setStatusBanner(
+                      t.settings.supabaseSyncDone
+                        .replace('{docs}', String(res.pushed.docs))
+                        .replace('{pulled}', String(res.pulled.docs))
+                    );
+                  }
+                } catch (err) {
+                  setStatusBanner(err instanceof Error ? err.message : 'Sync failed');
+                } finally {
+                  setSyncingSupabase(false);
+                }
+              }}
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${syncingSupabase ? 'animate-spin' : ''}`} />
+              <span>
+                {syncingSupabase ? t.settings.supabaseSyncing : t.settings.supabaseSyncNow}
+              </span>
+            </CompactButton>
+          </div>
+
           <div className="glass-surface rounded-2xl p-5 grid grid-cols-2 gap-4 sm:grid-cols-4">
             <div>
               <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -885,7 +680,7 @@ export function SettingsPwaView({
                 {t.settings.supportedDrivers}
               </p>
               <p className="mt-1 text-xs font-medium text-slate-700 dark:text-slate-300">
-                IndexedDB · R2 · Supabase · S3 · MinIO
+                IndexedDB · Supabase · R2 · Drive · Cloudinary · S3
               </p>
             </div>
           </div>
@@ -1044,7 +839,7 @@ export function SettingsPwaView({
                     <button
                       type="button"
                       onClick={() => openEditStorageDrawer(storage)}
-                      className="text-xs font-normal text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400"
+                      className="btn-glass-ghost h-7 px-2.5 text-xs"
                     >
                       {t.settings.detailsBucket}
                     </button>
@@ -1052,7 +847,7 @@ export function SettingsPwaView({
                       type="button"
                       disabled={isTesting}
                       onClick={() => handleRunSingleStorageTest(storage)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-normal text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+                      className="btn-glass h-7 px-2.5 text-xs disabled:opacity-50"
                     >
                       <RefreshCw className={`h-3.5 w-3.5 ${isTesting ? 'animate-spin' : ''}`} />
                       <span>{t.settings.testBtn}</span>
@@ -1122,7 +917,7 @@ export function SettingsPwaView({
             <button
               type="button"
               onClick={handleClearStaticCaches}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-xs font-normal text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+              className="btn-glass h-8 px-3"
             >
               <RefreshCw className="h-3.5 w-3.5" />
               <span>{t.settings.refreshStaticCache}</span>
@@ -1130,7 +925,7 @@ export function SettingsPwaView({
             <button
               type="button"
               onClick={() => setWipeModalOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-red-200 dark:border-red-900/70 px-3.5 py-2 text-xs font-normal text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
+              className="btn-glass-danger h-8 px-3"
             >
               <Trash2 className="h-3.5 w-3.5" />
               <span>{t.settings.wipeLocalData}</span>
@@ -1394,7 +1189,7 @@ export function SettingsPwaView({
             <button
               type="button"
               onClick={() => setStorageDrawerOpen(false)}
-              className="rounded-md border border-slate-200 dark:border-slate-700 px-4 py-2 text-xs font-normal text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+              className="btn-glass h-8 px-3"
             >
               {t.common.cancel}
             </button>

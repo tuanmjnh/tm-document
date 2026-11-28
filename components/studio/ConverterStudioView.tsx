@@ -35,7 +35,7 @@ interface ConverterStudioViewProps {
 }
 
 export function ConverterStudioView({ profiles, onDataChanged }: ConverterStudioViewProps) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const [sourceFile, setSourceFile] = useState<File | null>(null);
   const [pasteText, setPasteText] = useState('');
   const [pasteFormat, setPasteFormat] = useState<FormatId>('md');
@@ -64,7 +64,7 @@ export function ConverterStudioView({ profiles, onDataChanged }: ConverterStudio
         inputSummary = sourceFile.name;
         await saveLibraryFile({
           root: 'input',
-          folder: locale === 'en' ? 'Conversions' : 'Chuyển đổi',
+          folder: t.converter.folderName,
           name: sourceFile.name,
           mime: sourceFile.type || 'application/octet-stream',
           size: sourceFile.size,
@@ -73,16 +73,9 @@ export function ConverterStudioView({ profiles, onDataChanged }: ConverterStudio
         });
       } else if (pasteText.trim()) {
         model = parseTextToDocModel(pasteText, pasteFormat, 'tai-lieu-chuyen-doi');
-        inputSummary =
-          locale === 'en'
-            ? `Pasted content (${pasteFormat.toUpperCase()})`
-            : `Nội dung dán (${pasteFormat.toUpperCase()})`;
+        inputSummary = t.converter.pastedLabel.replace('{format}', pasteFormat.toUpperCase());
       } else {
-        throw new Error(
-          locale === 'en'
-            ? 'Please choose a source file or paste content to convert.'
-            : 'Vui lòng chọn tệp nguồn hoặc dán nội dung văn bản cần chuyển đổi.'
-        );
+        throw new Error(t.converter.emptySourceError);
       }
 
       const profile = profiles.find((p) => p.id === selectedProfileId) || profiles[0];
@@ -98,7 +91,7 @@ export function ConverterStudioView({ profiles, onDataChanged }: ConverterStudio
 
       const artifact = await saveLibraryFile({
         root: 'output',
-        folder: locale === 'en' ? 'Conversions' : 'Chuyển đổi',
+        folder: t.converter.folderName,
         name: rendered.filename,
         mime: rendered.mime,
         size: rendered.blob.size,
@@ -109,10 +102,7 @@ export function ConverterStudioView({ profiles, onDataChanged }: ConverterStudio
       await saveJob({
         id: `job-conv-${Date.now()}`,
         opId: 'doc.convert',
-        label:
-          locale === 'en'
-            ? `Convert to ${FORMAT_META[targetFormat].label}`
-            : `Chuyển đổi sang ${FORMAT_META[targetFormat].label}`,
+        label: t.converter.jobLabel.replace('{format}', FORMAT_META[targetFormat].label),
         runtime: 'browser',
         status: 'completed',
         progress: 100,
@@ -125,22 +115,15 @@ export function ConverterStudioView({ profiles, onDataChanged }: ConverterStudio
       await onDataChanged();
 
       await dispatchSmartNotification({
-        title: locale === 'en' ? 'Document conversion complete' : 'Chuyển đổi tài liệu hoàn tất',
-        body:
-          locale === 'en'
-            ? `${inputSummary} → ${rendered.filename} (processed locally on your device).`
-            : `${inputSummary} → ${rendered.filename} (xử lý hoàn toàn trên máy bạn).`,
+        title: t.converter.notifTitle,
+        body: t.converter.notifBody
+          .replace('{input}', inputSummary)
+          .replace('{output}', rendered.filename),
         category: 'job',
         targetView: 'library',
       });
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : locale === 'en'
-          ? 'Conversion failed.'
-          : 'Chuyển đổi thất bại.'
-      );
+      setError(err instanceof Error ? err.message : t.converter.convertError);
     } finally {
       setBusy(false);
     }
@@ -304,9 +287,7 @@ export function ConverterStudioView({ profiles, onDataChanged }: ConverterStudio
                     {(result.blob.size / 1024).toFixed(1)} KB · {parsedModel?.body.length || 0}{' '}
                     {t.converter.blocks}
                     {appliedFixCount > 0
-                      ? locale === 'en'
-                        ? ` · Applied ${appliedFixCount} style fixes`
-                        : ` · Đã chuẩn hóa ${appliedFixCount} mục thể thức`
+                      ? t.converter.appliedFixesSuffix.replace('{count}', String(appliedFixCount))
                       : ''}
                   </p>
                 </div>

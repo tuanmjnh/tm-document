@@ -35,7 +35,7 @@ interface PdfToolsViewProps {
 }
 
 export function PdfToolsView({ onDataChanged }: PdfToolsViewProps) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const [tab, setTab] = useState<PdfTab>('merge');
   const [files, setFiles] = useState<File[]>([]);
   const [rangeStr, setRangeStr] = useState('1-2');
@@ -65,11 +65,7 @@ export function PdfToolsView({ onDataChanged }: PdfToolsViewProps) {
 
   const handleRun = async () => {
     if (files.length === 0) {
-      setError(
-        locale === 'en'
-          ? 'Please select at least one input file.'
-          : 'Vui lòng chọn ít nhất một tệp đầu vào.'
-      );
+      setError(t.pdf.noInputError);
       return;
     }
     setBusy(true);
@@ -81,26 +77,25 @@ export function PdfToolsView({ onDataChanged }: PdfToolsViewProps) {
       let filename: string;
       let detail: string;
       let opId = 'pdf.merge';
-      let label = locale === 'en' ? 'PDF Operation' : 'Xử lý PDF';
+      let label: string = t.pdf.defaultOpLabel;
 
       if (tab === 'merge') {
         const res = await mergePdfFiles(files);
         blob = res.blob;
         filename = `ghep-${files.length}-tep.pdf`;
-        detail =
-          locale === 'en'
-            ? `Merged ${files.length} files into ${res.pageCount} pages.`
-            : `Đã ghép ${files.length} tệp thành ${res.pageCount} trang.`;
+        detail = t.pdf.mergedDetail
+          .replace('{files}', String(files.length))
+          .replace('{pages}', String(res.pageCount));
         opId = 'pdf.merge';
         label = t.pdf.tabMerge;
       } else if (tab === 'split') {
         const res = await splitPdfFile(files[0], rangeStr);
         blob = res.blob;
         filename = `${files[0].name.replace(/\.pdf$/i, '')}-tach.pdf`;
-        detail =
-          locale === 'en'
-            ? `Extracted ${res.pageCount}/${res.totalOriginal} pages (${rangeStr}).`
-            : `Đã trích xuất ${res.pageCount}/${res.totalOriginal} trang (${rangeStr}).`;
+        detail = t.pdf.splitDetail
+          .replace('{pages}', String(res.pageCount))
+          .replace('{total}', String(res.totalOriginal))
+          .replace('{range}', rangeStr);
         opId = 'pdf.split';
         label = t.pdf.tabSplit;
       } else if (tab === 'rotate') {
@@ -111,20 +106,21 @@ export function PdfToolsView({ onDataChanged }: PdfToolsViewProps) {
         });
         blob = res.blob;
         filename = `${files[0].name.replace(/\.pdf$/i, '')}-dong-dau.pdf`;
-        detail =
-          locale === 'en'
-            ? `Processed ${res.pageCount} pages (rotated ${rotateDeg}°).`
-            : `Đã xử lý ${res.pageCount} trang (xoay ${rotateDeg}°).`;
+        detail = t.pdf.rotateDetail
+          .replace('{pages}', String(res.pageCount))
+          .replace('{deg}', String(rotateDeg));
         opId = 'pdf.rotate';
         label = t.pdf.tabRotate;
       } else if (tab === 'img2pdf') {
         const res = await imagesToPdf(files, orientation);
         blob = res.blob;
         filename = `anh-sang-pdf-${res.pageCount}-trang.pdf`;
-        detail =
-          locale === 'en'
-            ? `Packed ${res.pageCount} images to A4 (${orientation}).`
-            : `Đã đóng gói ${res.pageCount} ảnh sang khổ A4 (${orientation === 'portrait' ? 'dọc' : 'ngang'}).`;
+        detail = t.pdf.img2PdfDetail
+          .replace('{pages}', String(res.pageCount))
+          .replace(
+            '{orientation}',
+            orientation === 'portrait' ? t.pdf.portraitWord : t.pdf.landscapeWord
+          );
         opId = 'pdf.images-to-pdf';
         label = t.pdf.tabImg2Pdf;
       } else {
@@ -133,22 +129,18 @@ export function PdfToolsView({ onDataChanged }: PdfToolsViewProps) {
           const res = await removeDocxWatermarks(f);
           blob = res.blob;
           filename = `${f.name.replace(/\.docx$/i, '')}-sach.docx`;
-          detail =
-            locale === 'en'
-              ? `Created clean copy and removed ${res.removedShapes} watermark objects from DOCX headers.`
-              : `Đã tạo bản sao mới và gỡ ${res.removedShapes} đối tượng watermark trong header DOCX.`;
+          detail = t.pdf.docxCleanDetail.replace('{count}', String(res.removedShapes));
           opId = 'doc.remove-watermark';
-          label = locale === 'en' ? 'Remove DOCX Watermarks' : 'Gỡ watermark DOCX';
+          label = t.pdf.docxCleanLabel;
         } else {
           const res = await cleanPdfWatermarks(f);
           blob = res.blob;
           filename = `${f.name.replace(/\.pdf$/i, '')}-sach.pdf`;
-          detail =
-            locale === 'en'
-              ? `Scanned ${res.pageCount} pages and removed ${res.removedCount} Watermark/Stamp annotations.`
-              : `Đã quét ${res.pageCount} trang và gỡ ${res.removedCount} chú thích Watermark/Stamp.`;
+          detail = t.pdf.pdfCleanDetail
+            .replace('{pages}', String(res.pageCount))
+            .replace('{count}', String(res.removedCount));
           opId = 'pdf.clean-watermark';
-          label = locale === 'en' ? 'Clean PDF Watermarks' : 'Dọn watermark PDF';
+          label = t.pdf.pdfCleanLabel;
         }
       }
 
@@ -179,19 +171,13 @@ export function PdfToolsView({ onDataChanged }: PdfToolsViewProps) {
       await onDataChanged();
 
       await dispatchSmartNotification({
-        title: locale === 'en' ? `${label} completed` : `${label} thành công`,
+        title: t.pdf.notifDoneTitle.replace('{label}', label),
         body: detail,
         category: 'job',
         targetView: 'library',
       });
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : locale === 'en'
-          ? 'File processing failed.'
-          : 'Xử lý tệp thất bại.'
-      );
+      setError(err instanceof Error ? err.message : t.pdf.processError);
     } finally {
       setBusy(false);
     }

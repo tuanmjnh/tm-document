@@ -1,12 +1,11 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useI18n } from '@/lib/i18n/I18nProvider';
 
 export function PWASplashScreen({ ready }: { ready: boolean }) {
   const { t } = useI18n();
-  const reducedMotion = useReducedMotion();
   const [visible, setVisible] = useState(true);
   const [progress, setProgress] = useState(18);
 
@@ -26,34 +25,33 @@ export function PWASplashScreen({ ready }: { ready: boolean }) {
 
   useEffect(() => {
     if (!ready) return;
-    const minDelay = reducedMotion ? 120 : 580;
     const timer = window.setTimeout(() => {
       setVisible(false);
       if (typeof window !== 'undefined') {
         sessionStorage.setItem('tm_doc_splash_done', '1');
       }
-    }, minDelay);
+    }, 450);
     return () => window.clearTimeout(timer);
-  }, [ready, reducedMotion]);
+  }, [ready]);
 
   return (
-    <AnimatePresence>
+    <AnimatePresence initial={false}>
       {visible && (
         <motion.div
           key="tm-pwa-splash"
           initial={{ opacity: 1 }}
           exit={{
             opacity: 0,
-            transition: { duration: reducedMotion ? 0.1 : 0.3, ease: [0.16, 1, 0.3, 1] },
+            transition: { duration: 0.25, ease: [0.16, 1, 0.3, 1] },
           }}
           className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#090D16] text-white select-none"
           role="status"
           aria-label="Loading TM Document"
         >
           <motion.div
-            initial={reducedMotion ? { opacity: 1 } : { opacity: 0, y: 12, scale: 0.94 }}
+            initial={{ opacity: 1, y: 0, scale: 1 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+            transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
             className="flex flex-col items-center gap-6 px-6 text-center"
           >
             <motion.img
@@ -61,7 +59,7 @@ export function PWASplashScreen({ ready }: { ready: boolean }) {
               alt="TM Document"
               className="h-20 w-20 rounded-xl shadow-2xl shadow-blue-950/60"
               referrerPolicy="no-referrer"
-              animate={reducedMotion ? undefined : { scale: [1, 1.03, 1] }}
+              animate={{ scale: [1, 1.03, 1] }}
               transition={{ duration: 1.6, repeat: Infinity, ease: 'easeInOut' }}
             />
 

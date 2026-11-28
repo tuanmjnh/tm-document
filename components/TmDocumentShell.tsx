@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import pkg from '@/package.json';
 import {
   LayoutGrid,
@@ -42,6 +42,7 @@ import {
   testStorageProviderConnection,
 } from '@/lib/providers/provider-client';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
+import { hydrateSessionSecrets } from '@/lib/providers/session-vault';
 import { useI18n } from '@/lib/i18n/I18nProvider';
 import {
   dispatchSmartNotification,
@@ -74,6 +75,7 @@ export type ViewId =
   | 'image'
   | 'library'
   | 'profiles'
+  | 'ai'
   | 'settings';
 
 const VALID_VIEWS: ViewId[] = [
@@ -84,6 +86,7 @@ const VALID_VIEWS: ViewId[] = [
   'image',
   'library',
   'profiles',
+  'ai',
   'settings',
 ];
 
@@ -98,7 +101,6 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
   const router = useRouter();
   const searchParams = useSearchParams();
   const { t } = useI18n();
-  const reducedMotion = useReducedMotion();
   const isOnline = useOnlineStatus();
   const prevOnlineRef = useRef<boolean | null>(null);
 
@@ -164,6 +166,7 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
 
   const loadWorkspaceData = useCallback(async () => {
     await ensureSeededData();
+    await hydrateSessionSecrets();
     const [d, p, f, j, aiList, storageList] = await Promise.all([
       listDocs(),
       listProfiles(),
@@ -441,7 +444,7 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
             initial={{ scaleX: 0, opacity: 1 }}
             animate={{ scaleX: 1, opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: reducedMotion ? 0.08 : 0.2, ease: [0.16, 1, 0.3, 1] }}
+            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
             style={{ transformOrigin: '0% 50%' }}
             className="fixed top-0 left-0 right-0 z-50 h-0.5 bg-blue-600"
           />
@@ -615,13 +618,13 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
         {/* Independent Scrolling Main Content Area (wider body + min-h-0) */}
         <main className="flex-1 min-h-0 overflow-y-auto">
           <div className="mx-auto w-full max-w-[1600px] min-h-full flex flex-col px-4 pt-4 pb-24 sm:px-6 sm:py-5 lg:px-8 lg:pb-6">
-            <AnimatePresence mode="wait">
+            <AnimatePresence mode="wait" initial={false}>
               <motion.div
                 key={activeView}
-                initial={reducedMotion ? { opacity: 1 } : { opacity: 0, y: 6 }}
+                initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={reducedMotion ? { opacity: 1 } : { opacity: 0, y: -4 }}
-                transition={{ duration: reducedMotion ? 0.05 : 0.14, ease: [0.16, 1, 0.3, 1] }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
                 className="flex-1 min-h-0 flex flex-col"
               >
               {activeView === 'dashboard' && (
@@ -672,7 +675,7 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
               {activeView === 'profiles' && (
                 <ProfilesView profiles={profiles} onDataChanged={loadWorkspaceData} />
               )}
-              {activeView === 'settings' && (
+              {(activeView === 'settings' || activeView === 'ai') && (
                 <SettingsPwaView
                   isOnline={isOnline}
                   aiProviders={aiProviders}
@@ -681,7 +684,7 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
                   selectedModel={effectiveModel}
                   badgeMode={badgeMode}
                   onChangeBadgeMode={handleChangeBadgeMode}
-                  initialSubTab={settingsSubTab}
+                  initialSubTab={activeView === 'ai' ? 'ai' : settingsSubTab}
                   onSelectModel={handleSelectModel}
                   onTestAiProvider={handleTestAiProvider}
                   onTestStorageProvider={handleTestStorageProvider}

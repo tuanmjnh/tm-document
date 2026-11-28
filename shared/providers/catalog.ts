@@ -1,3 +1,10 @@
+import {
+  AI_PROVIDERS as TM_AI_PROVIDERS,
+  isLocalEndpoint as tmIsLocalEndpoint,
+  providerInfo as tmProviderInfo,
+  type AIProviderInfo,
+} from '@tuanmjnh/tm-ai-client';
+
 export type AiAdapterType = 'google_gemini_server' | 'openai_compatible' | 'anthropic';
 
 export type ProviderHealthStatus =
@@ -52,8 +59,10 @@ export interface UserAiProvider {
 
 export type StorageDriverType =
   | 'local_idb'
-  | 'cloudflare_r2'
   | 'supabase_storage'
+  | 'cloudflare_r2'
+  | 'google_drive'
+  | 'cloudinary'
   | 'aws_s3'
   | 'minio'
   | 'custom_s3';
@@ -513,6 +522,28 @@ export const STORAGE_PROVIDER_DEFINITIONS: StorageProviderDefinition[] = [
     fields: ['endpoint', 'bucket', 'region', 'accessKeyLabel'],
   },
   {
+    driver: 'google_drive',
+    name: 'Google Drive',
+    shortLabel: 'Drive',
+    description: 'Đồng bộ và lưu trữ văn bản trực tiếp vào thư mục Google Drive của bạn.',
+    defaultEndpointHint: 'https://www.googleapis.com/drive/v3',
+    accentHex: '#0F9D58',
+    monogram: 'GD',
+    isLocal: false,
+    fields: ['bucket', 'publicUrl', 'accessKeyLabel'],
+  },
+  {
+    driver: 'cloudinary',
+    name: 'Cloudinary Media CDN',
+    shortLabel: 'Cloudinary',
+    description: 'Lưu trữ và tối ưu hóa ảnh scan, chữ ký số và PDF preview qua CDN.',
+    defaultEndpointHint: 'https://api.cloudinary.com/v1_1/<cloud-name>',
+    accentHex: '#3448C5',
+    monogram: 'CL',
+    isLocal: false,
+    fields: ['endpoint', 'bucket', 'publicUrl', 'accessKeyLabel'],
+  },
+  {
     driver: 'custom_s3',
     name: 'Custom S3-Compatible',
     shortLabel: 'Custom S3',
@@ -525,11 +556,36 @@ export const STORAGE_PROVIDER_DEFINITIONS: StorageProviderDefinition[] = [
   },
 ];
 
+export { TM_AI_PROVIDERS };
+
+export function getTmAiProviderInfo(key: string): AIProviderInfo | undefined {
+  return tmProviderInfo(key);
+}
+
 export function getAiDefinition(key: string): AiProviderDefinition {
-  return (
-    AI_PROVIDER_DEFINITIONS.find((d) => d.key === key) ||
-    AI_PROVIDER_DEFINITIONS[AI_PROVIDER_DEFINITIONS.length - 1]
-  );
+  const existing = AI_PROVIDER_DEFINITIONS.find((d) => d.key === key);
+  if (existing) return existing;
+  const tmInfo = tmProviderInfo(key);
+  if (tmInfo) {
+    return {
+      id: tmInfo.key,
+      key: tmInfo.key,
+      name: tmInfo.name,
+      shortLabel: tmInfo.name,
+      adapterType: tmInfo.family === 'anthropic' ? 'anthropic' : 'openai_compatible',
+      baseUrlDefault: tmInfo.defaultBaseUrl || 'https://api.openai.com/v1',
+      capabilitiesSupported: ['chat'],
+      modelDiscoveryStrategy: tmInfo.family === 'anthropic' ? 'anthropic_models' : 'openai_models',
+      docsUrl: tmInfo.docsUrl,
+      isBuiltin: true,
+      isLocalOnly: tmIsLocalEndpoint(tmInfo.defaultBaseUrl || ''),
+      requiresKey: !tmInfo.keyless,
+      accentHex: '#2563EB',
+      monogram: tmInfo.name.slice(0, 2).toUpperCase(),
+      sampleModels: [],
+    };
+  }
+  return AI_PROVIDER_DEFINITIONS[AI_PROVIDER_DEFINITIONS.length - 1];
 }
 
 export function getStorageDefinition(driver: StorageDriverType): StorageProviderDefinition {

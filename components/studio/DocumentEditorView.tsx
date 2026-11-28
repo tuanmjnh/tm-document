@@ -82,7 +82,7 @@ export function DocumentEditorView({
   onOpenProviderSettings,
   onDataChanged,
 }: DocumentEditorViewProps) {
-  const { t, locale, dateLocale } = useI18n();
+  const { t, dateLocale } = useI18n();
   const [selectedDocId, setSelectedDocId] = useState<string>(initialDocId || docs[0]?.id || '');
   const [draftDoc, setDraftDoc] = useState<StoredDoc | null>(null);
   const [mode, setMode] = useState<'edit' | 'preview'>('edit');
@@ -135,8 +135,7 @@ export function DocumentEditorView({
   const handleCreateNew = async () => {
     const sample = createSampleCongVan();
     const timeStr = new Date().toLocaleTimeString(dateLocale, { hour: '2-digit', minute: '2-digit' });
-    sample.meta.title =
-      locale === 'en' ? `New Official Document ${timeStr}` : `Văn bản hành chính mới ${timeStr}`;
+    sample.meta.title = t.editor.newDocTitle.replace('{time}', timeStr);
     const newDoc: StoredDoc = {
       id: `doc-${Date.now()}`,
       title: sample.meta.title,
@@ -145,7 +144,7 @@ export function DocumentEditorView({
       version: 1,
       updatedAt: new Date().toISOString(),
     };
-    await saveDoc(newDoc, locale === 'en' ? 'Created' : 'Tạo mới');
+    await saveDoc(newDoc, t.editor.createdNote);
     await onDataChanged();
     setSelectedDocId(newDoc.id);
   };
@@ -163,33 +162,24 @@ export function DocumentEditorView({
       };
       await saveLibraryFile({
         root: 'input',
-        folder: locale === 'en' ? 'Editor' : 'Soạn thảo',
+        folder: t.editor.folderEditor,
         name: file.name,
         mime: file.type || 'application/octet-stream',
         size: file.size,
         format: file.name.split('.').pop()?.toLowerCase() || 'txt',
         blob: file,
       });
-      await saveDoc(newDoc, `${locale === 'en' ? 'Imported from' : 'Nhập từ'} ${file.name}`);
+      await saveDoc(newDoc, t.editor.importedFrom.replace('{name}', file.name));
       await onDataChanged();
       setSelectedDocId(newDoc.id);
       await dispatchSmartNotification({
-        title: locale === 'en' ? 'Document imported into editor' : 'Đã nhập tài liệu vào trình soạn thảo',
-        body:
-          locale === 'en'
-            ? `"${file.name}" was parsed locally into DocModel.`
-            : `Tệp "${file.name}" đã được phân tích thành DocModel cục bộ.`,
+        title: t.editor.importedNotifTitle,
+        body: t.editor.importedNotifBody.replace('{name}', file.name),
         category: 'job',
         targetView: 'editor',
       });
     } catch (err) {
-      setAiError(
-        err instanceof Error
-          ? err.message
-          : locale === 'en'
-          ? 'Unable to read selected file.'
-          : 'Không thể đọc tệp đã chọn.'
-      );
+      setAiError(err instanceof Error ? err.message : t.editor.importError);
     }
   };
 
@@ -197,19 +187,16 @@ export function DocumentEditorView({
     if (!activeDoc) return;
     setSaving(true);
     try {
-      await saveDoc(activeDoc, note || (locale === 'en' ? 'Manual save' : 'Lưu thủ công'));
+      await saveDoc(activeDoc, note || t.editor.manualSaveNote);
       await onDataChanged();
       const errCount = violations.filter((v) => v.severity === 'error').length;
       if (errCount > 0) {
         await dispatchSmartNotification({
-          title:
-            locale === 'en'
-              ? `Saved · ${errCount} compliance issues detected`
-              : `Đã lưu · Phát hiện ${errCount} lỗi thể thức`,
-          body:
-            locale === 'en'
-              ? `"${activeDoc.title}" has ${errCount} rules to fix for ${activeProfile?.shortName}.`
-              : `Tài liệu "${activeDoc.title}" còn ${errCount} lỗi cần chuẩn hóa theo ${activeProfile?.shortName}.`,
+          title: t.editor.savedWarnTitle.replace('{count}', String(errCount)),
+          body: t.editor.savedWarnBody
+            .replace('{title}', activeDoc.title)
+            .replace('{count}', String(errCount))
+            .replace('{profile}', activeProfile?.shortName || ''),
           category: 'style',
           targetView: 'editor',
         });
@@ -236,17 +223,14 @@ export function DocumentEditorView({
     setPendingFixes(null);
     await saveDoc(
       nextDoc,
-      locale === 'en'
-        ? `Auto-fixed formatting (${pendingFixes.applied.length} rules)`
-        : `Tự sửa thể thức (${pendingFixes.applied.length} mục)`
+      t.editor.autoFixedNote.replace('{count}', String(pendingFixes.applied.length))
     );
     await onDataChanged();
     await dispatchSmartNotification({
-      title: locale === 'en' ? 'Formatting fixes applied' : 'Đã áp dụng chuẩn hóa thể thức',
-      body:
-        locale === 'en'
-          ? `Applied ${pendingFixes.applied.length} compliance fixes for ${activeProfile?.shortName}.`
-          : `Hoàn tất tự sửa ${pendingFixes.applied.length} mục theo ${activeProfile?.shortName}.`,
+      title: t.editor.autoFixedNotifTitle,
+      body: t.editor.autoFixedNotifBody
+        .replace('{count}', String(pendingFixes.applied.length))
+        .replace('{profile}', activeProfile?.shortName || ''),
       category: 'style',
       targetView: 'editor',
     });
@@ -260,7 +244,7 @@ export function DocumentEditorView({
       const rendered = await renderDocModel(activeDoc.model, fmt, activeProfile);
       const savedFile = await saveLibraryFile({
         root: 'output',
-        folder: locale === 'en' ? 'Formatted Exports' : 'Xuất thể thức',
+        folder: t.editor.folderExports,
         name: rendered.filename,
         mime: rendered.mime,
         size: rendered.blob.size,
@@ -270,10 +254,7 @@ export function DocumentEditorView({
       await saveJob({
         id: jobId,
         opId: 'doc.vn-format',
-        label:
-          locale === 'en'
-            ? `Export document to ${fmt.toUpperCase()}`
-            : `Xuất văn bản sang ${fmt.toUpperCase()}`,
+        label: t.editor.exportJobLabel.replace('{format}', fmt.toUpperCase()),
         runtime: 'browser',
         status: 'completed',
         progress: 100,
@@ -293,14 +274,8 @@ export function DocumentEditorView({
       window.setTimeout(() => URL.revokeObjectURL(url), 3000);
 
       await dispatchSmartNotification({
-        title:
-          locale === 'en'
-            ? `Exported ${fmt.toUpperCase()} successfully`
-            : `Xuất ${fmt.toUpperCase()} thành công`,
-        body:
-          locale === 'en'
-            ? `"${rendered.filename}" was downloaded and saved to Library.`
-            : `Tệp "${rendered.filename}" đã được tải xuống và lưu vào Thư viện.`,
+        title: t.editor.exportNotifTitle.replace('{format}', fmt.toUpperCase()),
+        body: t.editor.exportNotifBody.replace('{name}', rendered.filename),
         category: 'job',
         targetView: 'library',
       });
@@ -358,13 +333,7 @@ export function DocumentEditorView({
           }),
         });
         if (!resp.ok) {
-          throw new Error(
-            `${activeProvider.name} HTTP ${resp.status}. ${
-              locale === 'en'
-                ? 'Check local server & CORS (e.g. OLLAMA_ORIGINS=*).'
-                : 'Kiểm tra máy chủ cục bộ và CORS (VD: OLLAMA_ORIGINS=*).'
-            }`
-          );
+          throw new Error(`${activeProvider.name} HTTP ${resp.status}. ${t.editor.localProviderHint}`);
         }
         const json = await resp.json();
         const textOut = json?.choices?.[0]?.message?.content || json?.message?.content || '';
@@ -377,11 +346,7 @@ export function DocumentEditorView({
       }
 
       if (!isOnline) {
-        throw new Error(
-          locale === 'en'
-            ? 'You are offline. Reconnect or switch to a local provider (Ollama) in the Model Selector.'
-            : 'Đang ngoại tuyến. Hãy kết nối mạng hoặc chọn nhà cung cấp cục bộ (Ollama) trong Bộ chọn Model.'
-        );
+        throw new Error(t.editor.offlineAiError);
       }
 
       const secret =
@@ -442,13 +407,7 @@ export function DocumentEditorView({
       });
       await onDataChanged();
     } catch (err) {
-      setAiError(
-        err instanceof Error
-          ? err.message
-          : locale === 'en'
-          ? 'AI request failed.'
-          : 'Lỗi khi gọi trợ lý AI.'
-      );
+      setAiError(err instanceof Error ? err.message : t.editor.aiFailed);
     } finally {
       setAiBusy(null);
     }
@@ -456,11 +415,7 @@ export function DocumentEditorView({
 
   const handleOcrImage = async (file: File) => {
     if (!isOnline) {
-      setAiError(
-        locale === 'en'
-          ? 'Gemini Vision OCR requires an internet connection.'
-          : 'OCR bằng Gemini Vision cần kết nối mạng.'
-      );
+      setAiError(t.editor.ocrOfflineError);
       return;
     }
     setAiBusy('ocr-page');
@@ -491,13 +446,7 @@ export function DocumentEditorView({
         payload: json.data.result,
       });
     } catch (err) {
-      setAiError(
-        err instanceof Error
-          ? err.message
-          : locale === 'en'
-          ? 'Unable to run Vision OCR on this image.'
-          : 'Không thể nhận dạng ảnh OCR.'
-      );
+      setAiError(err instanceof Error ? err.message : t.editor.ocrFailed);
     } finally {
       setAiBusy(null);
     }
@@ -677,14 +626,14 @@ export function DocumentEditorView({
             items={[
               {
                 id: 'export-html',
-                label: locale === 'en' ? 'Export HTML' : 'Xuất HTML',
+                label: t.editor.exportHtml,
                 icon: FileCode2,
                 disabled: exporting !== null,
                 onClick: () => handleExport('html'),
               },
               {
                 id: 'export-md',
-                label: locale === 'en' ? 'Export Markdown' : 'Xuất Markdown',
+                label: t.editor.exportMd,
                 icon: FileCode2,
                 disabled: exporting !== null,
                 onClick: () => handleExport('md'),
@@ -831,7 +780,7 @@ export function DocumentEditorView({
                             content: [
                               {
                                 type: 'text',
-                                text: locale === 'en' ? 'New section' : 'Đề mục mới',
+                                text: t.editor.newHeadingText,
                                 marks: ['bold'],
                               },
                             ],
@@ -1025,7 +974,7 @@ export function DocumentEditorView({
                                 return m;
                               })
                             }
-                            placeholder={locale === 'en' ? 'Signer title' : 'Chức vụ người ký'}
+                            placeholder={t.editor.signerTitlePh}
                           />
                           <TextInput
                             type="text"
@@ -1038,7 +987,7 @@ export function DocumentEditorView({
                                 return m;
                               })
                             }
-                            placeholder={locale === 'en' ? 'Full name' : 'Họ và tên'}
+                            placeholder={t.editor.signerNamePh}
                           />
                         </div>
                       )}

@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { NextIntlClientProvider } from 'next-intl';
+import { MotionConfig } from 'motion/react';
 import { TRANSLATIONS, type Locale, type TranslationDict } from '@/lib/i18n/translations';
 
 interface I18nContextValue {
@@ -49,13 +50,15 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <NextIntlClientProvider
-      locale={locale}
-      messages={TRANSLATIONS[locale]}
-      timeZone="Asia/Ho_Chi_Minh"
-    >
-      <I18nContext.Provider value={value}>{children}</I18nContext.Provider>
-    </NextIntlClientProvider>
+    <MotionConfig reducedMotion="user">
+      <NextIntlClientProvider
+        locale={locale}
+        messages={TRANSLATIONS[locale]}
+        timeZone="Asia/Ho_Chi_Minh"
+      >
+        <I18nContext.Provider value={value}>{children}</I18nContext.Provider>
+      </NextIntlClientProvider>
+    </MotionConfig>
   );
 }
 
