@@ -35,9 +35,7 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
         type="button"
         onClick={handleClick}
         className={
-          compact
-            ? 'inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-900/75 px-3 py-2 text-xs font-medium text-slate-800 dark:text-slate-100 hover:bg-white dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0'
-            : 'inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0'
+          compact ? 'btn-glass h-8 px-3 w-full shrink-0' : 'btn-glass-primary h-8 px-3 shrink-0'
         }
       >
         <Download className="h-3.5 w-3.5 shrink-0" />

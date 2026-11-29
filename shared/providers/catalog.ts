@@ -4,6 +4,7 @@ import {
   providerInfo as tmProviderInfo,
   type AIProviderInfo,
 } from '@tuanmjnh/tm-ai-client';
+import type { HubStorageProviderKey } from '@tuanmjnh/tm-hub-client';
 
 export type AiAdapterType = 'google_gemini_server' | 'openai_compatible' | 'anthropic';
 
@@ -57,26 +58,64 @@ export interface UserAiProvider {
   updatedAt: string;
 }
 
+/**
+ * Unified storage & media integration driver keys:
+ * - 'local_idb': Built-in local-first browser IndexedDB
+ * - HubStorageProviderKey (from @tuanmjnh/tm-hub-client): cloudflare_r2, aws_s3,
+ *   supabase_storage, backblaze_b2, filebase, storj, s3_compatible, uploadthing
+ * - Additional TM-Hub data/media integrations: cloudinary, google_drive, pexels, pixabay
+ * - Legacy aliases kept for backwards compatibility: minio, custom_s3
+ */
 export type StorageDriverType =
   | 'local_idb'
-  | 'supabase_storage'
-  | 'cloudflare_r2'
-  | 'google_drive'
+  | HubStorageProviderKey
   | 'cloudinary'
-  | 'aws_s3'
+  | 'google_drive'
+  | 'pexels'
+  | 'pixabay'
   | 'minio'
   | 'custom_s3';
+
+export type StorageProviderCategory =
+  | 'local'
+  | 'object_storage'
+  | 'media_cdn'
+  | 'cloud_workspace'
+  | 'stock_media';
+
+export type StorageAuthMode = 'local' | 'manual' | 'oauth';
+
+export interface StorageFieldSpec {
+  key: string;
+  label: string;
+  labelEn: string;
+  placeholder: string;
+  type: 'text' | 'password' | 'url';
+  required: boolean;
+  /** True when value is sensitive and must stay strictly in local IndexedDB credential vault */
+  secret?: boolean;
+}
 
 export interface StorageProviderDefinition {
   driver: StorageDriverType;
   name: string;
   shortLabel: string;
   description: string;
+  descriptionEn: string;
+  category: StorageProviderCategory;
+  authMode: StorageAuthMode;
   defaultEndpointHint: string;
+  defaultRegion?: string;
   accentHex: string;
   monogram: string;
   isLocal: boolean;
+  supportsQuickConnect?: boolean;
+  quickConnectHint?: string;
+  freeTierBadge?: string;
+  scopes?: string[];
+  docsUrl?: string;
   fields: Array<'endpoint' | 'bucket' | 'region' | 'publicUrl' | 'accessKeyLabel'>;
+  credentialFields: StorageFieldSpec[];
 }
 
 export interface UserStorageProvider {
@@ -87,6 +126,8 @@ export interface UserStorageProvider {
   endpoint: string;
   region: string;
   publicUrl: string;
+  accountLabel?: string;
+  scopes?: string[];
   maxQuotaMb: number;
   isActive: boolean;
   isDefault: boolean;
@@ -103,7 +144,7 @@ export interface UserStorageProvider {
 }
 
 /**
- * Full 21 AI Provider Definitions synchronized from provider_definitions_rows_61e12eb4.json
+ * Full 21 AI Provider Definitions synchronized from TM Platform
  */
 export const AI_PROVIDER_DEFINITIONS: AiProviderDefinition[] = [
   {
@@ -118,7 +159,7 @@ export const AI_PROVIDER_DEFINITIONS: AiProviderDefinition[] = [
     docsUrl: 'https://ai.google.dev/api',
     isBuiltin: true,
     isLocalOnly: false,
-    requiresKey: false, // Server-side GEMINI_API_KEY
+    requiresKey: false,
     accentHex: '#2563EB',
     monogram: 'G',
     sampleModels: ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'],
@@ -465,94 +506,639 @@ export const AI_PROVIDER_DEFINITIONS: AiProviderDefinition[] = [
   },
 ];
 
+/**
+ * Full 13 Data, Storage & Media Integrations synchronized with TM-Hub Storage Gateway
+ * (@tuanmjnh/tm-hub-client) plus built-in local-first IndexedDB.
+ */
 export const STORAGE_PROVIDER_DEFINITIONS: StorageProviderDefinition[] = [
   {
     driver: 'local_idb',
     name: 'IndexedDB Cục Bộ (PWA Offline)',
     shortLabel: 'IndexedDB',
-    description: 'Lưu trữ trực tiếp trên trình duyệt, truy cập tức thì và hoạt động 100% ngoại tuyến.',
+    description:
+      'Lưu trữ trực tiếp trên thiết bị của bạn không cần đăng nhập hay cơ sở dữ liệu máy chủ, hoạt động 100% ngoại tuyến.',
+    descriptionEn:
+      'Local-first browser storage with zero sign-in and no remote database required. 100% offline capable.',
+    category: 'local',
+    authMode: 'local',
     defaultEndpointHint: 'local://tm-document-db',
+    defaultRegion: 'local',
     accentHex: '#2563EB',
     monogram: 'DB',
     isLocal: true,
+    freeTierBadge: '100% Offline',
     fields: [],
+    credentialFields: [],
+  },
+  {
+    driver: 'cloudinary',
+    name: 'Cloudinary',
+    shortLabel: 'Cloudinary',
+    description:
+      'Lưu trữ và phân phối media qua CDN (ảnh scan, chữ ký, PDF preview) với cấu hình khóa thủ công.',
+    descriptionEn: 'Media storage & delivery (manual credentials).',
+    category: 'media_cdn',
+    authMode: 'manual',
+    defaultEndpointHint: 'https://api.cloudinary.com/v1_1/<cloud-name>',
+    accentHex: '#3448C5',
+    monogram: 'CL',
+    isLocal: false,
+    supportsQuickConnect: true,
+    quickConnectHint: 'CLOUDINARY_URL=cloudinary://<api_key>:<api_secret>@<cloud_name>',
+    freeTierBadge: '25 credits/mo',
+    docsUrl: 'https://cloudinary.com/documentation',
+    fields: ['endpoint', 'bucket', 'publicUrl', 'accessKeyLabel'],
+    credentialFields: [
+      {
+        key: 'cloudName',
+        label: 'Cloud Name',
+        labelEn: 'Cloud Name',
+        placeholder: 'dvkmve9tn',
+        type: 'text',
+        required: true,
+      },
+      {
+        key: 'apiKey',
+        label: 'API Key',
+        labelEn: 'API Key',
+        placeholder: '123456789012345',
+        type: 'text',
+        required: true,
+        secret: true,
+      },
+      {
+        key: 'apiSecret',
+        label: 'API Secret',
+        labelEn: 'API Secret',
+        placeholder: '••••••••••••••••••••',
+        type: 'password',
+        required: true,
+        secret: true,
+      },
+      {
+        key: 'folder',
+        label: 'Thư mục mặc định (tùy chọn)',
+        labelEn: 'Default Folder (optional)',
+        placeholder: 'tm-document',
+        type: 'text',
+        required: false,
+      },
+    ],
   },
   {
     driver: 'cloudflare_r2',
-    name: 'Cloudflare R2 (S3 API)',
-    shortLabel: 'R2',
-    description: 'Lưu trữ đối tượng không tính phí băng thông ra (egress), hỗ trợ presigned URL.',
+    name: 'Cloudflare R2',
+    shortLabel: 'Cloudflare R2',
+    description:
+      'Lưu trữ đối tượng chuẩn S3 không tính phí băng thông ra (zero egress) cho tệp tài liệu lớn.',
+    descriptionEn: 'S3-compatible object storage with zero egress fees for large assets.',
+    category: 'object_storage',
+    authMode: 'manual',
     defaultEndpointHint: 'https://<account-id>.r2.cloudflarestorage.com',
+    defaultRegion: 'auto',
     accentHex: '#EA580C',
     monogram: 'R2',
     isLocal: false,
+    supportsQuickConnect: true,
+    quickConnectHint:
+      'R2_ENDPOINT=https://<account>.r2.cloudflarestorage.com\nR2_BUCKET=tm-documents\nR2_ACCESS_KEY_ID=...\nR2_SECRET_ACCESS_KEY=...',
+    freeTierBadge: '10 GB · 0 egress',
+    docsUrl: 'https://developers.cloudflare.com/r2/',
     fields: ['endpoint', 'bucket', 'publicUrl', 'accessKeyLabel'],
+    credentialFields: [
+      {
+        key: 'endpoint',
+        label: 'Endpoint URL (HTTPS)',
+        labelEn: 'Endpoint URL (HTTPS)',
+        placeholder: 'https://<account-id>.r2.cloudflarestorage.com',
+        type: 'url',
+        required: true,
+      },
+      {
+        key: 'bucket',
+        label: 'Bucket Name',
+        labelEn: 'Bucket Name',
+        placeholder: 'tm-documents',
+        type: 'text',
+        required: true,
+      },
+      {
+        key: 'accessKeyId',
+        label: 'Access Key ID',
+        labelEn: 'Access Key ID',
+        placeholder: 'R2 Access Key ID',
+        type: 'text',
+        required: true,
+        secret: true,
+      },
+      {
+        key: 'secretAccessKey',
+        label: 'Secret Access Key',
+        labelEn: 'Secret Access Key',
+        placeholder: '••••••••••••••••••••',
+        type: 'password',
+        required: true,
+        secret: true,
+      },
+      {
+        key: 'publicUrl',
+        label: 'Public CDN / Custom Domain (tùy chọn)',
+        labelEn: 'Public CDN / Custom Domain (optional)',
+        placeholder: 'https://files.example.com',
+        type: 'url',
+        required: false,
+      },
+    ],
+  },
+  {
+    driver: 'aws_s3',
+    name: 'Amazon S3',
+    shortLabel: 'Amazon S3',
+    description:
+      'Lưu trữ đối tượng đám mây có khả năng mở rộng cao cho tài liệu, tệp media và sản xuất nội dung.',
+    descriptionEn: 'Scalable cloud object storage for assets and video production.',
+    category: 'object_storage',
+    authMode: 'manual',
+    defaultEndpointHint: 'https://s3.ap-southeast-1.amazonaws.com',
+    defaultRegion: 'ap-southeast-1',
+    accentHex: '#D97706',
+    monogram: 'S3',
+    isLocal: false,
+    supportsQuickConnect: true,
+    quickConnectHint:
+      'AWS_REGION=ap-southeast-1\nAWS_S3_BUCKET=tm-documents\nAWS_ACCESS_KEY_ID=...\nAWS_SECRET_ACCESS_KEY=...',
+    docsUrl: 'https://docs.aws.amazon.com/s3/',
+    fields: ['endpoint', 'bucket', 'region', 'publicUrl', 'accessKeyLabel'],
+    credentialFields: [
+      {
+        key: 'bucket',
+        label: 'Bucket Name',
+        labelEn: 'Bucket Name',
+        placeholder: 'my-documents-bucket',
+        type: 'text',
+        required: true,
+      },
+      {
+        key: 'region',
+        label: 'AWS Region',
+        labelEn: 'AWS Region',
+        placeholder: 'ap-southeast-1',
+        type: 'text',
+        required: true,
+      },
+      {
+        key: 'accessKeyId',
+        label: 'Access Key ID',
+        labelEn: 'Access Key ID',
+        placeholder: 'AKIA...',
+        type: 'text',
+        required: true,
+        secret: true,
+      },
+      {
+        key: 'secretAccessKey',
+        label: 'Secret Access Key',
+        labelEn: 'Secret Access Key',
+        placeholder: '••••••••••••••••••••',
+        type: 'password',
+        required: true,
+        secret: true,
+      },
+      {
+        key: 'endpoint',
+        label: 'Custom Endpoint (tùy chọn)',
+        labelEn: 'Custom Endpoint (optional)',
+        placeholder: 'https://s3.ap-southeast-1.amazonaws.com',
+        type: 'url',
+        required: false,
+      },
+    ],
   },
   {
     driver: 'supabase_storage',
     name: 'Supabase Storage',
     shortLabel: 'Supabase',
-    description: 'Bucket lưu trữ quản lý trực tiếp cùng dự án Supabase với signed URL.',
-    defaultEndpointHint: 'https://<project-ref>.supabase.co/storage/v1',
+    description:
+      'Kho lưu trữ tệp và media tích hợp Supabase với URL ký bảo mật (tùy chọn dùng khóa cá nhân).',
+    descriptionEn: 'Postgres-integrated object storage for media and asset files.',
+    category: 'object_storage',
+    authMode: 'manual',
+    defaultEndpointHint: 'https://<project-ref>.supabase.co',
     accentHex: '#16A34A',
     monogram: 'SB',
     isLocal: false,
+    supportsQuickConnect: true,
+    quickConnectHint:
+      'SUPABASE_URL=https://<project-ref>.supabase.co\nSUPABASE_BUCKET=tm-documents\nSUPABASE_SERVICE_ROLE_KEY=...',
+    freeTierBadge: '1 GB free',
+    docsUrl: 'https://supabase.com/docs/guides/storage',
     fields: ['endpoint', 'bucket', 'publicUrl', 'accessKeyLabel'],
+    credentialFields: [
+      {
+        key: 'endpoint',
+        label: 'Project URL (HTTPS)',
+        labelEn: 'Project URL (HTTPS)',
+        placeholder: 'https://<project-ref>.supabase.co',
+        type: 'url',
+        required: true,
+      },
+      {
+        key: 'bucket',
+        label: 'Storage Bucket',
+        labelEn: 'Storage Bucket',
+        placeholder: 'tm-documents',
+        type: 'text',
+        required: true,
+      },
+      {
+        key: 'apiKey',
+        label: 'Service Role / Anon Key',
+        labelEn: 'Service Role / Anon Key',
+        placeholder: 'eyJhbGciOi...',
+        type: 'password',
+        required: true,
+        secret: true,
+      },
+    ],
   },
   {
-    driver: 'aws_s3',
-    name: 'Amazon S3',
-    shortLabel: 'AWS S3',
-    description: 'Lưu trữ chuẩn doanh nghiệp trên hạ tầng Amazon Web Services.',
-    defaultEndpointHint: 'https://s3.ap-southeast-1.amazonaws.com',
-    accentHex: '#D97706',
+    driver: 'backblaze_b2',
+    name: 'Backblaze B2',
+    shortLabel: 'Backblaze B2',
+    description:
+      'Lưu trữ đám mây chuẩn S3 có gói miễn phí trọn đời 10 GB và không cần thẻ tín dụng.',
+    descriptionEn:
+      'S3-compatible cloud storage with a 10 GB always-free tier and no card required.',
+    category: 'object_storage',
+    authMode: 'manual',
+    defaultEndpointHint: 'https://s3.us-west-004.backblazeb2.com',
+    defaultRegion: 'us-west-004',
+    accentHex: '#E11D48',
+    monogram: 'B2',
+    isLocal: false,
+    freeTierBadge: '10 GB free',
+    docsUrl: 'https://www.backblaze.com/docs/cloud-storage-s3-compatible-api',
+    fields: ['endpoint', 'bucket', 'region', 'publicUrl', 'accessKeyLabel'],
+    credentialFields: [
+      {
+        key: 'endpoint',
+        label: 'S3 Endpoint URL',
+        labelEn: 'S3 Endpoint URL',
+        placeholder: 'https://s3.us-west-004.backblazeb2.com',
+        type: 'url',
+        required: true,
+      },
+      {
+        key: 'region',
+        label: 'Region',
+        labelEn: 'Region',
+        placeholder: 'us-west-004',
+        type: 'text',
+        required: true,
+      },
+      {
+        key: 'bucket',
+        label: 'Bucket Name',
+        labelEn: 'Bucket Name',
+        placeholder: 'tm-documents',
+        type: 'text',
+        required: true,
+      },
+      {
+        key: 'accessKeyId',
+        label: 'Application Key ID',
+        labelEn: 'Application Key ID',
+        placeholder: '004xxxxxxxxxxxx',
+        type: 'text',
+        required: true,
+        secret: true,
+      },
+      {
+        key: 'secretAccessKey',
+        label: 'Application Key',
+        labelEn: 'Application Key',
+        placeholder: '••••••••••••••••••••',
+        type: 'password',
+        required: true,
+        secret: true,
+      },
+    ],
+  },
+  {
+    driver: 'filebase',
+    name: 'Filebase',
+    shortLabel: 'Filebase',
+    description:
+      'Lưu trữ chuẩn S3 kèm gói miễn phí 5 GB, miễn phí băng thông ra và không yêu cầu thẻ.',
+    descriptionEn:
+      'S3-compatible storage with a 5 GB free tier, free egress and no card required.',
+    category: 'object_storage',
+    authMode: 'manual',
+    defaultEndpointHint: 'https://s3.filebase.com',
+    defaultRegion: 'us-east-1',
+    accentHex: '#0284C7',
+    monogram: 'FB',
+    isLocal: false,
+    freeTierBadge: '5 GB free',
+    docsUrl: 'https://docs.filebase.com/',
+    fields: ['endpoint', 'bucket', 'region', 'accessKeyLabel'],
+    credentialFields: [
+      {
+        key: 'endpoint',
+        label: 'S3 Endpoint URL',
+        labelEn: 'S3 Endpoint URL',
+        placeholder: 'https://s3.filebase.com',
+        type: 'url',
+        required: true,
+      },
+      {
+        key: 'bucket',
+        label: 'Bucket Name',
+        labelEn: 'Bucket Name',
+        placeholder: 'tm-documents',
+        type: 'text',
+        required: true,
+      },
+      {
+        key: 'accessKeyId',
+        label: 'Access Key',
+        labelEn: 'Access Key',
+        placeholder: 'Filebase Access Key',
+        type: 'text',
+        required: true,
+        secret: true,
+      },
+      {
+        key: 'secretAccessKey',
+        label: 'Secret Key',
+        labelEn: 'Secret Key',
+        placeholder: '••••••••••••••••••••',
+        type: 'password',
+        required: true,
+        secret: true,
+      },
+    ],
+  },
+  {
+    driver: 'storj',
+    name: 'Storj',
+    shortLabel: 'Storj',
+    description:
+      'Lưu trữ đối tượng phi tập trung chuẩn S3. Không cần thẻ thanh toán; hỗ trợ gói miễn phí.',
+    descriptionEn: 'Decentralized S3-compatible storage. No card required; free tier available.',
+    category: 'object_storage',
+    authMode: 'manual',
+    defaultEndpointHint: 'https://gateway.storjshare.io',
+    defaultRegion: 'global',
+    accentHex: '#2563EB',
+    monogram: 'SJ',
+    isLocal: false,
+    freeTierBadge: 'Free tier',
+    docsUrl: 'https://docs.storj.io/dcs/api-reference/s3-compatible-gateway',
+    fields: ['endpoint', 'bucket', 'region', 'accessKeyLabel'],
+    credentialFields: [
+      {
+        key: 'endpoint',
+        label: 'Gateway Endpoint URL',
+        labelEn: 'Gateway Endpoint URL',
+        placeholder: 'https://gateway.storjshare.io',
+        type: 'url',
+        required: true,
+      },
+      {
+        key: 'bucket',
+        label: 'Bucket Name',
+        labelEn: 'Bucket Name',
+        placeholder: 'tm-documents',
+        type: 'text',
+        required: true,
+      },
+      {
+        key: 'accessKeyId',
+        label: 'Access Key',
+        labelEn: 'Access Key',
+        placeholder: 'Storj S3 Access Key',
+        type: 'text',
+        required: true,
+        secret: true,
+      },
+      {
+        key: 'secretAccessKey',
+        label: 'Secret Key',
+        labelEn: 'Secret Key',
+        placeholder: '••••••••••••••••••••',
+        type: 'password',
+        required: true,
+        secret: true,
+      },
+    ],
+  },
+  {
+    driver: 's3_compatible',
+    name: 'S3-Compatible Endpoint',
+    shortLabel: 'S3-Compatible',
+    description:
+      'Bất kỳ máy chủ lưu trữ chuẩn S3 nào (MinIO, Wasabi, IDrive e2, Ceph, DigitalOcean Spaces...).',
+    descriptionEn: 'Any S3-compatible object store (MinIO, Wasabi, IDrive e2, Ceph...).',
+    category: 'object_storage',
+    authMode: 'manual',
+    defaultEndpointHint: 'https://s3.provider.example',
+    defaultRegion: 'us-east-1',
+    accentHex: '#475569',
     monogram: 'S3',
     isLocal: false,
+    docsUrl: 'https://min.io/docs/minio/linux/developers/minio-drivers.html',
     fields: ['endpoint', 'bucket', 'region', 'publicUrl', 'accessKeyLabel'],
+    credentialFields: [
+      {
+        key: 'endpoint',
+        label: 'Endpoint URL (HTTPS)',
+        labelEn: 'Endpoint URL (HTTPS)',
+        placeholder: 'https://s3.wasabisys.com',
+        type: 'url',
+        required: true,
+      },
+      {
+        key: 'region',
+        label: 'Region',
+        labelEn: 'Region',
+        placeholder: 'us-east-1',
+        type: 'text',
+        required: false,
+      },
+      {
+        key: 'bucket',
+        label: 'Bucket Name',
+        labelEn: 'Bucket Name',
+        placeholder: 'tm-documents',
+        type: 'text',
+        required: true,
+      },
+      {
+        key: 'accessKeyId',
+        label: 'Access Key ID',
+        labelEn: 'Access Key ID',
+        placeholder: 'Access Key',
+        type: 'text',
+        required: true,
+        secret: true,
+      },
+      {
+        key: 'secretAccessKey',
+        label: 'Secret Access Key',
+        labelEn: 'Secret Access Key',
+        placeholder: '••••••••••••••••••••',
+        type: 'password',
+        required: true,
+        secret: true,
+      },
+      {
+        key: 'publicUrl',
+        label: 'Public Base URL (tùy chọn)',
+        labelEn: 'Public Base URL (optional)',
+        placeholder: 'https://cdn.example.com',
+        type: 'url',
+        required: false,
+      },
+    ],
   },
   {
-    driver: 'minio',
-    name: 'MinIO Self-Hosted',
-    shortLabel: 'MinIO',
-    description: 'Máy chủ S3 nội bộ hoặc trên VPS riêng của tổ chức.',
-    defaultEndpointHint: 'https://s3.company.internal',
+    driver: 'uploadthing',
+    name: 'UploadThing',
+    shortLabel: 'UploadThing',
+    description:
+      'Lưu trữ tệp UploadThing (gói miễn phí, tệp công khai). Dán trực tiếp mã UPLOADTHING_TOKEN.',
+    descriptionEn: 'UploadThing file storage (free plan, public files). Paste UPLOADTHING_TOKEN.',
+    category: 'media_cdn',
+    authMode: 'manual',
+    defaultEndpointHint: 'https://api.uploadthing.com',
     accentHex: '#DC2626',
-    monogram: 'MN',
+    monogram: 'UT',
     isLocal: false,
-    fields: ['endpoint', 'bucket', 'region', 'accessKeyLabel'],
+    freeTierBadge: '2 GB free',
+    docsUrl: 'https://docs.uploadthing.com/',
+    fields: ['accessKeyLabel'],
+    credentialFields: [
+      {
+        key: 'token',
+        label: 'UPLOADTHING_TOKEN',
+        labelEn: 'UPLOADTHING_TOKEN',
+        placeholder: 'eyJhcGlLZXkiOiJza19saXZlXy4uLiJ9',
+        type: 'password',
+        required: true,
+        secret: true,
+      },
+    ],
   },
   {
     driver: 'google_drive',
-    name: 'Google Drive',
-    shortLabel: 'Drive',
-    description: 'Đồng bộ và lưu trữ văn bản trực tiếp vào thư mục Google Drive của bạn.',
+    name: 'Google',
+    shortLabel: 'Google',
+    description: 'Kết nối Google — Drive, Sheets, Docs (chỉ đọc), Gmail (hộp thư đến) qua OAuth / Token.',
+    descriptionEn: 'OAuth 2.0 — Drive, Sheets, Docs (read-only), Gmail (inbox).',
+    category: 'cloud_workspace',
+    authMode: 'oauth',
     defaultEndpointHint: 'https://www.googleapis.com/drive/v3',
     accentHex: '#0F9D58',
-    monogram: 'GD',
+    monogram: 'G',
     isLocal: false,
+    scopes: [
+      'drive.file',
+      'drive.readonly',
+      'spreadsheets.readonly',
+      'documents.readonly',
+      'gmail.readonly',
+      'userinfo.email',
+      'userinfo.profile',
+    ],
+    docsUrl: 'https://developers.google.com/workspace',
     fields: ['bucket', 'publicUrl', 'accessKeyLabel'],
+    credentialFields: [
+      {
+        key: 'accountEmail',
+        label: 'Email tài khoản Google (nhãn hiển thị)',
+        labelEn: 'Google Account Email (label)',
+        placeholder: 'you@gmail.com',
+        type: 'text',
+        required: false,
+      },
+      {
+        key: 'accessToken',
+        label: 'OAuth 2.0 Access Token',
+        labelEn: 'OAuth 2.0 Access Token',
+        placeholder: 'ya29.a0AfH6SM...',
+        type: 'password',
+        required: true,
+        secret: true,
+      },
+      {
+        key: 'folderId',
+        label: 'Google Drive Folder ID (tùy chọn)',
+        labelEn: 'Google Drive Folder ID (optional)',
+        placeholder: '1A2B3C4D5E...',
+        type: 'text',
+        required: false,
+      },
+    ],
   },
   {
-    driver: 'cloudinary',
-    name: 'Cloudinary Media CDN',
-    shortLabel: 'Cloudinary',
-    description: 'Lưu trữ và tối ưu hóa ảnh scan, chữ ký số và PDF preview qua CDN.',
-    defaultEndpointHint: 'https://api.cloudinary.com/v1_1/<cloud-name>',
-    accentHex: '#3448C5',
-    monogram: 'CL',
+    driver: 'pexels',
+    name: 'Pexels',
+    shortLabel: 'Pexels',
+    description: 'Kho ảnh và video miễn phí bản quyền theo giấy phép Pexels dùng cho mục đích thương mại.',
+    descriptionEn: 'Free stock photos & videos under Pexels License for commercial use.',
+    category: 'stock_media',
+    authMode: 'manual',
+    defaultEndpointHint: 'https://api.pexels.com/v1',
+    accentHex: '#05A081',
+    monogram: 'PX',
     isLocal: false,
-    fields: ['endpoint', 'bucket', 'publicUrl', 'accessKeyLabel'],
+    supportsQuickConnect: true,
+    quickConnectHint: 'PEXELS_API_KEY=<your_pexels_api_key>',
+    freeTierBadge: 'Free API',
+    docsUrl: 'https://www.pexels.com/api/documentation/',
+    fields: ['accessKeyLabel'],
+    credentialFields: [
+      {
+        key: 'apiKey',
+        label: 'Pexels API Key',
+        labelEn: 'Pexels API Key',
+        placeholder: '563492ad6f91700001000001...',
+        type: 'password',
+        required: true,
+        secret: true,
+      },
+    ],
   },
   {
-    driver: 'custom_s3',
-    name: 'Custom S3-Compatible',
-    shortLabel: 'Custom S3',
-    description: 'Tương thích Backblaze B2, DigitalOcean Spaces, Wasabi hoặc dịch vụ S3 khác.',
-    defaultEndpointHint: 'https://s3.provider.example',
-    accentHex: '#64748B',
-    monogram: 'CS',
+    driver: 'pixabay',
+    name: 'Pixabay',
+    shortLabel: 'Pixabay',
+    description:
+      'Kho ảnh, hình minh họa và video miễn phí theo giấy phép nội dung Pixabay cho tài liệu & thiết kế.',
+    descriptionEn: 'Free stock photos, illustrations & videos under Pixabay Content License.',
+    category: 'stock_media',
+    authMode: 'manual',
+    defaultEndpointHint: 'https://pixabay.com/api/',
+    accentHex: '#02BE6E',
+    monogram: 'PB',
     isLocal: false,
-    fields: ['endpoint', 'bucket', 'region', 'publicUrl', 'accessKeyLabel'],
+    supportsQuickConnect: true,
+    quickConnectHint: 'PIXABAY_API_KEY=<your_pixabay_api_key>',
+    freeTierBadge: 'Free API',
+    docsUrl: 'https://pixabay.com/api/docs/',
+    fields: ['accessKeyLabel'],
+    credentialFields: [
+      {
+        key: 'apiKey',
+        label: 'Pixabay API Key',
+        labelEn: 'Pixabay API Key',
+        placeholder: '12345678-abcdef1234567890...',
+        type: 'password',
+        required: true,
+        secret: true,
+      },
+    ],
   },
 ];
 
@@ -588,9 +1174,15 @@ export function getAiDefinition(key: string): AiProviderDefinition {
   return AI_PROVIDER_DEFINITIONS[AI_PROVIDER_DEFINITIONS.length - 1];
 }
 
+export function normalizeStorageDriver(driver: StorageDriverType): StorageDriverType {
+  if (driver === 'minio' || driver === 'custom_s3') return 's3_compatible';
+  return driver;
+}
+
 export function getStorageDefinition(driver: StorageDriverType): StorageProviderDefinition {
+  const normalized = normalizeStorageDriver(driver);
   return (
-    STORAGE_PROVIDER_DEFINITIONS.find((d) => d.driver === driver) ||
+    STORAGE_PROVIDER_DEFINITIONS.find((d) => d.driver === normalized) ||
     STORAGE_PROVIDER_DEFINITIONS[0]
   );
 }
@@ -656,6 +1248,7 @@ export function createDefaultStorageProviders(): UserStorageProvider[] {
       endpoint: 'local://tm-document-db',
       region: 'local',
       publicUrl: '',
+      accountLabel: 'Trình duyệt cục bộ · Không cần đăng nhập',
       maxQuotaMb: 512,
       isActive: true,
       isDefault: true,

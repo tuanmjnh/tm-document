@@ -394,8 +394,8 @@ export function ModelSelector({
         <button
           type="button"
           aria-expanded={open}
-          className={`flex items-center justify-between gap-2 rounded-md border border-slate-200/90 dark:border-white/[0.08] bg-white/85 dark:bg-slate-900/75 text-left hover:border-blue-400/70 dark:hover:border-blue-500/70 transition-colors ${
-            compact ? 'h-8 px-2.5 max-w-[220px]' : 'w-full px-3 py-2'
+          className={`btn-glass justify-between gap-2 text-left hover:border-blue-400/70 dark:hover:border-blue-500/70 ${
+            compact ? 'h-8 px-2.5 max-w-[220px]' : 'w-full min-h-9 h-auto px-3 py-1.5'
           }`}
         >
           {currentProvider ? (

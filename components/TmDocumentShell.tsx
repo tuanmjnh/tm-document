@@ -16,9 +16,15 @@ import {
   Settings,
   Plus,
   WifiOff,
-  SlidersHorizontal,
   Grid2x2,
   BookOpen,
+  Cpu,
+  Database,
+  HardDrive,
+  BellRing,
+  Wrench,
+  Archive,
+  LogIn,
 } from 'lucide-react';
 import {
   ensureSeededData,
@@ -65,7 +71,13 @@ import { PdfToolsView } from '@/components/studio/PdfToolsView';
 import { ImageStudioView } from '@/components/studio/ImageStudioView';
 import { LibraryActivityView } from '@/components/studio/LibraryActivityView';
 import { ProfilesView } from '@/components/studio/ProfilesView';
-import { SettingsPwaView } from '@/components/studio/SettingsPwaView';
+import { SettingsPwaView, type SettingsTab } from '@/components/studio/SettingsPwaView';
+import {
+  UtilitiesStudioView,
+  type UtilityTabId,
+} from '@/components/studio/utilities/UtilitiesStudioView';
+import { readPageOptions, writePageOptions } from '@/lib/storage/page-options';
+import { useFirebaseAuth } from '@/components/auth/FirebaseAuthProvider';
 
 export type ViewId =
   | 'dashboard'
@@ -73,6 +85,7 @@ export type ViewId =
   | 'convert'
   | 'pdf'
   | 'image'
+  | 'utilities'
   | 'library'
   | 'profiles'
   | 'ai'
@@ -84,6 +97,7 @@ const VALID_VIEWS: ViewId[] = [
   'convert',
   'pdf',
   'image',
+  'utilities',
   'library',
   'profiles',
   'ai',
@@ -100,7 +114,9 @@ function applyThemePreference(pref: ThemePreference) {
 export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewId }) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isEn = locale === 'en';
+  const { user: authUser, signingIn, signInWithGoogle } = useFirebaseAuth();
   const isOnline = useOnlineStatus();
   const prevOnlineRef = useRef<boolean | null>(null);
 
@@ -123,11 +139,43 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
   const [libraryTab, setLibraryTab] = useState<'files' | 'jobs'>(
     querySubTab === 'jobs' ? 'jobs' : 'files'
   );
-  const [settingsSubTab, setSettingsSubTab] = useState<'ai' | 'storage' | 'pwa' | 'notifications'>(
-    querySubTab === 'storage' || querySubTab === 'pwa' || querySubTab === 'notifications'
+  const [settingsSubTab, setSettingsSubTab] = useState<SettingsTab>(
+    querySubTab === 'storage' ||
+      querySubTab === 'backup' ||
+      querySubTab === 'pwa' ||
+      querySubTab === 'notifications'
       ? querySubTab
       : 'ai'
   );
+
+  const [utilitiesTab, setUtilitiesTab] = useState<UtilityTabId>(
+    querySubTab === 'encode' ||
+      querySubTab === 'random' ||
+      querySubTab === 'icons' ||
+      querySubTab === 'editor'
+      ? querySubTab
+      : 'text'
+  );
+
+  const resolvedUtilitiesTab: UtilityTabId =
+    querySubTab === 'text' ||
+    querySubTab === 'encode' ||
+    querySubTab === 'random' ||
+    querySubTab === 'icons' ||
+    querySubTab === 'editor'
+      ? querySubTab
+      : utilitiesTab;
+
+  const resolvedSettingsSubTab: SettingsTab =
+    activeView === 'ai'
+      ? 'ai'
+      : querySubTab === 'ai' ||
+        querySubTab === 'storage' ||
+        querySubTab === 'backup' ||
+        querySubTab === 'pwa' ||
+        querySubTab === 'notifications'
+      ? querySubTab
+      : settingsSubTab;
 
   // Cached workspace datasets
   const [docs, setDocs] = useState<StoredDoc[]>([]);
@@ -147,9 +195,10 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
       { id: 'convert', label: t.nav.convert, icon: ArrowRightLeft },
       { id: 'pdf', label: t.nav.pdf, icon: Scissors },
       { id: 'image', label: t.nav.image, icon: ImageIcon },
+      { id: 'utilities', label: t.nav.utilities, icon: Wrench },
       { id: 'library', label: t.nav.library, icon: FolderArchive },
       { id: 'profiles', label: t.nav.profiles, icon: ShieldCheck },
-      { id: 'settings', label: t.nav.settings, icon: SlidersHorizontal },
+      { id: 'settings', label: t.nav.settings, icon: Settings },
     ],
     [t]
   );
@@ -159,7 +208,7 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
       { id: 'dashboard', label: t.nav.dashboard, icon: LayoutGrid },
       { id: 'editor', label: t.common.compose, icon: FileText },
       { id: 'convert', label: t.nav.mobileConvert, icon: ArrowRightLeft },
-      { id: 'settings', label: t.nav.mobileAiStorage, icon: SlidersHorizontal },
+      { id: 'settings', label: t.nav.mobileAiStorage, icon: Settings },
     ],
     [t]
   );
@@ -253,6 +302,7 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
       const result = await testStorageProviderConnection(storage);
       const updated: UserStorageProvider = {
         ...storage,
+        accountLabel: result.accountLabel || storage.accountLabel,
         health: {
           status: result.status,
           message: result.message,
@@ -323,6 +373,16 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
     };
     media.addEventListener('change', onMediaChange);
 
+    const savedShellOpts = readPageOptions<{
+      utilitiesTab: UtilityTabId;
+      settingsSubTab: SettingsTab;
+    }>('shell', {
+      utilitiesTab: 'text',
+      settingsSubTab: 'ai',
+    });
+
+    const hasInitialQueryTab = Boolean(new URLSearchParams(window.location.search).get('tab'));
+
     let active = true;
     Promise.resolve()
       .then(() => loadWorkspaceData())
@@ -331,6 +391,26 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
         if (!active) return;
         setThemePref(resolvedTheme);
         setBadgeMode(resolvedBadge);
+        if (
+          !hasInitialQueryTab &&
+          (savedShellOpts.utilitiesTab === 'text' ||
+            savedShellOpts.utilitiesTab === 'encode' ||
+            savedShellOpts.utilitiesTab === 'random' ||
+            savedShellOpts.utilitiesTab === 'icons' ||
+            savedShellOpts.utilitiesTab === 'editor')
+        ) {
+          setUtilitiesTab(savedShellOpts.utilitiesTab);
+        }
+        if (
+          !hasInitialQueryTab &&
+          (savedShellOpts.settingsSubTab === 'ai' ||
+            savedShellOpts.settingsSubTab === 'storage' ||
+            savedShellOpts.settingsSubTab === 'backup' ||
+            savedShellOpts.settingsSubTab === 'pwa' ||
+            savedShellOpts.settingsSubTab === 'notifications')
+        ) {
+          setSettingsSubTab(savedShellOpts.settingsSubTab);
+        }
         setReady(true);
       });
 
@@ -401,15 +481,27 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
         target === 'settings' &&
         (opts?.subTab === 'ai' ||
           opts?.subTab === 'storage' ||
+          opts?.subTab === 'backup' ||
           opts?.subTab === 'pwa' ||
           opts?.subTab === 'notifications')
       ) {
         setSettingsSubTab(opts.subTab);
       }
 
+      if (
+        target === 'utilities' &&
+        (opts?.subTab === 'text' ||
+          opts?.subTab === 'encode' ||
+          opts?.subTab === 'random' ||
+          opts?.subTab === 'icons' ||
+          opts?.subTab === 'editor')
+      ) {
+        setUtilitiesTab(opts.subTab);
+      }
+
       const nextParams = new URLSearchParams();
       if (target === 'editor' && opts?.docId) nextParams.set('docId', opts.docId);
-      if ((target === 'library' || target === 'settings') && opts?.subTab) {
+      if ((target === 'library' || target === 'settings' || target === 'utilities') && opts?.subTab) {
         nextParams.set('tab', opts.subTab);
       }
       const qs = nextParams.toString();
@@ -425,10 +517,14 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
     [activeView, router]
   );
 
-  const currentNavLabel = navItems.find((n) => n.id === activeView)?.label || t.nav.dashboard;
+  const currentNavLabel =
+    activeView === 'ai'
+      ? t.nav.settings
+      : navItems.find((n) => n.id === activeView)?.label || t.nav.dashboard;
   const isSecondaryMobileView =
     activeView === 'pdf' ||
     activeView === 'image' ||
+    activeView === 'utilities' ||
     activeView === 'library' ||
     activeView === 'profiles';
 
@@ -476,7 +572,8 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
         >
           {navItems.map((item) => {
             const Icon = item.icon;
-            const active = activeView === item.id;
+            const active =
+              activeView === item.id || (item.id === 'settings' && activeView === 'ai');
             return (
               <button
                 key={item.id}
@@ -506,7 +603,6 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
         </nav>
 
         <div className="shrink-0 border-t border-slate-200/70 dark:border-white/[0.06] p-3 space-y-2">
-          <PWAInstallButton compact />
           <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center">
             {isOnline ? t.common.onlineCacheSynced : t.common.offlineLocalMode}
           </p>
@@ -563,8 +659,8 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
               <span>{t.common.compose}</span>
             </button>
 
-             {/* 2. Notification icon */}
-             <div className="md:hidden">
+            {/* 2. AI Model Selector */}
+            <div className="md:hidden">
               <ModelSelector
                 providers={aiProviders}
                 selectedProviderId={effectiveProviderId}
@@ -594,7 +690,52 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
             {/* 3. Notification icon */}
             <NotificationCenter onNavigate={(v) => navigate(v)} />
 
-            {/* 4. Quick System Settings icon */}
+            {/* 4. Google Account / Backup quick trigger */}
+            {authUser ? (
+              <button
+                type="button"
+                onClick={() => navigate('settings', { subTab: 'backup' })}
+                className="btn-glass h-8 px-2 gap-1.5 shrink-0"
+                title={authUser.email || authUser.displayName || 'Google Account'}
+              >
+                {authUser.photoURL ? (
+                  <img
+                    src={authUser.photoURL}
+                    alt={authUser.displayName || 'Google'}
+                    referrerPolicy="no-referrer"
+                    className="h-4 w-4 rounded-sm object-cover shrink-0"
+                  />
+                ) : (
+                  <span className="flex h-4 w-4 items-center justify-center rounded-sm bg-blue-600/15 text-[10px] text-blue-700 dark:text-blue-300 shrink-0">
+                    {(authUser.displayName || authUser.email || 'G').charAt(0).toUpperCase()}
+                  </span>
+                )}
+                <span className="hidden xl:inline max-w-[110px] truncate text-xs">
+                  {authUser.displayName || authUser.email}
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={signingIn || !isOnline}
+                onClick={() => {
+                  signInWithGoogle().catch(() => undefined);
+                }}
+                className="btn-glass h-8 px-2.5 shrink-0"
+                title={
+                  isEn
+                    ? 'Sign in with Google for MongoDB Cloud Backup'
+                    : 'Đăng nhập Google để sao lưu lên MongoDB'
+                }
+              >
+                <LogIn className="h-3.5 w-3.5" />
+                <span className="hidden xl:inline text-xs">
+                  {isEn ? 'Google' : 'Đăng nhập'}
+                </span>
+              </button>
+            )}
+
+            {/* 5. Quick System Settings icon */}
             <button
               type="button"
               onClick={() => setQuickSettingsOpen(true)}
@@ -660,10 +801,51 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
                 />
               )}
               {activeView === 'convert' && (
-                <ConverterStudioView profiles={profiles} onDataChanged={loadWorkspaceData} />
+                <ConverterStudioView
+                  profiles={profiles}
+                  aiProviders={aiProviders}
+                  selectedProviderId={effectiveProviderId}
+                  selectedModel={effectiveModel}
+                  isOnline={isOnline}
+                  onDataChanged={loadWorkspaceData}
+                />
               )}
-              {activeView === 'pdf' && <PdfToolsView onDataChanged={loadWorkspaceData} />}
-              {activeView === 'image' && <ImageStudioView onDataChanged={loadWorkspaceData} />}
+              {activeView === 'pdf' && (
+                <PdfToolsView
+                  aiProviders={aiProviders}
+                  selectedProviderId={effectiveProviderId}
+                  selectedModel={effectiveModel}
+                  isOnline={isOnline}
+                  onDataChanged={loadWorkspaceData}
+                />
+              )}
+              {activeView === 'image' && (
+                <ImageStudioView
+                  aiProviders={aiProviders}
+                  selectedProviderId={effectiveProviderId}
+                  selectedModel={effectiveModel}
+                  isOnline={isOnline}
+                  onDataChanged={loadWorkspaceData}
+                />
+              )}
+              {activeView === 'utilities' && (
+                <UtilitiesStudioView
+                  activeTab={resolvedUtilitiesTab}
+                  aiProviders={aiProviders}
+                  selectedProviderId={effectiveProviderId}
+                  selectedModel={effectiveModel}
+                  isOnline={isOnline}
+                  onDataChanged={loadWorkspaceData}
+                  onChangeTab={(tab) => {
+                    setUtilitiesTab(tab);
+                    writePageOptions('shell', {
+                      utilitiesTab: tab,
+                      settingsSubTab: resolvedSettingsSubTab,
+                    });
+                    router.replace(`/utilities?tab=${tab}`, { scroll: false });
+                  }}
+                />
+              )}
               {activeView === 'library' && (
                 <LibraryActivityView
                   files={files}
@@ -680,12 +862,15 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
                   isOnline={isOnline}
                   aiProviders={aiProviders}
                   storageProviders={storageProviders}
-                  selectedProviderId={effectiveProviderId}
-                  selectedModel={effectiveModel}
-                  badgeMode={badgeMode}
-                  onChangeBadgeMode={handleChangeBadgeMode}
-                  initialSubTab={activeView === 'ai' ? 'ai' : settingsSubTab}
-                  onSelectModel={handleSelectModel}
+                  activeSubTab={resolvedSettingsSubTab}
+                  onChangeSubTab={(tab) => {
+                    setSettingsSubTab(tab);
+                    writePageOptions('shell', {
+                      utilitiesTab: resolvedUtilitiesTab,
+                      settingsSubTab: tab,
+                    });
+                    router.replace(`/settings?tab=${tab}`, { scroll: false });
+                  }}
                   onTestAiProvider={handleTestAiProvider}
                   onTestStorageProvider={handleTestStorageProvider}
                   onDataChanged={loadWorkspaceData}
@@ -705,7 +890,8 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
         <div className="grid grid-cols-5 h-15 items-center px-1">
           {mobilePrimaryTabs.map((tab) => {
             const Icon = tab.icon;
-            const active = activeView === tab.id;
+            const active =
+              activeView === tab.id || (tab.id === 'settings' && activeView === 'ai');
             return (
               <button
                 key={tab.id}
@@ -761,35 +947,76 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5">
-            {(
-              [
-                { id: 'pdf', label: t.nav.pdf, icon: Scissors },
-                { id: 'image', label: t.nav.image, icon: ImageIcon },
-                { id: 'library', label: t.nav.library, icon: FolderArchive },
-                { id: 'profiles', label: t.nav.profiles, icon: ShieldCheck },
-                { id: 'settings', label: t.settings.tabAi, icon: SlidersHorizontal, subTab: 'ai' },
-                { id: 'settings', label: t.settings.tabStorage, icon: Settings, subTab: 'storage' },
-              ] as const
-            ).map((item, idx) => {
-              const Icon = item.icon;
-              return (
-                <button
-                  key={`${item.id}-${idx}`}
-                  type="button"
-                  onClick={() =>
-                    navigate(item.id, 'subTab' in item ? { subTab: item.subTab } : undefined)
-                  }
-                  className="glass-surface flex items-center gap-2.5 rounded-xl px-3.5 py-3.5 text-left text-xs font-medium text-slate-800 dark:text-slate-100 hover:border-blue-400/70 transition-colors min-h-[48px]"
-                >
-                  <Icon className="h-4 w-4 text-blue-600 dark:text-blue-400 shrink-0" />
-                  <span className="truncate">{item.label}</span>
-                </button>
-              );
-            })}
+          <div className="space-y-2">
+            <div className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  { id: 'pdf', label: t.nav.pdf, icon: Scissors },
+                  { id: 'image', label: t.nav.image, icon: ImageIcon },
+                  { id: 'utilities', label: t.nav.utilities, icon: Wrench },
+                  { id: 'library', label: t.nav.library, icon: FolderArchive },
+                  { id: 'profiles', label: t.nav.profiles, icon: ShieldCheck },
+                ] as const
+              ).map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => navigate(item.id)}
+                    className="glass-surface flex items-center gap-2.5 rounded-md px-3 py-2.5 text-left text-xs font-normal text-slate-800 dark:text-slate-100 hover:border-blue-400/70 transition-colors min-h-[44px]"
+                  >
+                    <Icon className="h-4 w-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800/80">
+          <div className="space-y-2 pt-2 border-t border-slate-200/80 dark:border-slate-800/80">
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              {t.nav.settings}
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  { subTab: 'ai', label: t.settings.tabAi, icon: Cpu },
+                  { subTab: 'storage', label: t.settings.tabStorage, icon: Database },
+                  {
+                    subTab: 'backup',
+                    label: isEn ? 'Backup & Account' : 'Sao lưu & Tài khoản',
+                    icon: Archive,
+                  },
+                  { subTab: 'pwa', label: t.settings.tabPwa, icon: HardDrive },
+                  { subTab: 'notifications', label: t.settings.tabNotif, icon: BellRing },
+                ] as const
+              ).map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.subTab}
+                    type="button"
+                    onClick={() => navigate('settings', { subTab: item.subTab })}
+                    className="glass-surface flex items-center gap-2.5 rounded-md px-3 py-2.5 text-left text-xs font-normal text-slate-800 dark:text-slate-100 hover:border-blue-400/70 transition-colors min-h-[44px]"
+                  >
+                    <Icon className="h-4 w-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800/80 space-y-2">
+            <Link
+              href="/guide"
+              onClick={() => setMobileMoreOpen(false)}
+              className="btn-glass h-8 px-3 w-full justify-start"
+            >
+              <BookOpen className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+              <span>{t.nav.guide}</span>
+            </Link>
             <PWAInstallButton compact />
           </div>
         </div>

@@ -38,15 +38,17 @@ export const SelectContent = React.forwardRef<
       ref={ref}
       position={position}
       sideOffset={4}
-      collisionPadding={8}
+      collisionPadding={10}
       className={cn(
-        'glass-overlay z-[120] max-h-64 min-w-[8rem] overflow-hidden rounded-lg shadow-xl',
-        position === 'popper' && 'w-[var(--radix-select-trigger-width)]',
+        'glass-overlay z-[120] max-h-72 min-w-[8rem] max-w-[min(24rem,calc(100vw-1.5rem))] overflow-hidden rounded-lg shadow-xl',
+        position === 'popper' && 'min-w-[var(--radix-select-trigger-width)]',
         className
       )}
       {...props}
     >
-      <SelectPrimitive.Viewport className="p-1">{children}</SelectPrimitive.Viewport>
+      <SelectPrimitive.Viewport className="max-h-72 overflow-y-auto p-1">
+        {children}
+      </SelectPrimitive.Viewport>
     </SelectPrimitive.Content>
   </SelectPrimitive.Portal>
 ));
@@ -59,12 +61,14 @@ export const SelectItem = React.forwardRef<
   <SelectPrimitive.Item
     ref={ref}
     className={cn(
-      'relative flex h-7 w-full cursor-pointer items-center rounded-md pr-7 pl-2.5 text-xs text-slate-800 outline-none select-none transition-colors focus:bg-slate-100/90 focus:text-slate-900 data-[disabled]:pointer-events-none data-[disabled]:opacity-40 dark:text-slate-200 dark:focus:bg-slate-800/90 dark:focus:text-white',
+      'relative flex min-h-7 w-full cursor-pointer items-center rounded-md py-1.5 pr-7 pl-2.5 text-xs leading-snug text-slate-800 outline-none select-none transition-colors focus:bg-slate-100/90 focus:text-slate-900 data-[disabled]:pointer-events-none data-[disabled]:opacity-40 dark:text-slate-200 dark:focus:bg-slate-800/90 dark:focus:text-white',
       className
     )}
     {...props}
   >
-    <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
+    <SelectPrimitive.ItemText>
+      <span className="block whitespace-nowrap">{children}</span>
+    </SelectPrimitive.ItemText>
     <span className="absolute right-2 flex h-3.5 w-3.5 items-center justify-center">
       <SelectPrimitive.ItemIndicator>
         <Check className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />

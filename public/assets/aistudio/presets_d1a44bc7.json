@@ -1,0 +1,376 @@
+[
+  {
+    "id": "97c78f04-6576-4b7c-9b03-696698133d40",
+    "name": "Sản phẩm - Hòa Phát (The One)",
+    "description": "Tài liệu: bảng giá tổng hợp các sản phẩm Nội thất Hòa Phát (The One) — gồm ghế, bàn, tủ, hộc, két bạc, nội thất công trình, gia dụng, trường học, y tế...\nMỗi dòng là một mã SKU; nếu có nhiều dòng giá xếp dọc/ngang theo chất liệu, màu sắc hoặc kích thước thì tách thành variants.\ntitle: đặt đúng theo loại sản phẩm thực tế trên trang + mã SKU (ví dụ \"Hộc sắt di động HS2\", \"Bàn Veneer DT1890V\", \"Ghế lưới GL113\"). Không tự gán sai loại sản phẩm.\ndescription: mô tả đúng chất liệu, kiểu dáng, công năng theo đúng nội dung trên trang và kết thúc bằng câu \"Kích thước: Rộng .. x Sâu .. x Cao .. (mm).\"",
+    "sample": "{\"sku\":\"TQ01\",\"title\":\"Ghế lãnh đạo cao cấp TQ01\",\"categorySlug\":\"ghe-lanh-dao-cao-cap\",\"isNewProduct\":false,\"width\":\"700\",\"depth\":\"810\",\"height\":\"1155-1210\",\n \"description\":\"Ghế lãnh đạo cao cấp đệm tựa bọc da thật tại phần tiếp xúc trực tiếp với người sử dụng, da công nghiệp hoặc PVC. Chân tay gỗ sơn. Kích thước: Rộng 700 x Sâu 810 x Cao 1155-1210 (mm).\",\n \"shortDesc\":\"Ghế lãnh đạo cao cấp TQ01 chân tay gỗ sơn, tùy chọn bọc da thật, da CN hoặc PVC.\",\n \"opt1Name\":\"Chất liệu\",\"variants\":[{\"opt1Val\":\"Da thật\",\"price\":\"5160000\"},{\"opt1Val\":\"Da công nghiệp\",\"price\":\"4180000\"},{\"opt1Val\":\"PVC\",\"price\":\"4050000\"}]}",
+    "categoryMode": "auto",
+    "categories": [
+      {
+        "title": "Nội thất The one",
+        "slug": "noi-that-the-one"
+      },
+      {
+        "title": "NỘI THẤT VĂN PHÒNG",
+        "slug": "noi-that-van-phong",
+        "pid": "noi-that-the-one"
+      },
+      {
+        "title": "Ghế văn phòng",
+        "slug": "ghe-van-phong",
+        "pid": "noi-that-van-phong"
+      },
+      {
+        "title": "Ghế lãnh đạo cao cấp",
+        "slug": "ghe-lanh-dao-cao-cap",
+        "pid": "ghe-van-phong"
+      },
+      {
+        "title": "Ghế lãnh đạo",
+        "slug": "ghe-lanh-dao",
+        "pid": "ghe-van-phong"
+      },
+      {
+        "title": "Ghế nhân viên",
+        "slug": "ghe-nhan-vien",
+        "pid": "ghe-van-phong"
+      },
+      {
+        "title": "Ghế phòng họp",
+        "slug": "ghe-phong-hop",
+        "pid": "ghe-van-phong"
+      },
+      {
+        "title": "Ghế lưới cao cấp",
+        "slug": "ghe-luoi-cao-cap",
+        "pid": "ghe-van-phong"
+      },
+      {
+        "title": "Ghế xoay trẻ em",
+        "slug": "ghe-xoay-tre-em",
+        "pid": "ghe-van-phong"
+      },
+      {
+        "title": "Bàn văn phòng",
+        "slug": "ban-van-phong",
+        "pid": "noi-that-van-phong"
+      },
+      {
+        "title": "Bàn Veneer",
+        "slug": "ban-veneer",
+        "pid": "ban-van-phong"
+      },
+      {
+        "title": "Bàn sơn PU",
+        "slug": "ban-son-pu",
+        "pid": "ban-van-phong"
+      },
+      {
+        "title": "Bàn Royal",
+        "slug": "ban-royal",
+        "pid": "ban-van-phong"
+      },
+      {
+        "title": "Bàn Newtrend",
+        "slug": "ban-newtrend",
+        "pid": "ban-van-phong"
+      },
+      {
+        "title": "Bàn Athena",
+        "slug": "ban-athena",
+        "pid": "ban-van-phong"
+      },
+      {
+        "title": "Bàn SV",
+        "slug": "ban-sv",
+        "pid": "ban-van-phong"
+      },
+      {
+        "title": "Bàn HP",
+        "slug": "ban-hp",
+        "pid": "ban-van-phong"
+      },
+      {
+        "title": "Bàn chân sắt",
+        "slug": "ban-chan-sat",
+        "pid": "ban-van-phong"
+      },
+      {
+        "title": "Bàn máy tính",
+        "slug": "ban-may-tinh",
+        "pid": "noi-that-van-phong"
+      },
+      {
+        "title": "Bàn họp",
+        "slug": "ban-hop",
+        "pid": "noi-that-van-phong"
+      },
+      {
+        "title": "Hộc và tủ phụ",
+        "slug": "hoc-va-tu-phu",
+        "pid": "noi-that-van-phong"
+      },
+      {
+        "title": "Hộc bàn",
+        "slug": "hoc-ban",
+        "pid": "hoc-va-tu-phu"
+      },
+      {
+        "title": "Tủ phụ",
+        "slug": "tu-phu",
+        "pid": "hoc-va-tu-phu"
+      },
+      {
+        "title": "Vách ngăn văn phòng",
+        "slug": "vach-ngan-van-phong",
+        "pid": "noi-that-van-phong"
+      },
+      {
+        "title": "Tủ văn phòng",
+        "slug": "tu-van-phong",
+        "pid": "noi-that-van-phong"
+      },
+      {
+        "title": "Tủ gỗ văn phòng",
+        "slug": "tu-go-van-phong",
+        "pid": "tu-van-phong"
+      },
+      {
+        "title": "Tủ sắt văn phòng - Giá sách - MCF",
+        "slug": "tu-sat-van-phong-gia-sach-mcf",
+        "pid": "tu-van-phong"
+      },
+      {
+        "title": "Sofa văn phòng",
+        "slug": "sofa-van-phong",
+        "pid": "noi-that-van-phong"
+      },
+      {
+        "title": "Ghế Sofa",
+        "slug": "ghe-sofa",
+        "pid": "sofa-van-phong"
+      },
+      {
+        "title": "Bàn Sofa",
+        "slug": "ban-sofa",
+        "pid": "sofa-van-phong"
+      },
+      {
+        "title": "NỘI THẤT GIA DỤNG",
+        "slug": "noi-that-gia-dung",
+        "pid": "noi-that-the-one"
+      },
+      {
+        "title": "Nội thất gia dụng làm từ ống thép, inox",
+        "slug": "noi-that-gia-dung-lam-tu-ong-thep-inox",
+        "pid": "noi-that-gia-dung"
+      },
+      {
+        "title": "Ghế gấp, ghế tĩnh khung thép, inox",
+        "slug": "ghe-gap-ghe-tinh-khung-thep-inox",
+        "pid": "noi-that-gia-dung-lam-tu-ong-thep-inox"
+      },
+      {
+        "title": "Bàn gấp, bàn tĩnh khung thép, inox",
+        "slug": "ban-gap-ban-tinh-khung-thep-inox",
+        "pid": "noi-that-gia-dung-lam-tu-ong-thep-inox"
+      },
+      {
+        "title": "Ghế đôn khung thép, inox",
+        "slug": "ghe-don-khung-thep-inox",
+        "pid": "noi-that-gia-dung-lam-tu-ong-thep-inox"
+      },
+      {
+        "title": "Cầu là, mắc áo, xích đu, thang gấp khung thép, inox",
+        "slug": "cau-la-mac-ao-xich-du-thang-gap-khung-thep-inox",
+        "pid": "noi-that-gia-dung-lam-tu-ong-thep-inox"
+      },
+      {
+        "title": "Nội thất gia dụng làm từ gỗ tự nhiên, gỗ công nghiệp",
+        "slug": "noi-that-gia-dung-lam-tu-go-tu-nhien-go-cong-nghiep",
+        "pid": "noi-that-gia-dung"
+      },
+      {
+        "title": "Két bạc",
+        "slug": "ket-bac",
+        "pid": "noi-that-gia-dung"
+      },
+      {
+        "title": "Két cao cấp Legend - Pioneer",
+        "slug": "ket-cao-cap-legend-pioneer",
+        "pid": "ket-bac"
+      },
+      {
+        "title": "Két chống cháy KS",
+        "slug": "ket-chong-chay-ks",
+        "pid": "ket-bac"
+      },
+      {
+        "title": "Két tài lộc KT",
+        "slug": "ket-tai-loc-kt",
+        "pid": "ket-bac"
+      },
+      {
+        "title": "Két an toàn KA",
+        "slug": "ket-an-toan-ka",
+        "pid": "ket-bac"
+      },
+      {
+        "title": "Két khách sạn KKS",
+        "slug": "ket-khach-san-kks",
+        "pid": "ket-bac"
+      },
+      {
+        "title": "Két nhập khẩu KDH",
+        "slug": "ket-nhap-khau-kdh",
+        "pid": "ket-bac"
+      },
+      {
+        "title": "NỘI THẤT CÔNG TRÌNH",
+        "slug": "noi-that-cong-trinh",
+        "pid": "noi-that-the-one"
+      },
+      {
+        "title": "Ghế hội trường",
+        "slug": "ghe-hoi-truong",
+        "pid": "noi-that-cong-trinh"
+      },
+      {
+        "title": "Ghế hội trường TC, MC",
+        "slug": "ghe-hoi-truong-tc-mc",
+        "pid": "ghe-hoi-truong"
+      },
+      {
+        "title": "Ghế hội trường gỗ tự nhiên",
+        "slug": "ghe-hoi-truong-go-tu-nhien",
+        "pid": "ghe-hoi-truong"
+      },
+      {
+        "title": "Ghế phòng chờ GPC-PC",
+        "slug": "ghe-phong-cho-gpc-pc",
+        "pid": "noi-that-cong-trinh"
+      },
+      {
+        "title": "Ghế sân vận động",
+        "slug": "ghe-san-van-dong",
+        "pid": "noi-that-cong-trinh"
+      },
+      {
+        "title": "Bàn hội trường - Bàn quầy lễ tân",
+        "slug": "ban-hoi-truong-ban-quay-le-tan",
+        "pid": "noi-that-cong-trinh"
+      },
+      {
+        "title": "Bàn hội trường gỗ tự nhiên - Veneer - Sơn PU",
+        "slug": "ban-hoi-truong-go-tu-nhien-veneer-son-pu",
+        "pid": "ban-hoi-truong-ban-quay-le-tan"
+      },
+      {
+        "title": "Bàn hội trường gỗ công nghiệp SV, HP",
+        "slug": "ban-hoi-truong-go-cong-nghiep-sv-hp",
+        "pid": "ban-hoi-truong-ban-quay-le-tan"
+      },
+      {
+        "title": "Bàn hội trường khung thép EB",
+        "slug": "ban-hoi-truong-khung-thep-eb",
+        "pid": "ban-hoi-truong-ban-quay-le-tan"
+      },
+      {
+        "title": "Bàn quầy lễ tân",
+        "slug": "ban-quay-le-tan",
+        "pid": "ban-hoi-truong-ban-quay-le-tan"
+      },
+      {
+        "title": "Bàn gấp khung thép",
+        "slug": "ban-gap-khung-thep",
+        "pid": "ban-hoi-truong-ban-quay-le-tan"
+      },
+      {
+        "title": "Bục phát biểu - Bục tượng Bác",
+        "slug": "buc-phat-bieu-buc-tuong-bac",
+        "pid": "noi-that-cong-trinh"
+      },
+      {
+        "title": "Bàn ghế ăn khu công nghiệp",
+        "slug": "ban-ghe-an-khu-cong-nghiep",
+        "pid": "noi-that-cong-trinh"
+      },
+      {
+        "title": "Giá siêu thị",
+        "slug": "gia-sieu-thi",
+        "pid": "noi-that-cong-trinh"
+      },
+      {
+        "title": "Ghế quầy bar",
+        "slug": "ghe-quay-bar",
+        "pid": "noi-that-cong-trinh"
+      },
+      {
+        "title": "Bàn ghế cafe - khách sạn - quán ăn nhanh",
+        "slug": "ban-ghe-cafe-khach-san-quan-an-nhanh",
+        "pid": "noi-that-cong-trinh"
+      },
+      {
+        "title": "NỘI THẤT TRƯỜNG HỌC",
+        "slug": "noi-that-truong-hoc",
+        "pid": "noi-that-the-one"
+      },
+      {
+        "title": "NỘI THẤT Y TẾ",
+        "slug": "noi-that-y-te",
+        "pid": "noi-that-the-one"
+      },
+      {
+        "title": "NỘI THẤT GIA ĐÌNH",
+        "slug": "noi-that-gia-dinh",
+        "pid": "noi-that-the-one"
+      },
+      {
+        "title": "Nội thất gia đình Hòa Phát",
+        "slug": "noi-that-gia-dinh-hoa-phat",
+        "pid": "noi-that-gia-dinh"
+      },
+      {
+        "title": "Nội thất phòng khách",
+        "slug": "noi-that-phong-khach",
+        "pid": "noi-that-gia-dinh-hoa-phat"
+      },
+      {
+        "title": "Nội thất phòng ăn",
+        "slug": "noi-that-phong-an",
+        "pid": "noi-that-gia-dinh-hoa-phat"
+      },
+      {
+        "title": "Nội thất phòng ngủ",
+        "slug": "noi-that-phong-ngu",
+        "pid": "noi-that-gia-dinh-hoa-phat"
+      },
+      {
+        "title": "Tủ giầy",
+        "slug": "tu-giay",
+        "pid": "noi-that-gia-dinh-hoa-phat"
+      },
+      {
+        "title": "Bàn làm việc",
+        "slug": "ban-lam-viec",
+        "pid": "noi-that-gia-dinh-hoa-phat"
+      },
+      {
+        "title": "Nội thất gia đình nhập khẩu",
+        "slug": "noi-that-gia-dinh-nhap-khau",
+        "pid": "noi-that-gia-dinh"
+      },
+      {
+        "title": "Nội thất theo phong cách Hiện đại",
+        "slug": "noi-that-theo-phong-cach-hien-dai",
+        "pid": "noi-that-gia-dinh-nhap-khau"
+      },
+      {
+        "title": "Nội thất theo phong cách Tân cổ điển",
+        "slug": "noi-that-theo-phong-cach-tan-co-dien",
+        "pid": "noi-that-gia-dinh-nhap-khau"
+      }
+    ],
+    "updatedAt": "2026-11-27T06:11:13.500Z"
+  }
+]

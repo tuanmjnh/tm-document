@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'tm-document-v3';
+const CACHE_VERSION = 'tm-document-v4';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const PAGE_CACHE = `${CACHE_VERSION}-pages`;
 const API_CACHE = `${CACHE_VERSION}-api`;
@@ -12,6 +12,7 @@ const PRECACHE_ASSETS = [
   '/apple-touch-icon.png',
   '/favicon.ico',
   '/manifest.webmanifest',
+  '/api/pdf-worker',
 ];
 
 self.addEventListener('install', (event) => {
@@ -77,8 +78,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-First ONLY for immutable icons, images, and fonts
-  if (url.pathname.match(/\.(svg|png|ico|jpg|jpeg|webp|woff2?)$/)) {
+  // Cache-First ONLY for immutable icons, images, fonts, TinyMCE assets, and the PDF.js worker
+  if (
+    url.pathname === '/api/pdf-worker' ||
+    url.pathname.startsWith('/api/tinymce/') ||
+    url.pathname.match(/\.(svg|png|ico|jpg|jpeg|webp|woff2?)$/)
+  ) {
     event.respondWith(
       caches.open(STATIC_CACHE).then(async (cache) => {
         const cached = await cache.match(request);
@@ -100,7 +105,7 @@ self.addEventListener('fetch', (event) => {
   // Network-First with Cache Fallback for Next.js JS/CSS bundles so updates never serve stale chunks
   if (
     url.pathname.startsWith('/_next/static/') ||
-    url.pathname.match(/\.(css|js)$/)
+    url.pathname.match(/\.(css|js|mjs)$/)
   ) {
     event.respondWith(
       caches.open(STATIC_CACHE).then(async (cache) => {

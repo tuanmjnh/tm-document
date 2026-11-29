@@ -1,0 +1,140 @@
+import mongoose, { Schema, type Connection, type Model } from 'mongoose';
+import { createMongoConnectionManager } from '@tuanmjnh/tm-mongo';
+
+const POOL_NAME = 'tm-document-main';
+
+const mongoManager = createMongoConnectionManager<Connection>({
+  createConnection: (uri, options) => mongoose.createConnection(uri, options),
+  cooldownMs: 15_000,
+});
+
+export function isMongoConfigured(): boolean {
+  return Boolean(process.env.MONGODB_URI && process.env.MONGODB_URI.trim().length > 0);
+}
+
+export function getMongoDbName(): string {
+  const raw = process.env.MONGODB_DB_NAME?.trim();
+  return raw || 'tm_document';
+}
+
+export async function getMongoConnection(): Promise<Connection | null> {
+  const uri = process.env.MONGODB_URI?.trim();
+  if (!uri) return null;
+
+  const authSource = process.env.MONGODB_AUTH_SOURCE?.trim() || undefined;
+  return mongoManager.get(uri, getMongoDbName(), POOL_NAME, {
+    maxPoolSize: 4,
+    serverSelectionTimeoutMS: 6000,
+    socketTimeoutMS: 20_000,
+    connectTimeoutMS: 6000,
+    authSource,
+  });
+}
+
+// --- Account Document Schema (tm_accounts) ---
+export interface TmAccountDoc {
+  uid: string;
+  email: string;
+  displayName: string;
+  photoURL: string;
+  provider: 'google';
+  role: 'owner' | 'member';
+  projectTag: string;
+  firebaseProjectId: string;
+  lastLoginAt: Date;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const TmAccountSchema = new Schema<TmAccountDoc>(
+  {
+    uid: { type: String, required: true, unique: true, index: true, maxlength: 128 },
+    email: { type: String, required: true, index: true, maxlength: 256 },
+    displayName: { type: String, default: '', maxlength: 160 },
+    photoURL: { type: String, default: '', maxlength: 1000 },
+    provider: { type: String, enum: ['google'], default: 'google' },
+    role: { type: String, enum: ['owner', 'member'], default: 'member' },
+    projectTag: { type: String, default: 'tm-document', maxlength: 80 },
+    firebaseProjectId: { type: String, default: '', maxlength: 128 },
+    lastLoginAt: { type: Date, default: () => new Date() },
+  },
+  {
+    collection: 'tm_accounts',
+    timestamps: true,
+  }
+);
+
+// --- Cloud Backup Snapshot Schema (tm_backups) ---
+export interface TmBackupCounts {
+  docs: number;
+  profiles: number;
+  aiPresets: number;
+  aiProviders: number;
+  storageProviders: number;
+  pageOptions: number;
+  notifications: number;
+  jobs: number;
+}
+
+export interface TmBackupDoc {
+  uid: string;
+  email: string;
+  label: string;
+  note: string;
+  appVersion: string;
+  schemaVersion: number;
+  scopeMode: 'full' | 'selective';
+  sections: string[];
+  counts: TmBackupCounts;
+  sizeBytes: number;
+  checksumSha256: string;
+  payload: Record<string, unknown>;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const TmBackupSchema = new Schema<TmBackupDoc>(
+  {
+    uid: { type: String, required: true, index: true, maxlength: 128 },
+    email: { type: String, default: '', maxlength: 256 },
+    label: { type: String, required: true, maxlength: 120 },
+    note: { type: String, default: '', maxlength: 300 },
+    appVersion: { type: String, default: '1.0.0', maxlength: 32 },
+    schemaVersion: { type: Number, default: 2 },
+    scopeMode: { type: String, enum: ['full', 'selective'], default: 'full' },
+    sections: { type: [String], default: [] },
+    counts: {
+      docs: { type: Number, default: 0 },
+      profiles: { type: Number, default: 0 },
+      aiPresets: { type: Number, default: 0 },
+      aiProviders: { type: Number, default: 0 },
+      storageProviders: { type: Number, default: 0 },
+      pageOptions: { type: Number, default: 0 },
+      notifications: { type: Number, default: 0 },
+      jobs: { type: Number, default: 0 },
+    },
+    sizeBytes: { type: Number, default: 0 },
+    checksumSha256: { type: String, default: '', maxlength: 128 },
+    payload: { type: Schema.Types.Mixed, required: true },
+  },
+  {
+    collection: 'tm_backups',
+    timestamps: true,
+  }
+);
+
+TmBackupSchema.index({ uid: 1, createdAt: -1 });
+
+export function getMongoModels(conn: Connection): {
+  Account: Model<TmAccountDoc>;
+  Backup: Model<TmBackupDoc>;
+} {
+  const Account =
+    (conn.models.TmAccount as Model<TmAccountDoc> | undefined) ||
+    conn.model<TmAccountDoc>('TmAccount', TmAccountSchema);
+  const Backup =
+    (conn.models.TmBackup as Model<TmBackupDoc> | undefined) ||
+    conn.model<TmBackupDoc>('TmBackup', TmBackupSchema);
+
+  return { Account, Backup };
+}

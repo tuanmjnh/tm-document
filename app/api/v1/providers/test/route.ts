@@ -1,15 +1,51 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { DEFAULT_GEMINI_MODEL, getGeminiClient, hasGeminiApiKey } from '@/lib/gemini';
+import {
+  DEFAULT_GEMINI_MODEL,
+  generateContentWithRetry,
+  getGeminiClient,
+  hasGeminiApiKey,
+  isTransientGeminiError,
+} from '@/lib/gemini';
 
 const TestProviderSchema = z.object({
   kind: z.enum(['ai', 'storage']),
+  action: z.enum(['test', 'list_models']).optional().default('test'),
   adapterType: z.enum(['google_gemini_server', 'openai_compatible', 'anthropic']).optional(),
   baseUrl: z.string().max(500).optional(),
+  model: z.string().max(160).optional(),
   apiKey: z.string().max(400).optional(),
   driver: z.string().max(60).optional(),
   bucket: z.string().max(120).optional(),
+  region: z.string().max(60).optional(),
+  credentials: z.record(z.string().max(60), z.string().max(600)).optional(),
 });
+
+const DEPRECATED_GEMINI_PREFIXES = [
+  'gemini-1.0',
+  'gemini-1.5',
+  'gemini-2.0',
+  'gemini-pro',
+  'embedding',
+  'text-embedding',
+  'aqa',
+  'imagen',
+  'veo',
+  'nano-banana',
+  '-image',
+  '-tts',
+  '-audio',
+  'robotics',
+  'computer-use',
+];
+
+function isSupportedGeminiChatModel(modelId: string): boolean {
+  const lower = modelId.toLowerCase();
+  if (!lower.startsWith('gemini-')) return false;
+  return !DEPRECATED_GEMINI_PREFIXES.some(
+    (prefix) => lower === prefix || lower.startsWith(`${prefix}-`) || lower.includes(prefix)
+  );
+}
 
 function validatePublicHttpsUrl(rawUrl: string): { ok: true; url: URL } | { ok: false; reason: string } {
   let parsed: URL;
@@ -26,7 +62,7 @@ function validatePublicHttpsUrl(rawUrl: string): { ok: true; url: URL } | { ok: 
     };
   }
 
-  const host = parsed.hostname.toLowerCase();
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
   const blockedPatterns = [
     /^localhost$/,
     /^127\./,
@@ -35,15 +71,18 @@ function validatePublicHttpsUrl(rawUrl: string): { ok: true; url: URL } | { ok: 
     /^169\.254\./,
     /^0\./,
     /^::1$/,
-    /^\[::1\]$/,
+    /^::$/,
+    /^::ffff:/,
     /^fc00:/,
+    /^fd[0-9a-f]{2}:/,
     /^fe80:/,
     /^172\.(1[6-9]|2\d|3[0-1])\./,
     /\.local$/,
     /\.internal$/,
+    /^\d+$/,
   ];
 
-  if (blockedPatterns.some((rx) => rx.test(host))) {
+  if (blockedPatterns.some((rx) => rx.test(host)) || !host.includes('.')) {
     return {
       ok: false,
       reason: 'Địa chỉ mạng nội bộ không được phép gọi từ máy chủ.',
@@ -53,15 +92,71 @@ function validatePublicHttpsUrl(rawUrl: string): { ok: true; url: URL } | { ok: 
   return { ok: true, url: parsed };
 }
 
-function normalizeModelsEndpoint(baseUrl: string, adapterType: 'openai_compatible' | 'anthropic'): string {
-  const clean = baseUrl
+function stripEndpointSuffix(baseUrl: string): string {
+  return baseUrl
     .trim()
     .replace(/\/chat\/completions\/?$/i, '')
+    .replace(/\/messages\/?$/i, '')
+    .replace(/\/models\/?$/i, '')
     .replace(/\/+$/, '');
-  if (adapterType === 'anthropic') {
-    return clean.endsWith('/models') ? clean : `${clean}/models`;
+}
+
+function normalizeModelsEndpoint(baseUrl: string): string {
+  const clean = stripEndpointSuffix(baseUrl);
+  return `${clean}/models`;
+}
+
+function normalizeChatEndpoint(baseUrl: string, adapterType: 'openai_compatible' | 'anthropic'): string {
+  const clean = stripEndpointSuffix(baseUrl);
+  return adapterType === 'anthropic' ? `${clean}/messages` : `${clean}/chat/completions`;
+}
+
+function extractModelsFromPayload(json: unknown): string[] {
+  let rawList: unknown[] = [];
+  if (Array.isArray(json)) {
+    rawList = json;
+  } else if (json && typeof json === 'object') {
+    const obj = json as Record<string, unknown>;
+    if (Array.isArray(obj.data)) rawList = obj.data;
+    else if (Array.isArray(obj.models)) rawList = obj.models;
+    else if (Array.isArray(obj.result)) rawList = obj.result;
+    else if (Array.isArray(obj.items)) rawList = obj.items;
   }
-  return clean.endsWith('/models') ? clean : `${clean}/models`;
+
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of rawList) {
+    let rawId = '';
+    if (typeof item === 'string') {
+      rawId = item;
+    } else if (item && typeof item === 'object') {
+      const rec = item as Record<string, unknown>;
+      const candidate = rec.id ?? rec.name ?? rec.model;
+      if (typeof candidate === 'string') rawId = candidate;
+    }
+    const clean = rawId.trim().replace(/^models\//, '');
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= 250) break;
+  }
+  return out;
+}
+
+function extractProviderErrorDetail(bodyText: string): string | null {
+  try {
+    const parsed = JSON.parse(bodyText);
+    const msg =
+      parsed?.error?.message ||
+      parsed?.message ||
+      (typeof parsed?.error === 'string' ? parsed.error : null);
+    if (typeof msg === 'string' && msg.trim()) {
+      return msg.trim().slice(0, 220);
+    }
+  } catch {
+    // plain text
+  }
+  return null;
 }
 
 function classifyHttpError(status: number, bodyText: string): {
@@ -69,6 +164,7 @@ function classifyHttpError(status: number, bodyText: string): {
   message: string;
 } {
   const lower = bodyText.toLowerCase();
+  const detail = extractProviderErrorDetail(bodyText);
   if (
     status === 429 ||
     status === 402 ||
@@ -81,7 +177,7 @@ function classifyHttpError(status: number, bodyText: string): {
   ) {
     return {
       status: 'quota_exceeded',
-      message: `Hết hạn mức (Quota) hoặc bị giới hạn tần suất (HTTP ${status}). Hãy kiểm tra gói cước hoặc chuyển sang provider dự phòng.`,
+      message: `Hết hạn mức (Quota) hoặc bị giới hạn tần suất (HTTP ${status}).${detail ? ` ${detail}` : ''}`,
     };
   }
   if (status === 401 || status === 403) {
@@ -90,9 +186,15 @@ function classifyHttpError(status: number, bodyText: string): {
       message: `Xác thực thất bại (HTTP ${status}). Khóa truy cập không hợp lệ hoặc không đủ quyền.`,
     };
   }
+  if (status === 503) {
+    return {
+      status: 'error',
+      message: `Model hoặc máy chủ đang quá tải tạm thời (HTTP 503).${detail ? ` ${detail}` : ''}`,
+    };
+  }
   return {
     status: 'error',
-    message: `Endpoint phản hồi lỗi HTTP ${status}.`,
+    message: detail ? `HTTP ${status}: ${detail}` : `Endpoint phản hồi lỗi HTTP ${status}.`,
   };
 }
 
@@ -116,8 +218,10 @@ export async function POST(req: NextRequest) {
 
   const startedAt = Date.now();
 
-  // 1. Server-side built-in Gemini health & quota probe
+  // 1. Server-side built-in Gemini
   if (payload.kind === 'ai' && payload.adapterType === 'google_gemini_server') {
+    const fallbackDefaults = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+
     if (!hasGeminiApiKey()) {
       return NextResponse.json({
         ok: true,
@@ -125,23 +229,69 @@ export async function POST(req: NextRequest) {
           status: 'auth_error',
           message: 'Chưa phát hiện GEMINI_API_KEY trong Settings > Secrets của ứng dụng.',
           latencyMs: Date.now() - startedAt,
-          models: ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'],
+          models: payload.action === 'list_models' ? fallbackDefaults : undefined,
         },
       });
     }
+
+    // 1A. Load model catalog via ai.models.list() (does NOT call generateContent)
+    if (payload.action === 'list_models') {
+      try {
+        const ai = getGeminiClient();
+        const discovered: string[] = [];
+        const pager = await ai.models.list({ config: { pageSize: 100 } });
+        for await (const m of pager) {
+          const rawName = typeof m?.name === 'string' ? m.name.replace(/^models\//, '').trim() : '';
+          if (!rawName || !isSupportedGeminiChatModel(rawName)) continue;
+          const actions = Array.isArray(m?.supportedActions) ? m.supportedActions : [];
+          if (actions.length > 0 && !actions.includes('generateContent')) continue;
+          discovered.push(rawName);
+          if (discovered.length >= 200) break;
+        }
+        const merged = Array.from(new Set([...fallbackDefaults, ...discovered]));
+        const latencyMs = Date.now() - startedAt;
+        return NextResponse.json({
+          ok: true,
+          data: {
+            status: 'healthy',
+            message: `Đã tải ${merged.length} model Gemini khả dụng (${latencyMs} ms).`,
+            latencyMs,
+            models: merged,
+          },
+        });
+      } catch (err) {
+        const rawMsg = err instanceof Error ? err.message : 'Lỗi tải danh sách model Gemini';
+        const isAuth = /401|403|api_key_invalid|permission_denied/i.test(rawMsg);
+        return NextResponse.json({
+          ok: true,
+          data: {
+            status: isAuth ? 'auth_error' : 'healthy',
+            message: isAuth
+              ? 'Khóa GEMINI_API_KEY không hợp lệ hoặc bị từ chối quyền. Kiểm tra lại trong Settings > Secrets.'
+              : `Đã nạp ${fallbackDefaults.length} model Gemini mặc định.`,
+            latencyMs: Date.now() - startedAt,
+            models: isAuth ? [] : fallbackDefaults,
+          },
+        });
+      }
+    }
+
+    // 1B. Test ONLY the exact selected model (no silent fallback to a different model)
+    const targetModel = payload.model?.trim() || DEFAULT_GEMINI_MODEL;
     try {
-      const ai = getGeminiClient();
-      const res = await ai.models.generateContent({
-        model: DEFAULT_GEMINI_MODEL,
-        contents: 'Trả lời duy nhất chữ OK.',
-      });
+      const { response: res } = await generateContentWithRetry(
+        {
+          model: targetModel,
+          contents: 'Trả lời duy nhất chữ OK.',
+        },
+        { maxRetries: 1, fallbackModel: null }
+      );
       return NextResponse.json({
         ok: true,
         data: {
           status: 'healthy',
-          message: `Kết nối Gemini máy chủ ổn định (${(res.text || 'OK').trim().slice(0, 16)}).`,
+          message: `Model ${targetModel} hoạt động ổn định (${(res.text || 'OK').trim().slice(0, 16)}).`,
           latencyMs: Date.now() - startedAt,
-          models: ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'],
           quotaRemaining: 'Hạn mức hoạt động bình thường',
         },
       });
@@ -149,23 +299,407 @@ export async function POST(req: NextRequest) {
       const rawMsg = err instanceof Error ? err.message : 'Lỗi kết nối Gemini';
       const isQuota = /429|resource_exhausted|quota/i.test(rawMsg);
       const isAuth = /401|403|api_key_invalid|permission_denied/i.test(rawMsg);
+      const isNotFound = /404|not_found|not found/i.test(rawMsg);
+      const isTransient = isTransientGeminiError(err);
       return NextResponse.json({
         ok: true,
         data: {
           status: isQuota ? 'quota_exceeded' : isAuth ? 'auth_error' : 'error',
           message: isQuota
-            ? 'Gemini đã chạm giới hạn quota (429 RESOURCE_EXHAUSTED). Hãy thử lại sau hoặc chuyển provider dự phòng.'
+            ? `Model ${targetModel} đã chạm giới hạn quota (429 RESOURCE_EXHAUSTED).`
             : isAuth
             ? 'Khóa GEMINI_API_KEY không hợp lệ hoặc bị từ chối quyền. Kiểm tra lại trong Settings > Secrets.'
+            : isNotFound
+            ? `Model "${targetModel}" không tồn tại hoặc không được hỗ trợ (HTTP 404). Hãy chọn model khác trong danh sách.`
+            : isTransient
+            ? `Model ${targetModel} đang quá tải tạm thời (HTTP 503 UNAVAILABLE). Vui lòng thử lại sau ít giây hoặc chọn model khác.`
             : rawMsg,
           latencyMs: Date.now() - startedAt,
-          models: ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'],
         },
       });
     }
   }
 
-  // 2. Public HTTPS URL validation (SSRF guard)
+  // 2. Fixed-host & provider-specific Storage/Media tests (official allowlisted HTTPS origins)
+  if (payload.kind === 'storage') {
+    const creds = payload.credentials || {};
+    const driver = (payload.driver || '').trim();
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+
+    try {
+      // 2A. Cloudinary (https://api.cloudinary.com/v1_1/<cloudName>/ping)
+      if (driver === 'cloudinary') {
+        const cloudName = (creds.cloudName || '').trim();
+        const apiKey = (creds.apiKey || '').trim();
+        const apiSecret = (creds.apiSecret || '').trim();
+        if (!cloudName || !/^[a-zA-Z0-9_-]{1,80}$/.test(cloudName)) {
+          return NextResponse.json({
+            ok: true,
+            data: {
+              status: 'error',
+              message: 'Thiếu Cloud Name hợp lệ (chỉ gồm chữ cái, số, gạch ngang hoặc gạch dưới).',
+              latencyMs: Date.now() - startedAt,
+            },
+          });
+        }
+        if (!apiKey || !apiSecret) {
+          return NextResponse.json({
+            ok: true,
+            data: {
+              status: 'auth_error',
+              message: 'Cần nhập đầy đủ API Key và API Secret để kiểm tra Cloudinary.',
+              latencyMs: Date.now() - startedAt,
+            },
+          });
+        }
+        const basic = Buffer.from(`${apiKey}:${apiSecret}`, 'utf8').toString('base64');
+        const resp = await fetch(
+          `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/ping`,
+          {
+            method: 'GET',
+            headers: { Authorization: `Basic ${basic}`, Accept: 'application/json' },
+            redirect: 'manual',
+            signal: controller.signal,
+          }
+        );
+        const latencyMs = Date.now() - startedAt;
+        if (resp.ok) {
+          return NextResponse.json({
+            ok: true,
+            data: {
+              status: 'healthy',
+              message: `Cloudinary (${cloudName}) kết nối thành công (${latencyMs} ms).`,
+              accountLabel: cloudName,
+              latencyMs,
+            },
+          });
+        }
+        const text = await resp.text();
+        const classified = classifyHttpError(resp.status, text);
+        return NextResponse.json({
+          ok: true,
+          data: { status: classified.status, message: classified.message, latencyMs },
+        });
+      }
+
+      // 2B. Pexels (https://api.pexels.com/v1/curated?per_page=1)
+      if (driver === 'pexels') {
+        const apiKey = (creds.apiKey || payload.apiKey || '').trim();
+        if (!apiKey) {
+          return NextResponse.json({
+            ok: true,
+            data: {
+              status: 'auth_error',
+              message: 'Thiếu Pexels API Key.',
+              latencyMs: Date.now() - startedAt,
+            },
+          });
+        }
+        const resp = await fetch('https://api.pexels.com/v1/curated?per_page=1', {
+          method: 'GET',
+          headers: { Authorization: apiKey, Accept: 'application/json' },
+          redirect: 'manual',
+          signal: controller.signal,
+        });
+        const latencyMs = Date.now() - startedAt;
+        if (resp.ok) {
+          const remaining = resp.headers.get('x-ratelimit-remaining');
+          return NextResponse.json({
+            ok: true,
+            data: {
+              status: 'healthy',
+              message: `Pexels API hợp lệ (${latencyMs} ms)${remaining ? ` · Còn ${remaining} req` : ''}.`,
+              accountLabel: 'Pexels API',
+              latencyMs,
+            },
+          });
+        }
+        const text = await resp.text();
+        const classified = classifyHttpError(resp.status, text);
+        return NextResponse.json({
+          ok: true,
+          data: { status: classified.status, message: classified.message, latencyMs },
+        });
+      }
+
+      // 2C. Pixabay (https://pixabay.com/api/)
+      if (driver === 'pixabay') {
+        const apiKey = (creds.apiKey || payload.apiKey || '').trim();
+        if (!apiKey) {
+          return NextResponse.json({
+            ok: true,
+            data: {
+              status: 'auth_error',
+              message: 'Thiếu Pixabay API Key.',
+              latencyMs: Date.now() - startedAt,
+            },
+          });
+        }
+        const pixUrl = new URL('https://pixabay.com/api/');
+        pixUrl.searchParams.set('key', apiKey);
+        pixUrl.searchParams.set('q', 'document');
+        pixUrl.searchParams.set('per_page', '3');
+        const resp = await fetch(pixUrl.toString(), {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          redirect: 'manual',
+          signal: controller.signal,
+        });
+        const latencyMs = Date.now() - startedAt;
+        if (resp.ok) {
+          const remaining = resp.headers.get('x-ratelimit-remaining');
+          return NextResponse.json({
+            ok: true,
+            data: {
+              status: 'healthy',
+              message: `Pixabay API hợp lệ (${latencyMs} ms)${remaining ? ` · Còn ${remaining} req` : ''}.`,
+              accountLabel: 'Pixabay API',
+              latencyMs,
+            },
+          });
+        }
+        const status = resp.status === 400 || resp.status === 401 || resp.status === 403 ? 'auth_error' : resp.status === 429 ? 'quota_exceeded' : 'error';
+        return NextResponse.json({
+          ok: true,
+          data: {
+            status,
+            message:
+              status === 'auth_error'
+                ? 'Pixabay API Key không hợp lệ hoặc bị từ chối.'
+                : `Pixabay phản hồi HTTP ${resp.status}.`,
+            latencyMs,
+          },
+        });
+      }
+
+      // 2D. UploadThing (https://api.uploadthing.com/v6/getUsageInfo)
+      if (driver === 'uploadthing') {
+        const rawToken = (creds.token || payload.apiKey || '').trim();
+        if (!rawToken) {
+          return NextResponse.json({
+            ok: true,
+            data: {
+              status: 'auth_error',
+              message: 'Thiếu UPLOADTHING_TOKEN.',
+              latencyMs: Date.now() - startedAt,
+            },
+          });
+        }
+        let apiKey = rawToken;
+        let appId = '';
+        if (!rawToken.startsWith('sk_')) {
+          try {
+            const decoded = JSON.parse(Buffer.from(rawToken, 'base64').toString('utf8')) as {
+              apiKey?: string;
+              appId?: string;
+            };
+            if (typeof decoded.apiKey === 'string' && decoded.apiKey.trim()) {
+              apiKey = decoded.apiKey.trim();
+            }
+            if (typeof decoded.appId === 'string' && decoded.appId.trim()) {
+              appId = decoded.appId.trim();
+            }
+          } catch {
+            return NextResponse.json({
+              ok: true,
+              data: {
+                status: 'auth_error',
+                message: 'UPLOADTHING_TOKEN không đúng định dạng base64 JSON hoặc sk_live_...',
+                latencyMs: Date.now() - startedAt,
+              },
+            });
+          }
+        }
+        const resp = await fetch('https://api.uploadthing.com/v6/getUsageInfo', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-uploadthing-api-key': apiKey,
+          },
+          body: JSON.stringify({}),
+          redirect: 'manual',
+          signal: controller.signal,
+        });
+        const latencyMs = Date.now() - startedAt;
+        if (resp.ok) {
+          return NextResponse.json({
+            ok: true,
+            data: {
+              status: 'healthy',
+              message: `UploadThing kết nối thành công (${latencyMs} ms).`,
+              accountLabel: appId || 'UploadThing',
+              latencyMs,
+            },
+          });
+        }
+        const text = await resp.text();
+        const classified = classifyHttpError(resp.status, text);
+        return NextResponse.json({
+          ok: true,
+          data: { status: classified.status, message: classified.message, latencyMs },
+        });
+      }
+
+      // 2E. Google OAuth Bearer Token (https://www.googleapis.com/oauth2/v3/userinfo)
+      if (driver === 'google_drive') {
+        const accessToken = (creds.accessToken || payload.apiKey || '').trim();
+        if (!accessToken) {
+          return NextResponse.json({
+            ok: true,
+            data: {
+              status: 'auth_error',
+              message: 'Thiếu OAuth 2.0 Access Token để kiểm tra tài khoản Google.',
+              latencyMs: Date.now() - startedAt,
+            },
+          });
+        }
+        const resp = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            Accept: 'application/json',
+          },
+          redirect: 'manual',
+          signal: controller.signal,
+        });
+        const latencyMs = Date.now() - startedAt;
+        if (resp.ok) {
+          const info = (await resp.json().catch(() => ({}))) as { email?: string; name?: string };
+          return NextResponse.json({
+            ok: true,
+            data: {
+              status: 'healthy',
+              message: `Kết nối Google thành công${info.email ? ` (${info.email})` : ''} · ${latencyMs} ms.`,
+              accountLabel: info.email || info.name || creds.accountEmail || 'Google Account',
+              latencyMs,
+            },
+          });
+        }
+        const text = await resp.text();
+        const classified = classifyHttpError(resp.status, text);
+        return NextResponse.json({
+          ok: true,
+          data: { status: classified.status, message: classified.message, latencyMs },
+        });
+      }
+
+      // 2F. Supabase Storage (https://<project-ref>.supabase.co/storage/v1/bucket)
+      if (driver === 'supabase_storage') {
+        const rawBase = (payload.baseUrl || creds.endpoint || '').trim();
+        const checkedSb = validatePublicHttpsUrl(rawBase);
+        if (!checkedSb.ok) {
+          return NextResponse.json(
+            { ok: false, error: { code: 'INVALID_URL', message: checkedSb.reason } },
+            { status: 400 }
+          );
+        }
+        const sbKey = (creds.apiKey || payload.apiKey || '').trim();
+        if (!sbKey) {
+          return NextResponse.json({
+            ok: true,
+            data: {
+              status: 'auth_error',
+              message: 'Thiếu Supabase Service Role hoặc Anon Key.',
+              latencyMs: Date.now() - startedAt,
+            },
+          });
+        }
+        const bucketApiUrl = `${checkedSb.url.origin}/storage/v1/bucket`;
+        const resp = await fetch(bucketApiUrl, {
+          method: 'GET',
+          headers: {
+            apikey: sbKey,
+            Authorization: `Bearer ${sbKey}`,
+            Accept: 'application/json',
+          },
+          redirect: 'manual',
+          signal: controller.signal,
+        });
+        const latencyMs = Date.now() - startedAt;
+        if (resp.ok) {
+          const buckets = (await resp.json().catch(() => [])) as Array<{ name?: string }>;
+          const count = Array.isArray(buckets) ? buckets.length : 0;
+          return NextResponse.json({
+            ok: true,
+            data: {
+              status: 'healthy',
+              message: `Supabase Storage kết nối thành công (${count} bucket, ${latencyMs} ms).`,
+              accountLabel: checkedSb.url.origin,
+              latencyMs,
+            },
+          });
+        }
+        const text = await resp.text();
+        const classified = classifyHttpError(resp.status, text);
+        return NextResponse.json({
+          ok: true,
+          data: { status: classified.status, message: classified.message, latencyMs },
+        });
+      }
+
+      // 2G. S3-compatible providers (Cloudflare R2, Amazon S3, Backblaze B2, Filebase, Storj, S3-Compatible)
+      const fallbackAwsUrl =
+        driver === 'aws_s3' && payload.region
+          ? `https://s3.${payload.region.trim().replace(/[^a-z0-9-]/gi, '')}.amazonaws.com`
+          : '';
+      const rawS3Endpoint = (payload.baseUrl || creds.endpoint || fallbackAwsUrl).trim();
+      if (!rawS3Endpoint) {
+        return NextResponse.json(
+          { ok: false, error: { code: 'MISSING_URL', message: 'Thiếu địa chỉ S3 Endpoint HTTPS.' } },
+          { status: 400 }
+        );
+      }
+      const checkedS3 = validatePublicHttpsUrl(rawS3Endpoint);
+      if (!checkedS3.ok) {
+        return NextResponse.json(
+          { ok: false, error: { code: 'INVALID_URL', message: checkedS3.reason } },
+          { status: 400 }
+        );
+      }
+      const hasS3Keys = Boolean(
+        (creds.accessKeyId && creds.secretAccessKey) || payload.apiKey
+      );
+      const resp = await fetch(checkedS3.url.origin, {
+        method: 'HEAD',
+        redirect: 'manual',
+        signal: controller.signal,
+      });
+      const latencyMs = Date.now() - startedAt;
+      const reachable = resp.status < 500;
+      return NextResponse.json({
+        ok: true,
+        data: {
+          status: reachable ? (hasS3Keys ? 'healthy' : 'auth_error') : 'error',
+          message: !reachable
+            ? `Máy chủ S3 báo lỗi HTTP ${resp.status}.`
+            : hasS3Keys
+            ? `Endpoint S3 phản hồi bình thường (HTTP ${resp.status}, ${latencyMs} ms) · Đã cấu hình khóa truy cập cục bộ.`
+            : `Endpoint S3 có thể truy cập (${latencyMs} ms) nhưng chưa nhập Access Key / Secret Key.`,
+          accountLabel: payload.bucket
+            ? `${checkedS3.url.host}/${payload.bucket}`
+            : checkedS3.url.host,
+          latencyMs,
+        },
+      });
+    } catch (err) {
+      const isTimeout = err instanceof Error && err.name === 'AbortError';
+      return NextResponse.json({
+        ok: true,
+        data: {
+          status: 'error',
+          message: isTimeout
+            ? 'Quá thời gian chờ phản hồi (timeout 15s).'
+            : 'Không thể kết nối tới dịch vụ lưu trữ đã cấu hình.',
+          latencyMs: Date.now() - startedAt,
+        },
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  // 3. Public HTTPS URL validation for AI endpoints (SSRF guard)
   if (!payload.baseUrl) {
     return NextResponse.json(
       { ok: false, error: { code: 'MISSING_URL', message: 'Thiếu địa chỉ endpoint.' } },
@@ -182,25 +716,38 @@ export async function POST(req: NextRequest) {
   }
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 9000);
+  const timeout = setTimeout(() => controller.abort(), 15000);
 
   try {
-    if (payload.kind === 'ai') {
-      const adapter = payload.adapterType === 'anthropic' ? 'anthropic' : 'openai_compatible';
-      const modelsUrl = normalizeModelsEndpoint(checked.url.toString(), adapter);
-      const headers: Record<string, string> = {
-        Accept: 'application/json',
-      };
-      if (adapter === 'anthropic') {
-        headers['anthropic-version'] = '2023-06-01';
-        if (payload.apiKey) headers['x-api-key'] = payload.apiKey;
-      } else if (payload.apiKey) {
-        headers.Authorization = `Bearer ${payload.apiKey}`;
-      }
+    const adapter = payload.adapterType === 'anthropic' ? 'anthropic' : 'openai_compatible';
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+    };
+    if (adapter === 'anthropic') {
+      headers['anthropic-version'] = '2023-06-01';
+      if (payload.apiKey) headers['x-api-key'] = payload.apiKey;
+    } else if (payload.apiKey) {
+      headers.Authorization = `Bearer ${payload.apiKey}`;
+    }
 
-      const resp = await fetch(modelsUrl, {
-        method: 'GET',
-        headers,
+    // 3A. Test ONLY the selected model when action === 'test' and model is specified
+    const targetModel = payload.model?.trim();
+    if (payload.action === 'test' && targetModel) {
+      const chatUrl = normalizeChatEndpoint(checked.url.toString(), adapter);
+      const body = {
+        model: targetModel,
+        max_tokens: 4,
+        messages: [{ role: 'user', content: 'Reply OK' }],
+      };
+
+      const resp = await fetch(chatUrl, {
+        method: 'POST',
+        headers: {
+          ...headers,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+        redirect: 'manual',
         signal: controller.signal,
       });
 
@@ -213,27 +760,10 @@ export async function POST(req: NextRequest) {
           ok: true,
           data: {
             status: classified.status,
-            message: classified.message,
+            message: `Model ${targetModel}: ${classified.message}`,
             latencyMs,
-            models: [],
           },
         });
-      }
-
-      let models: string[] = [];
-      try {
-        const json = JSON.parse(text);
-        const list = Array.isArray(json?.data)
-          ? json.data
-          : Array.isArray(json?.models)
-          ? json.models
-          : [];
-        models = list
-          .map((item: { id?: string; name?: string }) => item?.id || item?.name)
-          .filter((id: unknown): id is string => typeof id === 'string' && id.length > 0)
-          .slice(0, 60);
-      } catch {
-        // Endpoint returned 200 without standard OpenAI models list
       }
 
       const rateRemaining =
@@ -245,35 +775,62 @@ export async function POST(req: NextRequest) {
         ok: true,
         data: {
           status: 'healthy',
-          message:
-            models.length > 0
-              ? `Kết nối thành công · Phát hiện ${models.length} model khả dụng.`
-              : 'Kết nối thành công tới endpoint.',
+          message: `Model ${targetModel} hoạt động ổn định (${latencyMs} ms).`,
           latencyMs,
-          models,
           quotaRemaining: rateRemaining ? `Còn ${rateRemaining} req` : undefined,
         },
       });
     }
 
-    // 3. Storage endpoint reachability test (HEAD/GET with SSRF guard)
-    const targetUrl = checked.url.toString();
-    const resp = await fetch(targetUrl, {
-      method: 'HEAD',
+    // 3B. Load available models list (action === 'list_models' or fallback when no model set)
+    const modelsUrl = normalizeModelsEndpoint(checked.url.toString());
+    const resp = await fetch(modelsUrl, {
+      method: 'GET',
+      headers,
+      redirect: 'manual',
       signal: controller.signal,
     });
-    const latencyMs = Date.now() - startedAt;
 
-    // S3/R2/Supabase endpoints typically return 200, 400, 403, or 404 when reachable without signed auth
-    const reachable = resp.status < 500;
+    const latencyMs = Date.now() - startedAt;
+    const text = await resp.text();
+
+    if (!resp.ok) {
+      const classified = classifyHttpError(resp.status, text);
+      return NextResponse.json({
+        ok: true,
+        data: {
+          status: classified.status,
+          message: classified.message,
+          latencyMs,
+          models: [],
+        },
+      });
+    }
+
+    let models: string[] = [];
+    try {
+      const json = JSON.parse(text);
+      models = extractModelsFromPayload(json);
+    } catch {
+      // Endpoint returned 200 without JSON models list
+    }
+
+    const rateRemaining =
+      resp.headers.get('x-ratelimit-remaining-requests') ||
+      resp.headers.get('anthropic-ratelimit-requests-remaining') ||
+      undefined;
+
     return NextResponse.json({
       ok: true,
       data: {
-        status: reachable ? 'healthy' : 'error',
-        message: reachable
-          ? `Endpoint lưu trữ phản hồi bình thường (HTTP ${resp.status}, ${latencyMs} ms).`
-          : `Máy chủ lưu trữ báo lỗi HTTP ${resp.status}.`,
+        status: 'healthy',
+        message:
+          models.length > 0
+            ? `Kết nối thành công · Tải được ${models.length} model khả dụng.`
+            : 'Kết nối thành công nhưng endpoint không trả về danh sách model.',
         latencyMs,
+        models,
+        quotaRemaining: rateRemaining ? `Còn ${rateRemaining} req` : undefined,
       },
     });
   } catch (err) {
@@ -283,7 +840,7 @@ export async function POST(req: NextRequest) {
       data: {
         status: 'error',
         message: isTimeout
-          ? 'Quá thời gian chờ phản hồi (timeout 9s).'
+          ? 'Quá thời gian chờ phản hồi (timeout 15s).'
           : 'Không thể kết nối tới endpoint đã cấu hình.',
         latencyMs: Date.now() - startedAt,
         models: [],

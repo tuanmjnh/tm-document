@@ -6,6 +6,7 @@ import type { StyleProfile } from '@/shared/profiles/vn-profiles';
 import { deleteProfile, saveProfile } from '@/lib/cache/offline-db';
 import { dispatchSmartNotification } from '@/lib/pwa/notifications';
 import { useI18n } from '@/lib/i18n/I18nProvider';
+import { usePageOptions } from '@/lib/storage/page-options';
 import { ConfirmModal, DropdownActions } from '@/components/ui/Overlays';
 import { TextInput } from '@/components/ui/FormControls';
 import { BasePage, BentoCard, CompactButton, PageHeader } from '@/components/ui/BasePage';
@@ -17,7 +18,11 @@ interface ProfilesViewProps {
 
 export function ProfilesView({ profiles, onDataChanged }: ProfilesViewProps) {
   const { t } = useI18n();
-  const [selectedId, setSelectedId] = useState(profiles[0]?.id || 'vn-nd30-2020');
+  const { options: profileOpts, setOption: setProfileOpt } = usePageOptions<{
+    selectedId: string;
+  }>('profiles', { selectedId: profiles[0]?.id || 'vn-nd30-2020' });
+  const selectedId = profileOpts.selectedId;
+  const setSelectedId = (next: string) => setProfileOpt('selectedId', next);
   const current = profiles.find((p) => p.id === selectedId) || profiles[0];
   const [draft, setDraft] = useState<StyleProfile | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<StyleProfile | null>(null);

@@ -1,30 +1,8 @@
 import type { Metadata, Viewport } from 'next';
-import { Be_Vietnam_Pro, JetBrains_Mono, Lora } from 'next/font/google';
 import { Toaster } from 'sonner';
 import { I18nProvider } from '@/lib/i18n/I18nProvider';
+import { FirebaseAuthProvider } from '@/components/auth/FirebaseAuthProvider';
 import './globals.css';
-
-const beVietnamPro = Be_Vietnam_Pro({
-  subsets: ['latin', 'vietnamese'],
-  weight: ['400', '500', '600', '700'],
-  variable: '--font-sans-vi',
-  display: 'swap',
-});
-
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ['latin', 'vietnamese'],
-  weight: ['400', '500', '600'],
-  variable: '--font-jetbrains-mono',
-  display: 'swap',
-});
-
-const lora = Lora({
-  subsets: ['latin', 'vietnamese'],
-  weight: ['400', '600', '700'],
-  style: ['normal', 'italic'],
-  variable: '--font-lora',
-  display: 'swap',
-});
 
 export const viewport: Viewport = {
   themeColor: [
@@ -76,15 +54,25 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       lang="vi"
       data-scroll-behavior="smooth"
       suppressHydrationWarning
-      className={`${beVietnamPro.variable} ${jetbrainsMono.variable} ${lora.variable}`}
     >
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        {/* eslint-disable-next-line @next/next/no-page-custom-font */}
+        <link
+          rel="stylesheet"
+          href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Lora:ital,wght@0,400;0,600;0,700;1,400;1,600;1,700&display=swap"
+        />
+      </head>
       <body
         suppressHydrationWarning
         className="min-h-screen bg-[#F8FAFC] text-slate-900 dark:bg-[#0B1120] dark:text-slate-100 antialiased selection:bg-blue-600/20 selection:text-blue-900 dark:selection:text-blue-200"
       >
         <I18nProvider>
-          {children}
-          <Toaster position="bottom-right" richColors closeButton />
+          <FirebaseAuthProvider>
+            {children}
+            <Toaster position="bottom-right" richColors closeButton />
+          </FirebaseAuthProvider>
         </I18nProvider>
       </body>
     </html>

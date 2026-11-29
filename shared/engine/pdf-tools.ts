@@ -1,14 +1,32 @@
 import { PDFDocument, PDFName, StandardFonts, degrees, rgb } from 'pdf-lib';
 import JSZip from 'jszip';
 
-export async function mergePdfFiles(files: File[]): Promise<{ blob: Blob; pageCount: number }> {
+function yieldToFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(() => resolve());
+    } else {
+      setTimeout(resolve, 0);
+    }
+  });
+}
+
+export async function mergePdfFiles(
+  files: File[],
+  onProgress?: (current: number, total: number, filename: string, status: 'running' | 'done') => void
+): Promise<{ blob: Blob; pageCount: number }> {
   const merged = await PDFDocument.create();
-  for (const file of files) {
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
+    onProgress?.(i, files.length, file.name, 'running');
+    await yieldToFrame();
     const bytes = await file.arrayBuffer();
     const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
     const indices = src.getPageIndices();
     const copied = await merged.copyPages(src, indices);
     copied.forEach((p) => merged.addPage(p));
+    onProgress?.(i + 1, files.length, file.name, 'done');
+    await yieldToFrame();
   }
   const out = await merged.save();
   return {
@@ -120,14 +138,19 @@ export async function rotateAndStampPdf(
 
 export async function imagesToPdf(
   files: File[],
-  orientation: 'portrait' | 'landscape' = 'portrait'
+  orientation: 'portrait' | 'landscape' = 'portrait',
+  onProgress?: (current: number, total: number, filename: string, status: 'running' | 'done') => void
 ): Promise<{ blob: Blob; pageCount: number }> {
   const doc = await PDFDocument.create();
   const pageW = orientation === 'portrait' ? 595.28 : 841.89;
   const pageH = orientation === 'portrait' ? 841.89 : 595.28;
   const margin = 28;
 
-  for (const file of files) {
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
+    onProgress?.(i, files.length, file.name, 'running');
+    await yieldToFrame();
+
     // Normalize any image (webp/png/jpeg) via canvas to PNG/JPEG bytes for pdf-lib
     const bitmap = await createImageBitmap(file);
     const canvas = document.createElement('canvas');
@@ -154,6 +177,11 @@ export async function imagesToPdf(
       height: drawH,
     });
     bitmap.close();
+    canvas.width = 0;
+    canvas.height = 0;
+
+    onProgress?.(i + 1, files.length, file.name, 'done');
+    await yieldToFrame();
   }
 
   const out = await doc.save();
@@ -161,6 +189,164 @@ export async function imagesToPdf(
     blob: new Blob([out as Uint8Array<ArrayBuffer>], { type: 'application/pdf' }),
     pageCount: doc.getPageCount(),
   };
+}
+
+export type PdfImageFormat = 'png' | 'jpeg' | 'webp';
+
+export interface PdfPageImageResult {
+  filename: string;
+  pageNum: number;
+  blob: Blob;
+  width: number;
+  height: number;
+  text?: string;
+}
+
+export interface PdfToImagesOptions {
+  format: PdfImageFormat;
+  quality?: number;
+  scale?: number;
+  rangeStr?: string;
+  includeText?: boolean;
+  onPageProgress?: (done: number, total: number, pageNum: number) => void;
+}
+
+export async function pdfToImages(
+  file: File,
+  opts: PdfToImagesOptions
+): Promise<{ images: PdfPageImageResult[]; totalOriginalPages: number }> {
+  if (typeof window === 'undefined') {
+    throw new Error('Tính năng tách PDF sang ảnh chỉ hoạt động trên trình duyệt.');
+  }
+
+  const pdfjs = await import('pdfjs-dist');
+  pdfjs.GlobalWorkerOptions.workerSrc = '/api/pdf-worker';
+
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const loadingTask = pdfjs.getDocument({ data: bytes, useSystemFonts: true });
+  const pdf = await loadingTask.promise;
+
+  try {
+    const totalOriginalPages = pdf.numPages;
+    const pageIndices = opts.rangeStr?.trim()
+      ? parsePageRange(opts.rangeStr.trim(), totalOriginalPages)
+      : Array.from({ length: totalOriginalPages }, (_, i) => i);
+
+    if (pageIndices.length === 0) {
+      throw new Error(
+        `Khoảng trang "${opts.rangeStr}" không hợp lệ (tệp có ${totalOriginalPages} trang).`
+      );
+    }
+
+    const baseName = file.name.replace(/\.pdf$/i, '');
+    const ext = opts.format === 'jpeg' ? 'jpg' : opts.format;
+    const mime =
+      opts.format === 'jpeg'
+        ? 'image/jpeg'
+        : opts.format === 'webp'
+        ? 'image/webp'
+        : 'image/png';
+    const scale = opts.scale ?? 2;
+    const quality = opts.quality ?? 0.92;
+    const padLen = Math.max(2, String(totalOriginalPages).length);
+
+    const images: PdfPageImageResult[] = [];
+
+    for (let idx = 0; idx < pageIndices.length; idx++) {
+      const pageNum = pageIndices[idx] + 1;
+      opts.onPageProgress?.(idx, pageIndices.length, pageNum);
+      await yieldToFrame();
+
+      const page = await pdf.getPage(pageNum);
+      const viewport = page.getViewport({ scale });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.floor(viewport.width));
+      canvas.height = Math.max(1, Math.floor(viewport.height));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        page.cleanup();
+        throw new Error('Không thể khởi tạo Canvas 2D để dựng trang PDF.');
+      }
+
+      if (opts.format === 'jpeg') {
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+
+      await page.render({
+        canvasContext: ctx,
+        viewport,
+        canvas,
+      } as Parameters<typeof page.render>[0]).promise;
+
+      const blob = await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob(
+          (b) => {
+            if (b) resolve(b);
+            else reject(new Error(`Không thể xuất ảnh trang ${pageNum}.`));
+          },
+          mime,
+          opts.format === 'png' ? undefined : quality
+        );
+      });
+
+      let pageText: string | undefined;
+      if (opts.includeText) {
+        try {
+          const textContent = await page.getTextContent();
+          const lines: Array<{ y: number; parts: Array<{ x: number; str: string }> }> = [];
+          for (const raw of textContent.items) {
+            if (!('str' in raw)) continue;
+            const s = String(raw.str || '').trim();
+            if (!s) continue;
+            const transform = Array.isArray(raw.transform) ? raw.transform : [1, 0, 0, 1, 0, 0];
+            const x = Number(transform[4] || 0);
+            const y = Math.round(Number(transform[5] || 0) / 4) * 4;
+            let line = lines.find((l) => Math.abs(l.y - y) <= 4);
+            if (!line) {
+              line = { y, parts: [] };
+              lines.push(line);
+            }
+            line.parts.push({ x, str: s });
+          }
+          lines.sort((a, b) => b.y - a.y);
+          const joined = lines
+            .map((l) =>
+              l.parts
+                .sort((a, b) => a.x - b.x)
+                .map((p) => p.str)
+                .join(' | ')
+            )
+            .join('\n')
+            .trim();
+          if (joined) pageText = joined;
+        } catch {
+          // Ignore text extraction error on pure scanned PDFs; image is still available
+        }
+      }
+
+      images.push({
+        filename: `${baseName}-trang-${String(pageNum).padStart(padLen, '0')}.${ext}`,
+        pageNum,
+        blob,
+        width: canvas.width,
+        height: canvas.height,
+        ...(pageText ? { text: pageText } : {}),
+      });
+
+      canvas.width = 0;
+      canvas.height = 0;
+      page.cleanup();
+
+      opts.onPageProgress?.(idx + 1, pageIndices.length, pageNum);
+      await yieldToFrame();
+    }
+
+    return { images, totalOriginalPages };
+  } finally {
+    await pdf.cleanup();
+    await loadingTask.destroy();
+  }
 }
 
 export async function cleanPdfWatermarks(file: File): Promise<{ blob: Blob; removedCount: number; pageCount: number }> {

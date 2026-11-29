@@ -13,7 +13,9 @@ import {
   RefreshCw,
   Download,
   Trash2,
-  SlidersHorizontal,
+  Settings,
+  Database,
+  Archive,
   CheckCircle2,
   Wifi,
   WifiOff,
@@ -21,9 +23,11 @@ import {
 import { useI18n } from '@/lib/i18n/I18nProvider';
 import type { UserAiProvider, UserStorageProvider } from '@/shared/providers/catalog';
 import {
+  clearAllBrowserCaches,
+  clearIndexedDbOnly,
+  getCacheStorageStats,
   getMemoryCacheMetrics,
   getStorageQuotaEstimate,
-  invalidateMemoryCache,
   listDocs,
   wipeAllLocalData,
   type NotificationSettings,
@@ -56,7 +60,7 @@ interface QuickSettingsSlideoverProps {
   selectedModel: string;
   onSelectModel: (providerId: string, model: string) => void;
   onTestAiProvider: (provider: UserAiProvider) => Promise<void>;
-  onOpenFullSettings: (subTab?: 'ai' | 'storage' | 'pwa' | 'notifications') => void;
+  onOpenFullSettings: (subTab?: 'ai' | 'storage' | 'backup' | 'pwa' | 'notifications') => void;
   onDataChanged: () => Promise<void>;
 }
 
@@ -83,18 +87,33 @@ export function QuickSettingsSlideover({
   );
   const [usedMb, setUsedMb] = useState('0.00');
   const [hitRate, setHitRate] = useState(100);
+  const [cacheEntries, setCacheEntries] = useState(0);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [clearIdbModalOpen, setClearIdbModalOpen] = useState(false);
   const [resetModalOpen, setResetModalOpen] = useState(false);
+
+  const refreshQuickStats = async () => {
+    const [notif, est, cacheStats] = await Promise.all([
+      getNotificationSettings(),
+      getStorageQuotaEstimate(),
+      getCacheStorageStats(),
+    ]);
+    setNotifSettings(notif);
+    setUsedMb((est.usedBytes / (1024 * 1024)).toFixed(2));
+    setHitRate(getMemoryCacheMetrics().hitRate);
+    setCacheEntries(cacheStats.entries);
+  };
 
   useEffect(() => {
     if (!open) return;
     let active = true;
-    Promise.all([getNotificationSettings(), getStorageQuotaEstimate()])
-      .then(([notif, est]) => {
+    Promise.all([getNotificationSettings(), getStorageQuotaEstimate(), getCacheStorageStats()])
+      .then(([notif, est, cacheStats]) => {
         if (!active) return;
         setNotifSettings(notif);
         setUsedMb((est.usedBytes / (1024 * 1024)).toFixed(2));
         setHitRate(getMemoryCacheMetrics().hitRate);
+        setCacheEntries(cacheStats.entries);
       })
       .catch(() => undefined);
     return () => {
@@ -119,17 +138,17 @@ export function QuickSettingsSlideover({
   };
 
   const handleRefreshCache = async () => {
-    invalidateMemoryCache();
-    if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
-      const ch = new MessageChannel();
-      await new Promise<void>((resolve) => {
-        ch.port1.onmessage = () => resolve();
-        navigator.serviceWorker.controller!.postMessage({ type: 'CLEAR_CACHES' }, [ch.port2]);
-        window.setTimeout(resolve, 1000);
-      });
-    }
-    setHitRate(getMemoryCacheMetrics().hitRate);
+    await clearAllBrowserCaches();
+    await refreshQuickStats();
     setFeedback(t.quickSettings.cacheRefreshedMsg);
+  };
+
+  const handleConfirmClearIdb = async () => {
+    await clearIndexedDbOnly({ reseed: false });
+    await onDataChanged();
+    await refreshQuickStats();
+    setClearIdbModalOpen(false);
+    setFeedback(t.quickSettings.indexedDbClearedMsg);
   };
 
   const handleExportBackup = async () => {
@@ -156,8 +175,9 @@ export function QuickSettingsSlideover({
   const handleConfirmReset = async () => {
     await wipeAllLocalData();
     await onDataChanged();
+    await refreshQuickStats();
     setResetModalOpen(false);
-    setFeedback(t.quickSettings.cacheRefreshedMsg);
+    setFeedback(t.quickSettings.fullResetMsg);
   };
 
   return (
@@ -177,14 +197,14 @@ export function QuickSettingsSlideover({
             }}
             className="btn-glass-primary h-8 px-3 w-full"
           >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <Settings className="h-3.5 w-3.5" />
             <span>{t.quickSettings.openFullSettings}</span>
           </button>
         }
       >
         <div className="space-y-5">
           {feedback && (
-            <div className="flex items-center justify-between gap-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 px-3 py-2 text-xs text-emerald-800 dark:text-emerald-200">
+            <div className="flex items-center justify-between gap-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 px-3 py-2 text-xs text-emerald-800 dark:text-emerald-200">
               <span className="flex items-center gap-1.5">
                 <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                 {feedback}
@@ -192,7 +212,7 @@ export function QuickSettingsSlideover({
               <button
                 type="button"
                 onClick={() => setFeedback(null)}
-                className="text-emerald-700 dark:text-emerald-300 hover:underline"
+                className="btn-glass-ghost h-6 px-2 text-[11px] text-emerald-700 dark:text-emerald-300"
               >
                 {t.common.close}
               </button>
@@ -200,11 +220,11 @@ export function QuickSettingsSlideover({
           )}
 
           {/* 1. Appearance (Light / Dark / System) */}
-          <section className="space-y-2.5">
-            <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+          <section className="space-y-2">
+            <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t.quickSettings.appearance}
             </p>
-            <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-slate-100 dark:bg-slate-800/80 p-1">
+            <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 dark:bg-slate-800/80 p-1">
               {(
                 [
                   { id: 'light', label: t.quickSettings.themeLight, icon: Sun },
@@ -219,7 +239,7 @@ export function QuickSettingsSlideover({
                     key={item.id}
                     type="button"
                     onClick={() => onChangeTheme(item.id)}
-                    className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-normal transition-colors ${
+                    className={`flex items-center justify-center gap-1.5 rounded-md h-7 text-xs font-normal transition-colors ${
                       active
                         ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -234,12 +254,12 @@ export function QuickSettingsSlideover({
           </section>
 
           {/* 2. Language (VI / EN) */}
-          <section className="space-y-2.5 border-t border-slate-200/80 dark:border-slate-800/80 pt-4">
-            <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
+          <section className="space-y-2 border-t border-slate-200/80 dark:border-slate-800/80 pt-4">
+            <p className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
               <Languages className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
               <span>{t.quickSettings.language}</span>
             </p>
-            <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 dark:bg-slate-800/80 p-1">
+            <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 dark:bg-slate-800/80 p-1">
               {(
                 [
                   { id: 'vi', label: `VI · ${t.quickSettings.langVi}` },
@@ -250,7 +270,7 @@ export function QuickSettingsSlideover({
                   key={lang.id}
                   type="button"
                   onClick={() => setLocale(lang.id)}
-                  className={`rounded-lg py-2 text-xs font-normal transition-colors ${
+                  className={`rounded-md h-7 text-xs font-normal transition-colors ${
                     locale === lang.id
                       ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -264,7 +284,7 @@ export function QuickSettingsSlideover({
 
           {/* 3. AI Model & Provider Display Mode */}
           <section className="space-y-3 border-t border-slate-200/80 dark:border-slate-800/80 pt-4">
-            <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
+            <p className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
               <Cpu className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
               <span>{t.quickSettings.aiSection}</span>
             </p>
@@ -313,20 +333,20 @@ export function QuickSettingsSlideover({
           {/* 4. Notifications Quick Toggle */}
           <section className="space-y-2.5 border-t border-slate-200/80 dark:border-slate-800/80 pt-4">
             <div className="flex items-center justify-between">
-              <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
+              <p className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
                 <BellRing className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
                 <span>{t.quickSettings.notificationsSection}</span>
               </p>
               <button
                 type="button"
                 onClick={handleTestPush}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1 text-[11px] font-normal text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="btn-glass h-7 px-2.5 text-[11px]"
               >
                 <Send className="h-3 w-3" />
                 <span>{t.quickSettings.testPush}</span>
               </button>
             </div>
-            <label className="flex items-center justify-between gap-3 rounded-xl bg-slate-100/80 dark:bg-slate-800/70 px-3.5 py-2.5 text-xs cursor-pointer">
+            <label className="flex items-center justify-between gap-3 rounded-lg bg-slate-100/80 dark:bg-slate-800/70 px-3.5 py-2.5 text-xs cursor-pointer">
               <span className="text-slate-700 dark:text-slate-200">
                 {t.quickSettings.notifSmart}
               </span>
@@ -342,7 +362,7 @@ export function QuickSettingsSlideover({
           {/* 5. Data, Cache & PWA */}
           <section className="space-y-3 border-t border-slate-200/80 dark:border-slate-800/80 pt-4">
             <div className="flex items-center justify-between">
-              <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
+              <p className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
                 <HardDrive className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
                 <span>{t.quickSettings.dataSection}</span>
               </p>
@@ -359,16 +379,28 @@ export function QuickSettingsSlideover({
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5 rounded-xl bg-slate-100/80 dark:bg-slate-800/70 p-3 text-xs">
+            <div className="grid grid-cols-3 gap-2 rounded-lg bg-slate-100/80 dark:bg-slate-800/70 p-3 text-xs">
               <div>
-                <p className="text-slate-500 dark:text-slate-400">{t.quickSettings.localUsed}</p>
-                <p className="mt-0.5 font-mono-tabular font-semibold text-slate-900 dark:text-slate-100">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {t.quickSettings.localUsed}
+                </p>
+                <p className="mt-0.5 font-mono-tabular font-medium text-slate-900 dark:text-slate-100">
                   {usedMb} MB
                 </p>
               </div>
               <div>
-                <p className="text-slate-500 dark:text-slate-400">{t.quickSettings.cacheHitRate}</p>
-                <p className="mt-0.5 font-mono-tabular font-semibold text-slate-900 dark:text-slate-100">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {t.settings.cacheStorageLabel}
+                </p>
+                <p className="mt-0.5 font-mono-tabular font-medium text-slate-900 dark:text-slate-100">
+                  {cacheEntries} {t.settings.swItems}
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {t.quickSettings.cacheHitRate}
+                </p>
+                <p className="mt-0.5 font-mono-tabular font-medium text-slate-900 dark:text-slate-100">
                   {hitRate}%
                 </p>
               </div>
@@ -378,35 +410,96 @@ export function QuickSettingsSlideover({
               <button
                 type="button"
                 onClick={handleRefreshCache}
-                className="inline-flex items-center justify-center gap-1.5 rounded-md border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-normal text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="btn-glass h-8 px-2.5 w-full"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
                 <span>{t.quickSettings.refreshCache}</span>
               </button>
               <button
                 type="button"
+                onClick={() => setClearIdbModalOpen(true)}
+                className="btn-glass h-8 px-2.5 w-full text-amber-700 dark:text-amber-300"
+              >
+                <Database className="h-3.5 w-3.5" />
+                <span>{t.quickSettings.clearIndexedDb}</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
                 onClick={handleExportBackup}
-                className="inline-flex items-center justify-center gap-1.5 rounded-md border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-normal text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="btn-glass h-8 px-2.5 w-full"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>{t.quickSettings.exportBackup}</span>
               </button>
-            </div>
-
-            <div className="flex items-center justify-between gap-2 pt-1">
-              <PWAInstallButton compact />
               <button
                 type="button"
                 onClick={() => setResetModalOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 dark:border-red-900/80 px-3 py-2 text-xs font-normal text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 whitespace-nowrap shrink-0"
+                className="btn-glass-danger h-8 px-2.5 w-full"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 <span>{t.quickSettings.resetData}</span>
               </button>
             </div>
+
+            <div className="pt-0.5">
+              <PWAInstallButton compact />
+            </div>
+          </section>
+
+          {/* 6. Direct Settings Menu Shortcuts */}
+          <section className="space-y-2 border-t border-slate-200/80 dark:border-slate-800/80 pt-4">
+            <p className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
+              <Settings className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+              <span>{t.quickSettings.quickNavLabel}</span>
+            </p>
+            <div className="grid grid-cols-2 gap-1.5">
+              {(
+                [
+                  { id: 'ai', label: t.settings.tabAi, icon: Cpu },
+                  { id: 'storage', label: t.settings.tabStorage, icon: Database },
+                  {
+                    id: 'backup',
+                    label: locale === 'en' ? 'Backup & Account' : 'Sao lưu & Tài khoản',
+                    icon: Archive,
+                  },
+                  { id: 'pwa', label: t.settings.tabPwa, icon: HardDrive },
+                  { id: 'notifications', label: t.settings.tabNotif, icon: BellRing },
+                ] as const
+              ).map((section) => {
+                const Icon = section.icon;
+                return (
+                  <button
+                    key={section.id}
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenFullSettings(section.id);
+                    }}
+                    className="btn-glass h-8 px-2.5 justify-start w-full"
+                  >
+                    <Icon className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                    <span className="truncate">{section.label}</span>
+                  </button>
+                );
+              })}
+            </div>
           </section>
         </div>
       </Slideover>
+
+      <ConfirmModal
+        open={clearIdbModalOpen}
+        onClose={() => setClearIdbModalOpen(false)}
+        variant="danger"
+        title={t.quickSettings.clearIdbModalTitle}
+        subtitle={t.quickSettings.clearIdbModalSub}
+        description={t.quickSettings.clearIdbModalBody}
+        confirmLabel={t.quickSettings.clearIdbConfirmBtn}
+        onConfirm={handleConfirmClearIdb}
+      />
 
       <ConfirmModal
         open={resetModalOpen}

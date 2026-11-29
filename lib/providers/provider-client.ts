@@ -4,7 +4,7 @@ import {
   type UserAiProvider,
   type UserStorageProvider,
 } from '@/shared/providers/catalog';
-import { getSessionSecret } from '@/lib/providers/session-vault';
+import { getProviderCredentials, getSessionSecret } from '@/lib/providers/session-vault';
 import { getStorageQuotaEstimate } from '@/lib/cache/offline-db';
 
 export interface ProviderTestOutput {
@@ -17,19 +17,28 @@ export interface ProviderTestOutput {
   checkedAt: string;
 }
 
-export async function testAiProviderConnection(
+function stripLocalBase(baseUrl: string): string {
+  return baseUrl
+    .trim()
+    .replace(/\/chat\/completions\/?$/i, '')
+    .replace(/\/models\/?$/i, '')
+    .replace(/\/+$/, '');
+}
+
+/**
+ * Fetch available model catalog from the provider without running a completion test.
+ */
+export async function fetchAiProviderModels(
   provider: UserAiProvider,
   overrideSecret?: string
 ): Promise<ProviderTestOutput> {
   const checkedAt = new Date().toISOString();
   const started = performance.now();
 
-  // 1. Browser-direct loopback provider (Ollama, FreeLLMAPI, OpenCode local)
   if (provider.mode === 'browser_local' || isLoopbackUrl(provider.baseUrl)) {
-    const cleanBase = provider.baseUrl.replace(/\/+$/, '');
+    const cleanBase = stripLocalBase(provider.baseUrl);
     const secret = overrideSecret ?? getSessionSecret(provider.id);
 
-    // Try OpenAI-compatible /models first
     try {
       const headers: Record<string, string> = { Accept: 'application/json' };
       if (secret) headers.Authorization = `Bearer ${secret}`;
@@ -37,55 +46,59 @@ export async function testAiProviderConnection(
       const resp = await fetch(`${cleanBase}/models`, {
         method: 'GET',
         headers,
-        signal: AbortSignal.timeout(7000),
+        signal: AbortSignal.timeout(9000),
       });
       const latencyMs = Math.round(performance.now() - started);
 
-      if (resp.status === 429) {
-        return {
-          status: 'quota_exceeded',
-          message: 'Hết hạn mức (HTTP 429) trên dịch vụ cục bộ.',
-          latencyMs,
-          checkedAt,
-        };
-      }
       if (resp.status === 401 || resp.status === 403) {
         return {
           status: 'auth_error',
           message: `Từ chối xác thực (HTTP ${resp.status}). Kiểm tra token phiên.`,
           latencyMs,
+          models: [],
           checkedAt,
         };
       }
       if (resp.ok) {
         const json = await resp.json().catch(() => ({}));
-        const models: string[] = Array.isArray(json?.data)
+        const rawList = Array.isArray(json)
+          ? json
+          : Array.isArray(json?.data)
           ? json.data
-              .map((m: { id?: string }) => (typeof m?.id === 'string' ? m.id : ''))
-              .filter(Boolean)
-              .slice(0, 60)
+          : Array.isArray(json?.models)
+          ? json.models
           : [];
+        const models: string[] = rawList
+          .map((m: unknown) => {
+            if (typeof m === 'string') return m;
+            if (m && typeof m === 'object') {
+              const rec = m as { id?: string; name?: string };
+              return rec.id || rec.name || '';
+            }
+            return '';
+          })
+          .filter(Boolean)
+          .slice(0, 250);
         return {
           status: 'healthy',
           message:
             models.length > 0
-              ? `Kết nối cục bộ thành công · Phát hiện ${models.length} model.`
-              : 'Kết nối cục bộ thành công.',
+              ? `Tải thành công ${models.length} model cục bộ.`
+              : 'Kết nối cục bộ thành công nhưng không có danh sách model.',
           latencyMs,
-          models: models.length > 0 ? models : provider.models,
+          models,
           checkedAt,
         };
       }
     } catch {
-      // Fall through to Ollama native /api/tags check
+      // Fall through to Ollama native /api/tags
     }
 
-    // Fallback: Ollama native /api/tags (strip trailing /v1 if present)
     try {
       const ollamaRoot = cleanBase.replace(/\/v1$/, '');
       const resp = await fetch(`${ollamaRoot}/api/tags`, {
         method: 'GET',
-        signal: AbortSignal.timeout(7000),
+        signal: AbortSignal.timeout(9000),
       });
       const latencyMs = Math.round(performance.now() - started);
       if (!resp.ok) {
@@ -93,6 +106,7 @@ export async function testAiProviderConnection(
           status: 'error',
           message: `Dịch vụ cục bộ trả HTTP ${resp.status}.`,
           latencyMs,
+          models: [],
           checkedAt,
         };
       }
@@ -101,13 +115,13 @@ export async function testAiProviderConnection(
         ? json.models
             .map((m: { name?: string }) => (typeof m?.name === 'string' ? m.name : ''))
             .filter(Boolean)
-            .slice(0, 60)
+            .slice(0, 250)
         : [];
       return {
         status: 'healthy',
-        message: `Kết nối Ollama cục bộ thành công · Tìm thấy ${models.length} model.`,
+        message: `Kết nối Ollama cục bộ thành công · Tải được ${models.length} model.`,
         latencyMs,
-        models: models.length > 0 ? models : provider.models,
+        models,
         checkedAt,
       };
     } catch {
@@ -116,9 +130,183 @@ export async function testAiProviderConnection(
         message:
           'Không kết nối được dịch vụ cục bộ. Kiểm tra máy chủ đã bật và cho phép CORS (VD: OLLAMA_ORIGINS=*).',
         latencyMs: Math.round(performance.now() - started),
+        models: [],
         checkedAt,
       };
     }
+  }
+
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return {
+      status: 'error',
+      message: 'Thiết bị đang ngoại tuyến. Không thể tải danh sách model từ đám mây.',
+      latencyMs: 0,
+      models: [],
+      checkedAt,
+    };
+  }
+
+  try {
+    const secret =
+      provider.adapterType === 'google_gemini_server'
+        ? undefined
+        : overrideSecret ?? getSessionSecret(provider.id);
+
+    const resp = await fetch('/api/v1/providers/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        kind: 'ai',
+        action: 'list_models',
+        adapterType: provider.adapterType,
+        baseUrl: provider.baseUrl,
+        apiKey: secret,
+      }),
+    });
+
+    const json = await resp.json().catch(() => ({}));
+    const latencyMs =
+      typeof json?.data?.latencyMs === 'number'
+        ? json.data.latencyMs
+        : Math.round(performance.now() - started);
+
+    if (!resp.ok && !json?.data?.status) {
+      return {
+        status: 'error',
+        message: json?.error?.message || `Không thể tải danh sách model (HTTP ${resp.status}).`,
+        latencyMs,
+        models: [],
+        checkedAt,
+      };
+    }
+
+    const status = (json?.data?.status || 'error') as ProviderHealthStatus;
+    const models = Array.isArray(json?.data?.models) ? (json.data.models as string[]) : [];
+
+    return {
+      status,
+      message: json?.data?.message || 'Hoàn tất tải danh sách model.',
+      latencyMs,
+      models,
+      quotaRemaining:
+        typeof json?.data?.quotaRemaining === 'string' ? json.data.quotaRemaining : undefined,
+      checkedAt,
+    };
+  } catch {
+    return {
+      status: 'error',
+      message: 'Lỗi mạng khi tải danh sách model từ máy chủ.',
+      latencyMs: Math.round(performance.now() - started),
+      models: [],
+      checkedAt,
+    };
+  }
+}
+
+/**
+ * Test ONLY the currently selected model on the provider.
+ */
+export async function testAiProviderConnection(
+  provider: UserAiProvider,
+  overrideSecret?: string
+): Promise<ProviderTestOutput> {
+  const checkedAt = new Date().toISOString();
+  const started = performance.now();
+  const targetModel = provider.selectedModel?.trim() || provider.models[0] || '';
+
+  // 1. Browser-direct loopback provider (Ollama, LM Studio, local OpenAI-compatible)
+  if (provider.mode === 'browser_local' || isLoopbackUrl(provider.baseUrl)) {
+    const cleanBase = stripLocalBase(provider.baseUrl);
+    const secret = overrideSecret ?? getSessionSecret(provider.id);
+
+    if (targetModel) {
+      try {
+        const headers: Record<string, string> = {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        };
+        if (secret) headers.Authorization = `Bearer ${secret}`;
+
+        const resp = await fetch(`${cleanBase}/chat/completions`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            model: targetModel,
+            max_tokens: 4,
+            messages: [{ role: 'user', content: 'Reply OK' }],
+          }),
+          signal: AbortSignal.timeout(12000),
+        });
+        const latencyMs = Math.round(performance.now() - started);
+
+        if (resp.status === 429) {
+          return {
+            status: 'quota_exceeded',
+            message: `Model ${targetModel}: Hết hạn mức (HTTP 429).`,
+            latencyMs,
+            checkedAt,
+          };
+        }
+        if (resp.status === 401 || resp.status === 403) {
+          return {
+            status: 'auth_error',
+            message: `Từ chối xác thực (HTTP ${resp.status}). Kiểm tra token phiên.`,
+            latencyMs,
+            checkedAt,
+          };
+        }
+        if (resp.ok) {
+          return {
+            status: 'healthy',
+            message: `Model ${targetModel} hoạt động ổn định (${latencyMs} ms).`,
+            latencyMs,
+            checkedAt,
+          };
+        }
+      } catch {
+        // Fall through to Ollama native /api/generate
+      }
+
+      try {
+        const ollamaRoot = cleanBase.replace(/\/v1$/, '');
+        const resp = await fetch(`${ollamaRoot}/api/generate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: targetModel,
+            prompt: 'Reply OK',
+            stream: false,
+            options: { num_predict: 4 },
+          }),
+          signal: AbortSignal.timeout(12000),
+        });
+        const latencyMs = Math.round(performance.now() - started);
+        if (resp.ok) {
+          return {
+            status: 'healthy',
+            message: `Model ${targetModel} trên Ollama hoạt động ổn định (${latencyMs} ms).`,
+            latencyMs,
+            checkedAt,
+          };
+        }
+        return {
+          status: 'error',
+          message: `Model ${targetModel} phản hồi lỗi HTTP ${resp.status} trên Ollama cục bộ.`,
+          latencyMs,
+          checkedAt,
+        };
+      } catch {
+        return {
+          status: 'error',
+          message:
+            'Không kết nối được dịch vụ cục bộ. Kiểm tra máy chủ đã bật và cho phép CORS (VD: OLLAMA_ORIGINS=*).',
+          latencyMs: Math.round(performance.now() - started),
+          checkedAt,
+        };
+      }
+    }
+
+    return fetchAiProviderModels(provider, overrideSecret);
   }
 
   // 2. Cloud / Server-side provider tested via SSRF-protected API route
@@ -142,8 +330,10 @@ export async function testAiProviderConnection(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         kind: 'ai',
+        action: 'test',
         adapterType: provider.adapterType,
         baseUrl: provider.baseUrl,
+        model: targetModel || undefined,
         apiKey: secret,
       }),
     });
@@ -164,15 +354,10 @@ export async function testAiProviderConnection(
     }
 
     const status = (json?.data?.status || 'error') as ProviderHealthStatus;
-    const models = Array.isArray(json?.data?.models) && json.data.models.length > 0
-      ? (json.data.models as string[])
-      : provider.models;
-
     return {
       status,
       message: json?.data?.message || 'Hoàn tất kiểm tra kết nối.',
       latencyMs,
-      models,
       quotaRemaining:
         typeof json?.data?.quotaRemaining === 'string' ? json.data.quotaRemaining : undefined,
       checkedAt,
@@ -189,8 +374,9 @@ export async function testAiProviderConnection(
 
 export async function testStorageProviderConnection(
   storage: UserStorageProvider,
-  overrideSecret?: string
-): Promise<ProviderTestOutput> {
+  overrideSecret?: string,
+  overrideCredentials?: Record<string, string>
+): Promise<ProviderTestOutput & { accountLabel?: string }> {
   const checkedAt = new Date().toISOString();
   const started = performance.now();
 
@@ -222,6 +408,11 @@ export async function testStorageProviderConnection(
   }
 
   try {
+    const storedCreds = getProviderCredentials(storage.id);
+    const mergedCreds: Record<string, string> = {
+      ...storedCreds,
+      ...(overrideCredentials || {}),
+    };
     const secret = overrideSecret ?? getSessionSecret(storage.id);
     const resp = await fetch('/api/v1/providers/test', {
       method: 'POST',
@@ -229,9 +420,11 @@ export async function testStorageProviderConnection(
       body: JSON.stringify({
         kind: 'storage',
         driver: storage.driver,
-        endpoint: storage.endpoint,
-        bucket: storage.bucket,
+        baseUrl: storage.endpoint || undefined,
+        bucket: storage.bucket || undefined,
+        region: storage.region || undefined,
         apiKey: secret,
+        credentials: Object.keys(mergedCreds).length > 0 ? mergedCreds : undefined,
       }),
     });
 
@@ -254,6 +447,8 @@ export async function testStorageProviderConnection(
       status: (json?.data?.status || 'error') as ProviderHealthStatus,
       message: json?.data?.message || 'Hoàn tất kiểm tra Storage.',
       latencyMs,
+      accountLabel:
+        typeof json?.data?.accountLabel === 'string' ? json.data.accountLabel : undefined,
       checkedAt,
     };
   } catch {

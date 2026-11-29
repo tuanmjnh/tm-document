@@ -1,7 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Type } from '@google/genai';
 import { z } from 'zod';
-import { DEFAULT_GEMINI_MODEL, getGeminiClient, hasGeminiApiKey } from '@/lib/gemini';
+import {
+  DEFAULT_GEMINI_MODEL,
+  generateContentWithRetry,
+  hasGeminiApiKey,
+  isTransientGeminiError,
+} from '@/lib/gemini';
+import { buildPresetSystemPrompt } from '@/shared/ai/presets';
 
 const ProviderOverrideSchema = z
   .object({
@@ -11,6 +17,33 @@ const ProviderOverrideSchema = z
     apiKey: z.string().max(500).optional(),
   })
   .optional();
+
+const PresetPayloadSchema = z
+  .object({
+    name: z.string().max(100).optional(),
+    description: z.string().max(6_500).optional(),
+    sample: z.string().max(17_000).optional(),
+    outputFormat: z.enum(['auto', 'text', 'markdown', 'json', 'html', 'csv']).optional(),
+    categoryMode: z.enum(['auto', 'ai', 'system']).optional(),
+    categories: z
+      .array(
+        z.object({
+          title: z.string().max(120),
+          slug: z.string().max(120),
+          pid: z.string().max(120).optional(),
+          matchers: z.array(z.string().max(60)).max(12).optional(),
+        })
+      )
+      .max(500)
+      .optional(),
+  })
+  .optional();
+
+const ImageItemSchema = z.object({
+  base64: z.string().min(16).max(12_000_000),
+  mime: z.enum(['image/png', 'image/jpeg', 'image/webp']),
+  label: z.string().max(160).optional(),
+});
 
 const TaskRequestSchema = z.object({
   task: z.enum([
@@ -22,11 +55,17 @@ const TaskRequestSchema = z.object({
     'fix-capitalization',
     'summarize-trich-yeu',
     'ocr-page',
+    'custom-prompt',
+    'ai-extract',
   ]),
-  text: z.string().max(40_000).optional(),
-  instruction: z.string().max(1_000).optional(),
+  text: z.string().max(60_000).optional(),
+  instruction: z.string().max(4_000).optional(),
+  prompt: z.string().max(16_000).optional(),
+  outputFormat: z.enum(['auto', 'text', 'markdown', 'json', 'html', 'csv']).optional(),
+  preset: PresetPayloadSchema,
   imageBase64: z.string().max(12_000_000).optional(),
   imageMime: z.enum(['image/png', 'image/jpeg', 'image/webp']).optional(),
+  images: z.array(ImageItemSchema).max(6).optional(),
   provider: ProviderOverrideSchema,
 });
 
@@ -102,6 +141,20 @@ export async function POST(req: NextRequest) {
 
   const adapterType = body.provider?.adapterType || 'google_gemini_server';
   const textInput = (body.text || '').trim();
+  const isPromptTask = body.task === 'custom-prompt' || body.task === 'ai-extract';
+  const mergedImages = [
+    ...(body.images || []),
+    ...(body.imageBase64
+      ? [{ base64: body.imageBase64, mime: body.imageMime || ('image/jpeg' as const) }]
+      : []),
+  ].slice(0, 6);
+
+  const effectiveFormat =
+    body.outputFormat && body.outputFormat !== 'auto'
+      ? body.outputFormat
+      : body.preset?.outputFormat || 'auto';
+
+  const customPromptText = (body.prompt || body.instruction || '').trim();
 
   // Route 1: Third-party public HTTPS OpenAI-compatible or Anthropic provider
   if (adapterType === 'openai_compatible' || adapterType === 'anthropic') {
@@ -117,9 +170,21 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
-    if (!textInput) {
+    if (!isPromptTask && !textInput) {
       return NextResponse.json(
         { ok: false, error: { code: 'EMPTY_TEXT', message: 'Nội dung văn bản không được để trống.' } },
+        { status: 400 }
+      );
+    }
+    if (isPromptTask && !customPromptText && !body.preset?.description?.trim()) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: {
+            code: 'EMPTY_PROMPT',
+            message: 'Vui lòng nhập prompt yêu cầu hoặc chọn preset có sẵn.',
+          },
+        },
         { status: 400 }
       );
     }
@@ -153,12 +218,40 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const prompt = buildGenericTaskPrompt(body.task, textInput, body.instruction);
-    const systemPrompt =
-      'Bạn là trợ lý văn thư hành chính Việt Nam tuân thủ Nghị định 30/2020/NĐ-CP. Trả lời súc tích, chính xác, không bịa đặt thông tin.';
+    const systemPrompt = isPromptTask
+      ? buildPresetSystemPrompt({
+          outputFormat: effectiveFormat,
+          preset: body.preset,
+        })
+      : 'Bạn là trợ lý văn thư hành chính Việt Nam tuân thủ Nghị định 30/2020/NĐ-CP. Trả lời súc tích, chính xác, không bịa đặt thông tin.';
+
+    const prompt = isPromptTask
+      ? [
+          customPromptText ||
+            `Hãy xử lý và trích xuất nội dung theo đúng quy tắc trong preset "${body.preset?.name || 'Mặc định'}".`,
+          textInput ? `\n<du_lieu_dau_vao>\n${textInput.slice(0, 40_000)}\n</du_lieu_dau_vao>` : '',
+        ]
+          .filter(Boolean)
+          .join('\n')
+      : buildGenericTaskPrompt(body.task, textInput, body.instruction);
 
     try {
       if (adapterType === 'anthropic') {
+        const anthropicContent =
+          isPromptTask && mergedImages.length > 0
+            ? [
+                ...mergedImages.map((img) => ({
+                  type: 'image',
+                  source: {
+                    type: 'base64',
+                    media_type: img.mime,
+                    data: img.base64,
+                  },
+                })),
+                { type: 'text', text: prompt },
+              ]
+            : prompt;
+
         const resp = await fetch(`${baseUrl}/messages`, {
           method: 'POST',
           headers: {
@@ -168,11 +261,11 @@ export async function POST(req: NextRequest) {
           },
           body: JSON.stringify({
             model,
-            max_tokens: 1800,
+            max_tokens: 8192,
             system: systemPrompt,
-            messages: [{ role: 'user', content: prompt }],
+            messages: [{ role: 'user', content: anthropicContent }],
           }),
-          signal: AbortSignal.timeout(25000),
+          signal: AbortSignal.timeout(45_000),
         });
 
         if (resp.status === 429) {
@@ -227,7 +320,18 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      // OpenAI-compatible chat/completions
+      // OpenAI-compatible chat/completions (supports text + vision)
+      const openAiUserContent =
+        isPromptTask && mergedImages.length > 0
+          ? [
+              { type: 'text', text: prompt },
+              ...mergedImages.map((img) => ({
+                type: 'image_url',
+                image_url: { url: `data:${img.mime};base64,${img.base64}` },
+              })),
+            ]
+          : prompt;
+
       const resp = await fetch(`${baseUrl}/chat/completions`, {
         method: 'POST',
         headers: {
@@ -239,10 +343,10 @@ export async function POST(req: NextRequest) {
           temperature: 0.2,
           messages: [
             { role: 'system', content: systemPrompt },
-            { role: 'user', content: prompt },
+            { role: 'user', content: openAiUserContent },
           ],
         }),
-        signal: AbortSignal.timeout(25000),
+        signal: AbortSignal.timeout(45_000),
       });
 
       if (resp.status === 429) {
@@ -321,14 +425,98 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const allowedGeminiModels = new Set(['gemini-4-hydrogen', 'gemini-3.1-flash-lite']);
+  const requestedModel = body.provider?.model?.trim() || '';
+  const isDeprecatedOrImageOnlyGemini =
+    /^(gemini-1\.0|gemini-1\.5|gemini-2\.0|gemini-pro)/i.test(requestedModel) ||
+    /(-image\b|nano-banana|imagen|-tts\b|-audio\b)/i.test(requestedModel);
   const selectedGeminiModel =
-    body.provider?.model && allowedGeminiModels.has(body.provider.model)
-      ? body.provider.model
+    requestedModel && /^gemini-/i.test(requestedModel) && !isDeprecatedOrImageOnlyGemini
+      ? requestedModel
       : DEFAULT_GEMINI_MODEL;
 
   try {
-    const ai = getGeminiClient();
+    // New unified custom-prompt / ai-extract handler (supports text + multi-page images + presets)
+    if (isPromptTask) {
+      if (!customPromptText && !body.preset?.description?.trim()) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: {
+              code: 'EMPTY_PROMPT',
+              message: 'Vui lòng nhập yêu cầu (prompt) hoặc chọn một preset có hướng dẫn.',
+            },
+          },
+          { status: 400 }
+        );
+      }
+
+      const systemInstruction = buildPresetSystemPrompt({
+        outputFormat: effectiveFormat,
+        preset: body.preset,
+      });
+
+      const parts: Array<
+        | { text: string }
+        | { inlineData: { mimeType: string; data: string } }
+      > = [];
+
+      for (const img of mergedImages) {
+        if (img.label) {
+          parts.push({ text: `[Tệp / Trang đính kèm: ${img.label}]` });
+        }
+        parts.push({
+          inlineData: {
+            mimeType: img.mime,
+            data: img.base64,
+          },
+        });
+      }
+
+      const userInstructionBlock = [
+        customPromptText ||
+          `Hãy xử lý nội dung sau theo đúng hướng dẫn của preset "${body.preset?.name || 'Mặc định'}".`,
+        textInput ? `\n<du_lieu_dau_vao>\n${textInput.slice(0, 50_000)}\n</du_lieu_dau_vao>` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      parts.push({ text: userInstructionBlock });
+
+      const { response, modelUsed } = await generateContentWithRetry({
+        model: selectedGeminiModel,
+        contents: { parts },
+        config: {
+          systemInstruction,
+          ...(effectiveFormat === 'json'
+            ? { responseMimeType: 'application/json', maxOutputTokens: 16384 }
+            : {}),
+        },
+      });
+
+      const outputText = (response.text || '').trim();
+      if (!outputText) {
+        const finishReason = response.candidates?.[0]?.finishReason;
+        return NextResponse.json(
+          {
+            ok: false,
+            error: {
+              code: 'EMPTY_AI_RESPONSE',
+              message: finishReason
+                ? `Model ${modelUsed} trả về phản hồi rỗng (lý do: ${finishReason}). Hãy thử lại hoặc chọn model khác.`
+                : `Model ${modelUsed} trả về phản hồi rỗng. Hãy thử lại hoặc chọn model khác.`,
+            },
+          },
+          { status: 502 }
+        );
+      }
+      return NextResponse.json({
+        ok: true,
+        data: {
+          result: { outputText, format: effectiveFormat },
+          provenance: { source: 'ai', model: modelUsed },
+        },
+      });
+    }
 
     if (body.task === 'ocr-page') {
       if (!body.imageBase64) {
@@ -337,7 +525,7 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
-      const response = await ai.models.generateContent({
+      const { response, modelUsed } = await generateContentWithRetry({
         model: selectedGeminiModel,
         contents: {
           parts: [
@@ -370,7 +558,7 @@ export async function POST(req: NextRequest) {
       const parsed = JSON.parse((response.text || '{}').trim());
       return NextResponse.json({
         ok: true,
-        data: { result: parsed, provenance: { source: 'ai', model: selectedGeminiModel } },
+        data: { result: parsed, provenance: { source: 'ai', model: modelUsed } },
       });
     }
 
@@ -382,7 +570,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (body.task === 'extract-vn-fields') {
-      const response = await ai.models.generateContent({
+      const { response, modelUsed } = await generateContentWithRetry({
         model: selectedGeminiModel,
         contents: `Trích xuất các trường thể thức hành chính Việt Nam từ văn bản nằm trong thẻ <van_ban>. Chỉ lấy thông tin có thật, trường nào không thấy thì để chuỗi rỗng.\n\n<van_ban>\n${textInput.slice(0, 8000)}\n</van_ban>`,
         config: {
@@ -409,12 +597,12 @@ export async function POST(req: NextRequest) {
       const parsed = JSON.parse((response.text || '{}').trim());
       return NextResponse.json({
         ok: true,
-        data: { result: parsed, provenance: { source: 'ai', model: selectedGeminiModel } },
+        data: { result: parsed, provenance: { source: 'ai', model: modelUsed } },
       });
     }
 
     if (body.task === 'classify-doc') {
-      const response = await ai.models.generateContent({
+      const { response, modelUsed } = await generateContentWithRetry({
         model: selectedGeminiModel,
         contents: `Phân loại loại văn bản hành chính Việt Nam cho nội dung sau:\n\n<van_ban>\n${textInput.slice(0, 4000)}\n</van_ban>`,
         config: {
@@ -436,12 +624,12 @@ export async function POST(req: NextRequest) {
       const parsed = JSON.parse((response.text || '{}').trim());
       return NextResponse.json({
         ok: true,
-        data: { result: parsed, provenance: { source: 'ai', model: selectedGeminiModel } },
+        data: { result: parsed, provenance: { source: 'ai', model: modelUsed } },
       });
     }
 
     if (body.task === 'review-style') {
-      const response = await ai.models.generateContent({
+      const { response, modelUsed } = await generateContentWithRetry({
         model: selectedGeminiModel,
         contents: `Rà soát văn phong hành chính, lỗi chính tả, lỗi viết hoa (theo Phụ lục II NĐ 30/2020) và đề xuất chỉnh sửa cho văn bản sau:\n\n<van_ban>\n${textInput.slice(0, 10000)}\n</van_ban>`,
         config: {
@@ -473,7 +661,7 @@ export async function POST(req: NextRequest) {
       const parsed = JSON.parse((response.text || '{}').trim());
       return NextResponse.json({
         ok: true,
-        data: { result: parsed, provenance: { source: 'ai', model: selectedGeminiModel } },
+        data: { result: parsed, provenance: { source: 'ai', model: modelUsed } },
       });
     }
 
@@ -489,7 +677,7 @@ export async function POST(req: NextRequest) {
         'Tổ chức lại đoạn văn bản thô sau thành các đoạn và đề mục rõ ràng, chuẩn mực, không bịa thêm thông tin.',
     };
 
-    const response = await ai.models.generateContent({
+    const { response, modelUsed } = await generateContentWithRetry({
       model: selectedGeminiModel,
       contents: `${taskInstructions[body.task]}\n\n<van_ban>\n${textInput.slice(0, 12000)}\n</van_ban>`,
       config: {
@@ -509,22 +697,34 @@ export async function POST(req: NextRequest) {
     const parsed = JSON.parse((response.text || '{}').trim());
     return NextResponse.json({
       ok: true,
-      data: { result: parsed, provenance: { source: 'ai', model: selectedGeminiModel } },
+      data: { result: parsed, provenance: { source: 'ai', model: modelUsed } },
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Lỗi không xác định khi gọi AI.';
     const isQuota = /429|quota|RESOURCE_EXHAUSTED|rate limit/i.test(message);
+    const isTransient = isTransientGeminiError(err);
+    const isAuth = /401|403|api_key_invalid|permission_denied/i.test(message);
     return NextResponse.json(
       {
         ok: false,
         error: {
-          code: isQuota ? 'QUOTA_EXCEEDED' : 'AI_EXECUTION_ERROR',
+          code: isQuota
+            ? 'QUOTA_EXCEEDED'
+            : isTransient
+            ? 'MODEL_UNAVAILABLE'
+            : isAuth
+            ? 'AUTH_ERROR'
+            : 'AI_EXECUTION_ERROR',
           message: isQuota
             ? 'Gemini API đã vượt hạn mức tạm thời (HTTP 429). Hãy thử lại sau hoặc chuyển sang nhà cung cấp khác.'
+            : isTransient
+            ? 'Model Gemini đang quá tải tạm thời (HTTP 503 UNAVAILABLE). Hệ thống đã tự thử lại nhưng máy chủ vẫn bận — vui lòng thử lại sau ít giây hoặc chuyển sang nhà cung cấp khác.'
+            : isAuth
+            ? 'Khóa GEMINI_API_KEY không hợp lệ hoặc không đủ quyền. Kiểm tra lại trong Settings > Secrets.'
             : message,
         },
       },
-      { status: isQuota ? 429 : 500 }
+      { status: isQuota ? 429 : isTransient ? 503 : isAuth ? 403 : 500 }
     );
   }
 }

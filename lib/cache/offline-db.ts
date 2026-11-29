@@ -1,4 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import { clearAllPageOptions } from '@/lib/storage/page-options';
 import {
   createSampleCongVan,
   createSampleQuyetDinh,
@@ -11,6 +12,12 @@ import {
   type UserAiProvider,
   type UserStorageProvider,
 } from '@/shared/providers/catalog';
+import {
+  PRESET_MAX_COUNT,
+  createDefaultAiPresets,
+  type AiPromptPreset,
+} from '@/shared/ai/presets';
+import { createHoaPhatStarterPreset } from '@/shared/ai/product-csv';
 
 export interface StoredDoc {
   id: string;
@@ -106,9 +113,22 @@ export function getMemoryCacheMetrics() {
   };
 }
 
-export function invalidateMemoryCache(prefix?: string) {
+const localClearHooks = new Set<() => void>();
+
+export function registerLocalClearHook(fn: () => void): () => void {
+  localClearHooks.add(fn);
+  return () => {
+    localClearHooks.delete(fn);
+  };
+}
+
+export function invalidateMemoryCache(prefix?: string, resetStats = false) {
   if (!prefix) {
     memoryCache.clear();
+    if (resetStats) {
+      cacheHits = 0;
+      cacheMisses = 0;
+    }
     return;
   }
   for (const k of memoryCache.keys()) {
@@ -438,17 +458,126 @@ export async function getStorageQuotaEstimate(): Promise<{ usedBytes: number; qu
   return { usedBytes: 0, quotaBytes: 0 };
 }
 
-export async function wipeAllLocalData(): Promise<void> {
+export interface IndexedDbStoreCounts {
+  docs: number;
+  files: number;
+  jobs: number;
+  profiles: number;
+  notifications: number;
+  kv: number;
+  total: number;
+}
+
+export async function getIndexedDbStoreCounts(): Promise<IndexedDbStoreCounts> {
+  if (typeof window === 'undefined') {
+    return { docs: 0, files: 0, jobs: 0, profiles: 0, notifications: 0, kv: 0, total: 0 };
+  }
+  const db = await getDb();
+  const [docs, files, jobs, profiles, notifications, kv] = await Promise.all([
+    db.count('docs'),
+    db.count('files'),
+    db.count('jobs'),
+    db.count('profiles'),
+    db.count('notifications'),
+    db.count('kv'),
+  ]);
+  return {
+    docs,
+    files,
+    jobs,
+    profiles,
+    notifications,
+    kv,
+    total: docs + files + jobs + profiles + notifications + kv,
+  };
+}
+
+export async function getCacheStorageStats(): Promise<{ cacheCount: number; entries: number }> {
+  if (typeof window === 'undefined' || !('caches' in window)) {
+    return { cacheCount: 0, entries: 0 };
+  }
+  try {
+    const keys = await window.caches.keys();
+    let entries = 0;
+    for (const key of keys) {
+      const cache = await window.caches.open(key);
+      const reqs = await cache.keys();
+      entries += reqs.length;
+    }
+    return { cacheCount: keys.length, entries };
+  } catch {
+    return { cacheCount: 0, entries: 0 };
+  }
+}
+
+export async function clearAllBrowserCaches(): Promise<{
+  deletedCaches: number;
+  clearedMemoryEntries: number;
+}> {
+  const clearedMemoryEntries = memoryCache.size;
+  invalidateMemoryCache(undefined, true);
+
+  let deletedCaches = 0;
+  if (typeof window !== 'undefined' && 'caches' in window) {
+    try {
+      const keys = await window.caches.keys();
+      await Promise.all(keys.map((k) => window.caches.delete(k)));
+      deletedCaches = keys.length;
+    } catch {
+      // Ignore restricted cache storage environments
+    }
+  }
+
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && navigator.serviceWorker.controller) {
+    try {
+      const ch = new MessageChannel();
+      await new Promise<void>((resolve) => {
+        ch.port1.onmessage = () => resolve();
+        navigator.serviceWorker.controller!.postMessage({ type: 'CLEAR_CACHES' }, [ch.port2]);
+        window.setTimeout(resolve, 1000);
+      });
+    } catch {
+      // Ignore SW messaging failures
+    }
+  }
+
+  return { deletedCaches, clearedMemoryEntries };
+}
+
+export async function clearIndexedDbOnly(opts?: { reseed?: boolean }): Promise<void> {
   const db = await getDb();
   await Promise.all([
     db.clear('docs'),
     db.clear('files'),
     db.clear('jobs'),
+    db.clear('profiles'),
     db.clear('notifications'),
     db.clear('kv'),
   ]);
-  invalidateMemoryCache();
-  await ensureSeededData();
+  for (const hook of localClearHooks) {
+    try {
+      hook();
+    } catch {
+      // Ignore hook errors
+    }
+  }
+  invalidateMemoryCache(undefined, true);
+
+  if (opts?.reseed) {
+    await ensureSeededData();
+  } else {
+    // Keep seeded marker so empty IndexedDB stays clean until user creates data or explicitly resets
+    await db.put('kv', { key: 'seeded_v1', value: true });
+    for (const prof of SYSTEM_PROFILES) {
+      await db.put('profiles', prof);
+    }
+  }
+}
+
+export async function wipeAllLocalData(): Promise<void> {
+  await clearAllBrowserCaches();
+  await clearIndexedDbOnly({ reseed: true });
+  clearAllPageOptions();
 }
 
 // --- Multi-Provider AI Repository (metadata only; secrets never stored here) ---
@@ -553,3 +682,63 @@ export async function setDefaultStorageProvider(id: string): Promise<UserStorage
   await setKvValue(STORAGE_PROVIDERS_KEY, next);
   return next;
 }
+
+// --- AI Prompt Presets Repository (persisted offline in IndexedDB kv) ---
+const AI_PRESETS_KEY = 'ai_prompt_presets_v1';
+
+function notifyPresetsChanged() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('tm-ai-presets-changed'));
+  }
+}
+
+export async function listAiPresets(): Promise<AiPromptPreset[]> {
+  const existing = await getKvValue<AiPromptPreset[] | null>(AI_PRESETS_KEY, null);
+  if (existing && Array.isArray(existing) && existing.length > 0) {
+    return existing;
+  }
+  const seeded = [createHoaPhatStarterPreset(), ...createDefaultAiPresets()];
+  await setKvValue(AI_PRESETS_KEY, seeded);
+  return seeded;
+}
+
+export async function saveAiPreset(preset: AiPromptPreset): Promise<AiPromptPreset[]> {
+  const list = await listAiPresets();
+  const now = new Date().toISOString();
+  const idx = list.findIndex((p) => p.id === preset.id);
+  let next: AiPromptPreset[];
+  if (idx >= 0) {
+    next = list.map((p) => (p.id === preset.id ? { ...preset, updatedAt: now } : p));
+  } else {
+    if (list.length >= PRESET_MAX_COUNT) {
+      throw new Error(`Đã đạt giới hạn tối đa ${PRESET_MAX_COUNT} preset.`);
+    }
+    next = [{ ...preset, updatedAt: now }, ...list];
+  }
+  await setKvValue(AI_PRESETS_KEY, next);
+  notifyPresetsChanged();
+  return next;
+}
+
+export async function bulkSaveAiPresets(presets: AiPromptPreset[]): Promise<AiPromptPreset[]> {
+  const clipped = presets.slice(0, PRESET_MAX_COUNT);
+  await setKvValue(AI_PRESETS_KEY, clipped);
+  notifyPresetsChanged();
+  return clipped;
+}
+
+export async function deleteAiPreset(id: string): Promise<AiPromptPreset[]> {
+  const list = await listAiPresets();
+  const next = list.filter((p) => p.id !== id);
+  await setKvValue(AI_PRESETS_KEY, next);
+  notifyPresetsChanged();
+  return next;
+}
+
+export async function resetAiPresetsToDefault(): Promise<AiPromptPreset[]> {
+  const seeded = [createHoaPhatStarterPreset(), ...createDefaultAiPresets()];
+  await setKvValue(AI_PRESETS_KEY, seeded);
+  notifyPresetsChanged();
+  return seeded;
+}
+

@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Save,
   Download,
@@ -49,9 +49,33 @@ import { dispatchSmartNotification } from '@/lib/pwa/notifications';
 import { isLoopbackUrl, type UserAiProvider } from '@/shared/providers/catalog';
 import { getSessionSecret } from '@/lib/providers/session-vault';
 import { ModelSelector } from '@/components/ai/ModelSelector';
+import { AiPromptPanel } from '@/components/ai/AiPromptPanel';
 import { DropdownActions, Modal } from '@/components/ui/Overlays';
 import { useI18n } from '@/lib/i18n/I18nProvider';
+import { usePageOptions } from '@/lib/storage/page-options';
 import type { ProviderDisplayMode } from '@/components/studio/QuickSettingsSlideover';
+
+interface EditorPageOptions extends Record<string, unknown> {
+  mode: 'edit' | 'preview';
+  rightTab: 'compliance' | 'ai' | 'versions';
+  lastDocId: string;
+}
+
+const DEFAULT_EDITOR_OPTIONS: EditorPageOptions = {
+  mode: 'edit',
+  rightTab: 'compliance',
+  lastDocId: '',
+};
+
+function validateEditorOptions(raw: Record<string, unknown>): Partial<EditorPageOptions> {
+  const out: Partial<EditorPageOptions> = {};
+  if (raw.mode === 'edit' || raw.mode === 'preview') out.mode = raw.mode;
+  if (raw.rightTab === 'compliance' || raw.rightTab === 'ai' || raw.rightTab === 'versions') {
+    out.rightTab = raw.rightTab;
+  }
+  if (typeof raw.lastDocId === 'string') out.lastDocId = raw.lastDocId;
+  return out;
+}
 
 interface DocumentEditorViewProps {
   docs: StoredDoc[];
@@ -83,10 +107,28 @@ export function DocumentEditorView({
   onDataChanged,
 }: DocumentEditorViewProps) {
   const { t, dateLocale } = useI18n();
-  const [selectedDocId, setSelectedDocId] = useState<string>(initialDocId || docs[0]?.id || '');
+  const { options: editorOpts, setOption: setEditorOpt } = usePageOptions<EditorPageOptions>(
+    'editor',
+    DEFAULT_EDITOR_OPTIONS,
+    validateEditorOptions
+  );
+  const mode = editorOpts.mode;
+  const setMode = (next: 'edit' | 'preview') => setEditorOpt('mode', next);
+  const rightTab = editorOpts.rightTab;
+  const setRightTab = (next: 'compliance' | 'ai' | 'versions') => setEditorOpt('rightTab', next);
+
+  const [selectedDocId, setSelectedDocIdState] = useState<string>(initialDocId || '');
+  const setSelectedDocId = (nextId: string) => {
+    setSelectedDocIdState(nextId);
+    setEditorOpt('lastDocId', nextId);
+  };
+
   const [draftDoc, setDraftDoc] = useState<StoredDoc | null>(null);
-  const [mode, setMode] = useState<'edit' | 'preview'>('edit');
-  const [rightTab, setRightTab] = useState<'compliance' | 'ai' | 'versions'>('compliance');
+  const [draftRevision, setDraftRevision] = useState(0);
+  const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const latestDraftRef = useRef<StoredDoc | null>(null);
+  const onDataChangedRef = useRef(onDataChanged);
+  const autoSaveNoteRef = useRef(t.editor.autoSaveNote);
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState<string | null>(null);
   const [pendingFixes, setPendingFixes] = useState<{ model: DocModel; applied: AppliedFix[] } | null>(null);
@@ -103,6 +145,7 @@ export function DocumentEditorView({
   const effectiveDocId =
     (selectedDocId && docs.some((d) => d.id === selectedDocId) && selectedDocId) ||
     (initialDocId && docs.some((d) => d.id === initialDocId) && initialDocId) ||
+    (editorOpts.lastDocId && docs.some((d) => d.id === editorOpts.lastDocId) && editorOpts.lastDocId) ||
     docs[0]?.id ||
     '';
 
@@ -122,14 +165,48 @@ export function DocumentEditorView({
     return validateDocModel(activeDoc.model, activeProfile);
   }, [activeDoc, activeProfile]);
 
+  useEffect(() => {
+    onDataChangedRef.current = onDataChanged;
+    autoSaveNoteRef.current = t.editor.autoSaveNote;
+  });
+
+  // 1.5s debounced auto-save triggered purely by primitive draftRevision
+  useEffect(() => {
+    if (draftRevision === 0) return;
+    const docSnapshot = latestDraftRef.current;
+    if (!docSnapshot || docSnapshot.id !== effectiveDocId) return;
+
+    let cancelled = false;
+    setAutoSaveStatus('saving');
+    const timer = window.setTimeout(async () => {
+      const current = latestDraftRef.current;
+      if (cancelled || !current || current.id !== effectiveDocId) return;
+      try {
+        await saveDoc(current, autoSaveNoteRef.current);
+        await onDataChangedRef.current();
+        if (!cancelled) setAutoSaveStatus('saved');
+      } catch {
+        if (!cancelled) setAutoSaveStatus('idle');
+      }
+    }, 1500);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [draftRevision, effectiveDocId]);
+
   const updateModel = (updater: (m: DocModel) => DocModel) => {
     if (!activeDoc) return;
     const nextModel = updater(structuredClone(activeDoc.model));
-    setDraftDoc({
+    const nextDoc: StoredDoc = {
       ...activeDoc,
       title: nextModel.meta.title || activeDoc.title,
       model: nextModel,
-    });
+    };
+    latestDraftRef.current = nextDoc;
+    setDraftDoc(nextDoc);
+    setDraftRevision((rev) => rev + 1);
   };
 
   const handleCreateNew = async () => {
@@ -185,10 +262,13 @@ export function DocumentEditorView({
 
   const handleSave = async (note?: string) => {
     if (!activeDoc) return;
+    latestDraftRef.current = null;
+    setDraftRevision(0);
     setSaving(true);
     try {
       await saveDoc(activeDoc, note || t.editor.manualSaveNote);
       await onDataChanged();
+      setAutoSaveStatus('saved');
       const errCount = violations.filter((v) => v.severity === 'error').length;
       if (errCount > 0) {
         await dispatchSmartNotification({
@@ -520,13 +600,16 @@ export function DocumentEditorView({
   return (
     <div className="space-y-4">
       {/* Top Document Toolbar */}
-      <div className="glass-surface flex flex-col gap-3 rounded-2xl p-4 lg:flex-row lg:items-center lg:justify-between">
+      <div className="glass-surface flex flex-col gap-3 rounded-lg p-3.5 sm:p-4 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap items-center gap-2">
           <AppSelect
             value={effectiveDocId}
             onChange={(e) => {
               setSelectedDocId(e.target.value);
+              latestDraftRef.current = null;
               setDraftDoc(null);
+              setDraftRevision(0);
+              setAutoSaveStatus('idle');
             }}
             aria-label={t.editor.selectDoc}
             className="w-auto min-w-[200px] max-w-xs"
@@ -541,13 +624,13 @@ export function DocumentEditorView({
           <button
             type="button"
             onClick={handleCreateNew}
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-normal text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+            className="btn-glass h-8 px-3 whitespace-nowrap"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>{t.editor.createNew}</span>
           </button>
 
-          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap">
+          <label className="btn-glass h-8 px-3 cursor-pointer whitespace-nowrap">
             <Upload className="h-3.5 w-3.5" />
             <span>{t.editor.importBtn}</span>
             <input
@@ -565,11 +648,11 @@ export function DocumentEditorView({
 
         <div className="flex flex-wrap items-center gap-2">
           {/* Edit / Preview switcher */}
-          <div className="flex items-center rounded-xl bg-slate-200/70 dark:bg-slate-800/80 p-0.5">
+          <div className="flex items-center rounded-lg bg-slate-200/70 dark:bg-slate-800/80 p-0.5">
             <button
               type="button"
               onClick={() => setMode('edit')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-normal transition-colors whitespace-nowrap ${
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-normal transition-colors whitespace-nowrap ${
                 mode === 'edit'
                   ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                   : 'text-slate-600 dark:text-slate-400'
@@ -581,7 +664,7 @@ export function DocumentEditorView({
             <button
               type="button"
               onClick={() => setMode('preview')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-normal transition-colors whitespace-nowrap ${
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-normal transition-colors whitespace-nowrap ${
                 mode === 'preview'
                   ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                   : 'text-slate-600 dark:text-slate-400'
@@ -592,11 +675,27 @@ export function DocumentEditorView({
             </button>
           </div>
 
+          {autoSaveStatus !== 'idle' && (
+            <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
+              {autoSaveStatus === 'saving' ? (
+                <>
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  <span>{t.editor.autoSavingLabel}</span>
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                  <span>{t.editor.autoSavedLabel}</span>
+                </>
+              )}
+            </span>
+          )}
+
           <button
             type="button"
             onClick={() => handleSave()}
             disabled={saving}
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-normal text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+            className="btn-glass h-8 px-3 whitespace-nowrap"
           >
             <Save className="h-3.5 w-3.5" />
             <span>{saving ? t.common.saving : t.common.save}</span>
@@ -1388,6 +1487,83 @@ export function DocumentEditorView({
                     </div>
                   </div>
                 )}
+
+                {/* Custom Prompt & Reusable Presets Workbench */}
+                <div className="pt-2 border-t border-slate-200/80 dark:border-white/[0.08]">
+                  <AiPromptPanel
+                    scope="editor"
+                    aiProviders={aiProviders}
+                    defaultProviderId={selectedProviderId}
+                    defaultModel={selectedModel}
+                    isOnline={isOnline}
+                    onDataChanged={onDataChanged}
+                    compact
+                    title="Prompt tùy chỉnh & Presets"
+                    subtitle="Nhập yêu cầu tự do hoặc chọn Preset để biên tập trực tiếp văn bản đang mở."
+                    quickPrompts={[
+                      {
+                        label: 'Chuẩn hóa NĐ 30',
+                        prompt:
+                          'Biên tập lại toàn bộ nội dung văn bản theo đúng văn phong hành chính công vụ Việt Nam (Nghị định 30/2020/NĐ-CP), rõ ý, trang trọng.',
+                        outputFormat: 'text',
+                      },
+                      {
+                        label: 'Tóm tắt văn bản',
+                        prompt:
+                          'Tóm tắt nội dung chính, căn cứ và yêu cầu thực hiện của văn bản sau thành các gạch đầu dòng ngắn gọn.',
+                        outputFormat: 'markdown',
+                      },
+                      {
+                        label: 'Soạn tiếp phần kết',
+                        prompt:
+                          'Đề xuất đoạn kết luận, tổ chức thực hiện và nơi nhận phù hợp với nội dung văn bản hiện tại.',
+                        outputFormat: 'text',
+                      },
+                    ]}
+                    getPayload={() => ({
+                      text: activeDoc ? docModelToPlainText(activeDoc.model) : '',
+                      inputSummary: activeDoc?.title || 'Document Editor',
+                    })}
+                    onAppendResult={(res) => {
+                      const lines = res.outputText
+                        .split(/\n{2,}/)
+                        .map((s) => s.trim())
+                        .filter(Boolean);
+                      if (lines.length === 0) return;
+                      updateModel((m) => {
+                        m.body.push(
+                          ...lines.map(
+                            (line): Block => ({
+                              type: 'paragraph',
+                              content: [{ type: 'text', text: line }],
+                              style: { align: 'justify', firstLineIndentMm: 10, lineSpacing: 1.3 },
+                            })
+                          )
+                        );
+                        return m;
+                      });
+                    }}
+                    appendLabel="Chèn vào văn bản"
+                    onApplyResult={(res) => {
+                      const lines = res.outputText
+                        .split(/\n{2,}/)
+                        .map((s) => s.trim())
+                        .filter(Boolean);
+                      if (lines.length === 0) return;
+                      updateModel((m) => {
+                        m.body = lines.map(
+                          (line): Block => ({
+                            type: 'paragraph',
+                            content: [{ type: 'text', text: line }],
+                            style: { align: 'justify', firstLineIndentMm: 10, lineSpacing: 1.3 },
+                          })
+                        );
+                        return m;
+                      });
+                    }}
+                    applyLabel="Thay nội dung"
+                  />
+                </div>
               </div>
             )}
 

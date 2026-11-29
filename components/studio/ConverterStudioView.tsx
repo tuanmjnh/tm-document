@@ -9,6 +9,8 @@ import {
   AlertCircle,
   Wand2,
   FileCode2,
+  Trash2,
+  Archive,
 } from 'lucide-react';
 import {
   DOC_OUTPUT_FORMATS,
@@ -21,107 +23,310 @@ import {
   parseTextToDocModel,
 } from '@/shared/engine/parsers';
 import { renderDocModel, type RenderResult } from '@/shared/engine/renderers';
+import { packageFilesAsZip } from '@/shared/image/image-tools';
 import { autoFixDocModel, type StyleProfile } from '@/shared/profiles/vn-profiles';
 import type { DocModel } from '@/shared/docmodel/schema';
+import { docModelToPlainText } from '@/shared/docmodel/schema';
+import type { UserAiProvider } from '@/shared/providers/catalog';
 import { saveJob, saveLibraryFile } from '@/lib/cache/offline-db';
 import { dispatchSmartNotification } from '@/lib/pwa/notifications';
 import { useI18n } from '@/lib/i18n/I18nProvider';
+import { usePageOptions } from '@/lib/storage/page-options';
 import { TextArea } from '@/components/ui/FormControls';
 import { AppSelect } from '@/components/ui/select';
+import { AiPromptPanel } from '@/components/ai/AiPromptPanel';
+import {
+  BatchProgressPanel,
+  type BatchProgressState,
+} from '@/components/ui/BatchProgressPanel';
+
+interface ConverterPageOptions extends Record<string, unknown> {
+  pasteFormat: FormatId;
+  targetFormat: FormatId;
+  applyVnProfile: boolean;
+  selectedProfileId: string;
+}
+
+const VALID_PASTE_FORMATS: FormatId[] = ['md', 'txt', 'html', 'json', 'csv'];
+
+function validateConverterOptions(raw: Record<string, unknown>): Partial<ConverterPageOptions> {
+  const out: Partial<ConverterPageOptions> = {};
+  if (typeof raw.pasteFormat === 'string' && VALID_PASTE_FORMATS.includes(raw.pasteFormat as FormatId)) {
+    out.pasteFormat = raw.pasteFormat as FormatId;
+  }
+  if (
+    typeof raw.targetFormat === 'string' &&
+    (DOC_OUTPUT_FORMATS as readonly string[]).includes(raw.targetFormat)
+  ) {
+    out.targetFormat = raw.targetFormat as FormatId;
+  }
+  if (typeof raw.applyVnProfile === 'boolean') out.applyVnProfile = raw.applyVnProfile;
+  if (typeof raw.selectedProfileId === 'string') out.selectedProfileId = raw.selectedProfileId;
+  return out;
+}
 
 interface ConverterStudioViewProps {
   profiles: StyleProfile[];
+  aiProviders?: UserAiProvider[];
+  selectedProviderId?: string;
+  selectedModel?: string;
+  isOnline?: boolean;
   onDataChanged: () => Promise<void>;
 }
 
-export function ConverterStudioView({ profiles, onDataChanged }: ConverterStudioViewProps) {
-  const { t } = useI18n();
-  const [sourceFile, setSourceFile] = useState<File | null>(null);
-  const [pasteText, setPasteText] = useState('');
-  const [pasteFormat, setPasteFormat] = useState<FormatId>('md');
-  const [targetFormat, setTargetFormat] = useState<FormatId>('docx');
-  const [applyVnProfile, setApplyVnProfile] = useState(true);
-  const [selectedProfileId, setSelectedProfileId] = useState(profiles[0]?.id || 'vn-nd30-2020');
+interface BatchConvertedItem {
+  result: RenderResult;
+  blocksCount: number;
+  appliedFixCount: number;
+}
 
-  const [parsedModel, setParsedModel] = useState<DocModel | null>(null);
-  const [result, setResult] = useState<RenderResult | null>(null);
-  const [appliedFixCount, setAppliedFixCount] = useState(0);
+const EMPTY_PROGRESS: BatchProgressState = {
+  active: false,
+  finished: false,
+  total: 0,
+  completed: 0,
+  failed: 0,
+  percent: 0,
+  items: [],
+};
+
+export function ConverterStudioView({
+  profiles,
+  aiProviders = [],
+  selectedProviderId,
+  selectedModel,
+  isOnline = true,
+  onDataChanged,
+}: ConverterStudioViewProps) {
+  const { t, locale } = useI18n();
+  const isEn = locale === 'en';
+  const { options: convOpts, setOption: setConvOpt } = usePageOptions<ConverterPageOptions>(
+    'convert',
+    {
+      pasteFormat: 'md',
+      targetFormat: 'docx',
+      applyVnProfile: true,
+      selectedProfileId: profiles[0]?.id || 'vn-nd30-2020',
+    },
+    validateConverterOptions
+  );
+  const { pasteFormat, targetFormat, applyVnProfile } = convOpts;
+  const selectedProfileId =
+    profiles.some((p) => p.id === convOpts.selectedProfileId)
+      ? convOpts.selectedProfileId
+      : profiles[0]?.id || 'vn-nd30-2020';
+  const setPasteFormat = (next: FormatId) => setConvOpt('pasteFormat', next);
+  const setTargetFormat = (next: FormatId) => setConvOpt('targetFormat', next);
+  const setApplyVnProfile = (next: boolean) => setConvOpt('applyVnProfile', next);
+  const setSelectedProfileId = (next: string) => setConvOpt('selectedProfileId', next);
+
+  const [sourceFiles, setSourceFiles] = useState<File[]>([]);
+  const [pasteText, setPasteText] = useState('');
+
+  const [results, setResults] = useState<BatchConvertedItem[]>([]);
+  const [previewIdx, setPreviewIdx] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [isDragOver, setIsDragOver] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [batchProgress, setBatchProgress] = useState<BatchProgressState>(EMPTY_PROGRESS);
+
+  const downloadBlob = (blob: Blob, filename: string) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 3000);
+  };
+
+  const handleDownloadAllZip = async () => {
+    if (results.length === 0) return;
+    const zipBlob = await packageFilesAsZip(
+      results.map((r) => ({ filename: r.result.filename, blob: r.result.blob }))
+    );
+    downloadBlob(zipBlob, `tm-document-converted-${targetFormat}.zip`);
+  };
 
   const handleConvert = async () => {
+    if (sourceFiles.length === 0 && !pasteText.trim()) {
+      setError(t.converter.emptySourceError);
+      return;
+    }
+
     setBusy(true);
     setError(null);
-    setResult(null);
-    setAppliedFixCount(0);
+    setResults([]);
+    setPreviewIdx(0);
+
+    const profile = profiles.find((p) => p.id === selectedProfileId) || profiles[0];
+    const itemsToProcess =
+      sourceFiles.length > 0
+        ? sourceFiles.map((f, i) => ({ id: `${f.name}-${i}`, name: f.name, file: f }))
+        : [
+            {
+              id: 'pasted-0',
+              name: t.converter.pastedLabel.replace('{format}', pasteFormat.toUpperCase()),
+              file: null as File | null,
+            },
+          ];
+
+    setBatchProgress({
+      active: true,
+      finished: false,
+      total: itemsToProcess.length,
+      completed: 0,
+      failed: 0,
+      percent: 0,
+      currentLabel: itemsToProcess[0]?.name,
+      items: itemsToProcess.map((it) => ({
+        id: it.id,
+        name: it.name,
+        status: 'pending',
+      })),
+    });
+
+    const converted: BatchConvertedItem[] = [];
+    let completed = 0;
+    let failed = 0;
+    let lastArtifactId: string | undefined;
 
     try {
-      let model: DocModel;
-      let inputSummary = '';
+      for (let i = 0; i < itemsToProcess.length; i++) {
+        const entry = itemsToProcess[i];
+        setBatchProgress((prev) => ({
+          ...prev,
+          currentLabel: entry.name,
+          percent: Math.round(((i + 0.15) / itemsToProcess.length) * 100),
+          items: prev.items.map((it, idx) =>
+            idx === i ? { ...it, status: 'running', error: undefined } : it
+          ),
+        }));
+        await new Promise((r) => window.requestAnimationFrame(() => r(undefined)));
 
-      if (sourceFile) {
-        model = await parseFileToDocModel(sourceFile);
-        inputSummary = sourceFile.name;
-        await saveLibraryFile({
-          root: 'input',
-          folder: t.converter.folderName,
-          name: sourceFile.name,
-          mime: sourceFile.type || 'application/octet-stream',
-          size: sourceFile.size,
-          format: detectFormatFromFilename(sourceFile.name),
-          blob: sourceFile,
+        try {
+          let model: DocModel;
+          if (entry.file) {
+            model = await parseFileToDocModel(entry.file);
+            await saveLibraryFile({
+              root: 'input',
+              folder: t.converter.folderName,
+              name: entry.file.name,
+              mime: entry.file.type || 'application/octet-stream',
+              size: entry.file.size,
+              format: detectFormatFromFilename(entry.file.name),
+              blob: entry.file,
+            });
+          } else {
+            model = parseTextToDocModel(pasteText, pasteFormat, 'tai-lieu-chuyen-doi');
+          }
+
+          let fixCount = 0;
+          if (applyVnProfile && profile) {
+            const fixed = autoFixDocModel(model, profile);
+            model = fixed.model;
+            fixCount = fixed.applied.length;
+          }
+
+          const rendered = await renderDocModel(
+            model,
+            targetFormat,
+            applyVnProfile ? profile : undefined
+          );
+
+          const artifact = await saveLibraryFile({
+            root: 'output',
+            folder: t.converter.folderName,
+            name: rendered.filename,
+            mime: rendered.mime,
+            size: rendered.blob.size,
+            format: targetFormat,
+            blob: rendered.blob,
+          });
+          lastArtifactId = artifact.id;
+
+          converted.push({
+            result: rendered,
+            blocksCount: model.body.length,
+            appliedFixCount: fixCount,
+          });
+          completed++;
+
+          setBatchProgress((prev) => ({
+            ...prev,
+            completed,
+            percent: Math.round(((i + 1) / itemsToProcess.length) * 100),
+            items: prev.items.map((it, idx) =>
+              idx === i
+                ? {
+                    ...it,
+                    status: 'done',
+                    detail: `${rendered.filename} · ${(rendered.blob.size / 1024).toFixed(1)} KB`,
+                  }
+                : it
+            ),
+          }));
+        } catch (itemErr) {
+          failed++;
+          const msg = itemErr instanceof Error ? itemErr.message : t.converter.convertError;
+          setBatchProgress((prev) => ({
+            ...prev,
+            failed,
+            percent: Math.round(((i + 1) / itemsToProcess.length) * 100),
+            items: prev.items.map((it, idx) =>
+              idx === i ? { ...it, status: 'error', error: msg } : it
+            ),
+          }));
+        }
+        await new Promise((r) => window.requestAnimationFrame(() => r(undefined)));
+      }
+
+      setResults(converted);
+      setBatchProgress((prev) => ({
+        ...prev,
+        active: false,
+        finished: true,
+        completed,
+        failed,
+        percent: 100,
+        currentLabel: undefined,
+      }));
+
+      if (converted.length > 0) {
+        const inputSummary =
+          itemsToProcess.length === 1
+            ? itemsToProcess[0].name
+            : `${itemsToProcess.length} ${t.image.files}`;
+        const outputSummary =
+          converted.length === 1
+            ? converted[0].result.filename
+            : `${converted.length} ${t.image.files} (${targetFormat.toUpperCase()})`;
+
+        await saveJob({
+          id: `job-conv-${Date.now()}`,
+          opId: 'doc.convert',
+          label: t.converter.jobLabel.replace('{format}', FORMAT_META[targetFormat].label),
+          runtime: 'browser',
+          status: 'completed',
+          progress: 100,
+          inputSummary,
+          outputSummary,
+          artifactFileId: lastArtifactId,
+          createdAt: new Date().toISOString(),
+          finishedAt: new Date().toISOString(),
         });
-      } else if (pasteText.trim()) {
-        model = parseTextToDocModel(pasteText, pasteFormat, 'tai-lieu-chuyen-doi');
-        inputSummary = t.converter.pastedLabel.replace('{format}', pasteFormat.toUpperCase());
-      } else {
-        throw new Error(t.converter.emptySourceError);
+        await onDataChanged();
+
+        await dispatchSmartNotification({
+          title: t.converter.notifTitle,
+          body: t.converter.notifBody
+            .replace('{input}', inputSummary)
+            .replace('{output}', outputSummary),
+          category: 'job',
+          targetView: 'library',
+        });
+      } else if (failed > 0) {
+        setError(t.converter.convertError);
       }
-
-      const profile = profiles.find((p) => p.id === selectedProfileId) || profiles[0];
-      if (applyVnProfile && profile) {
-        const fixed = autoFixDocModel(model, profile);
-        model = fixed.model;
-        setAppliedFixCount(fixed.applied.length);
-      }
-
-      setParsedModel(model);
-      const rendered = await renderDocModel(model, targetFormat, applyVnProfile ? profile : undefined);
-      setResult(rendered);
-
-      const artifact = await saveLibraryFile({
-        root: 'output',
-        folder: t.converter.folderName,
-        name: rendered.filename,
-        mime: rendered.mime,
-        size: rendered.blob.size,
-        format: targetFormat,
-        blob: rendered.blob,
-      });
-
-      await saveJob({
-        id: `job-conv-${Date.now()}`,
-        opId: 'doc.convert',
-        label: t.converter.jobLabel.replace('{format}', FORMAT_META[targetFormat].label),
-        runtime: 'browser',
-        status: 'completed',
-        progress: 100,
-        inputSummary,
-        outputSummary: rendered.filename,
-        artifactFileId: artifact.id,
-        createdAt: new Date().toISOString(),
-        finishedAt: new Date().toISOString(),
-      });
-      await onDataChanged();
-
-      await dispatchSmartNotification({
-        title: t.converter.notifTitle,
-        body: t.converter.notifBody
-          .replace('{input}', inputSummary)
-          .replace('{output}', rendered.filename),
-        category: 'job',
-        targetView: 'library',
-      });
     } catch (err) {
       setError(err instanceof Error ? err.message : t.converter.convertError);
     } finally {
@@ -129,15 +334,7 @@ export function ConverterStudioView({ profiles, onDataChanged }: ConverterStudio
     }
   };
 
-  const handleDownload = () => {
-    if (!result) return;
-    const url = URL.createObjectURL(result.blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = result.filename;
-    a.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 3000);
-  };
+  const activePreview = results[previewIdx]?.result;
 
   return (
     <div className="space-y-6">
@@ -151,28 +348,119 @@ export function ConverterStudioView({ profiles, onDataChanged }: ConverterStudio
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Source Input (7 cols) */}
         <div className="lg:col-span-7 glass-surface rounded-2xl p-5 space-y-4">
-          <label className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-100/60 dark:bg-slate-950/50 p-7 text-center cursor-pointer hover:border-blue-500 transition-colors">
+          <label
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDragOver(true);
+            }}
+            onDragLeave={() => setIsDragOver(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setIsDragOver(false);
+              const dropped = Array.from(e.dataTransfer.files || []).filter((f) =>
+                /\.(docx|xlsx|csv|md|markdown|html?|json|xml|txt)$/i.test(f.name)
+              );
+              if (dropped.length > 0) {
+                setSourceFiles((prev) => [...prev, ...dropped]);
+                setBatchProgress(EMPTY_PROGRESS);
+              }
+            }}
+            className={`flex flex-col items-center justify-center rounded-xl border border-dashed p-7 text-center cursor-pointer transition-colors ${
+              isDragOver
+                ? 'border-blue-500 bg-blue-50/70 dark:bg-blue-950/40 ring-2 ring-blue-500/20'
+                : 'border-slate-300 dark:border-slate-700 bg-slate-100/60 dark:bg-slate-950/50 hover:border-blue-500'
+            }`}
+          >
             <Upload className="h-7 w-7 text-blue-600 dark:text-blue-400 mb-2" />
             <span className="text-sm font-medium text-slate-900 dark:text-slate-100">
-              {sourceFile ? sourceFile.name : t.converter.pickFile}
+              {isDragOver
+                ? t.pdf.dropHintActive
+                : sourceFiles.length > 0
+                ? t.converter.selectedFilesCount.replace('{count}', String(sourceFiles.length))
+                : t.converter.pickFile}
             </span>
             <span className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              {sourceFile
-                ? `${(sourceFile.size / 1024).toFixed(1)} KB · ${detectFormatFromFilename(sourceFile.name).toUpperCase()}`
-                : t.converter.localSafe}
+              {t.converter.localSafe}
             </span>
             <input
               type="file"
               accept=".docx,.xlsx,.csv,.md,.markdown,.html,.htm,.json,.xml,.txt"
+              multiple
               className="sr-only"
               onChange={(e) => {
-                const f = e.target.files?.[0] || null;
-                setSourceFile(f);
+                const picked = Array.from(e.target.files || []);
+                if (picked.length > 0) {
+                  setSourceFiles((prev) => [...prev, ...picked]);
+                  setBatchProgress(EMPTY_PROGRESS);
+                }
+                e.target.value = '';
               }}
             />
           </label>
+
+          {sourceFiles.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                <span className="font-mono-tabular">
+                  {t.converter.selectedFilesCount.replace('{count}', String(sourceFiles.length))}
+                </span>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setSourceFiles([]);
+                    setResults([]);
+                    setBatchProgress(EMPTY_PROGRESS);
+                  }}
+                  className="btn-glass-ghost h-7 px-2 text-red-600 dark:text-red-400 disabled:opacity-40"
+                >
+                  {t.converter.clearFiles}
+                </button>
+              </div>
+              <div className="divide-y divide-slate-200/60 dark:divide-slate-800/70 rounded-xl border border-slate-200/80 dark:border-slate-800/80 max-h-48 overflow-y-auto bg-white/50 dark:bg-slate-950/40">
+                {sourceFiles.map((f, idx) => (
+                  <div
+                    key={`${f.name}-${idx}`}
+                    className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-slate-800 dark:text-slate-200">
+                        <span className="font-mono-tabular text-slate-400 mr-1">{idx + 1}.</span>
+                        {f.name}
+                      </p>
+                      <p className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                        {(f.size / 1024).toFixed(1)} KB · {detectFormatFromFilename(f.name).toUpperCase()}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setSourceFiles((prev) => prev.filter((_, i) => i !== idx))}
+                      className="rounded-md p-1 text-slate-400 hover:text-red-600 dark:hover:text-red-400 disabled:opacity-30"
+                      aria-label={t.common.delete}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <BatchProgressPanel
+            state={batchProgress}
+            labels={{
+              title: t.pdf.batchQueueTitle,
+              running: t.pdf.batchRunning,
+              completed: t.pdf.batchCompleted,
+              failed: t.pdf.batchFailed,
+              itemPending: t.pdf.batchItemPending,
+              itemRunning: t.pdf.batchItemProcessing,
+              itemDone: t.pdf.batchItemDone,
+              itemError: t.pdf.batchItemError,
+            }}
+          />
 
           <div className="space-y-2">
             <div className="flex items-center justify-between">
@@ -193,12 +481,12 @@ export function ConverterStudioView({ profiles, onDataChanged }: ConverterStudio
               </AppSelect>
             </div>
             <TextArea
-              rows={7}
+              rows={6}
               maxLength={50000}
               value={pasteText}
               onChange={(e) => {
                 setPasteText(e.target.value);
-                if (e.target.value.trim()) setSourceFile(null);
+                if (e.target.value.trim()) setSourceFiles([]);
               }}
               placeholder={t.converter.pastePlaceholder}
               className="font-mono-tabular"
@@ -206,7 +494,6 @@ export function ConverterStudioView({ profiles, onDataChanged }: ConverterStudio
           </div>
         </div>
 
-        {/* Target Options & Execution (5 cols) */}
         <div className="lg:col-span-5 glass-surface rounded-2xl p-5 space-y-5">
           <div className="space-y-2">
             <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
@@ -271,54 +558,187 @@ export function ConverterStudioView({ profiles, onDataChanged }: ConverterStudio
             <span>
               {busy
                 ? t.converter.converting
-                : `${t.converter.convertTo} ${targetFormat.toUpperCase()}`}
+                : `${t.converter.convertTo} ${targetFormat.toUpperCase()}${
+                    sourceFiles.length > 1 ? ` (${sourceFiles.length})` : ''
+                  }`}
             </span>
           </button>
 
-          {result && (
+          {results.length > 0 && (
             <div className="rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/30 p-4 space-y-3">
-              <div className="flex items-start gap-2.5">
-                <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-                <div className="min-w-0 flex-1 text-xs">
-                  <p className="font-semibold text-slate-900 dark:text-slate-100 truncate">
-                    {result.filename}
-                  </p>
-                  <p className="text-slate-600 dark:text-slate-400 font-mono-tabular mt-0.5">
-                    {(result.blob.size / 1024).toFixed(1)} KB · {parsedModel?.body.length || 0}{' '}
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span className="font-medium text-slate-900 dark:text-slate-100 truncate">
+                    {results.length === 1
+                      ? results[0].result.filename
+                      : t.converter.batchDoneSummary
+                          .replace('{ok}', String(results.length))
+                          .replace('{total}', String(batchProgress.total || results.length))}
+                  </span>
+                </div>
+                {results.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={handleDownloadAllZip}
+                    className="btn-glass-primary h-7 px-2.5 shrink-0"
+                  >
+                    <Archive className="h-3.5 w-3.5" />
+                    <span>{t.converter.downloadAllZip}</span>
+                  </button>
+                )}
+              </div>
+
+              {results.length === 1 ? (
+                <>
+                  <p className="text-slate-600 dark:text-slate-400 font-mono-tabular text-xs">
+                    {(results[0].result.blob.size / 1024).toFixed(1)} KB · {results[0].blocksCount}{' '}
                     {t.converter.blocks}
-                    {appliedFixCount > 0
-                      ? t.converter.appliedFixesSuffix.replace('{count}', String(appliedFixCount))
+                    {results[0].appliedFixCount > 0
+                      ? t.converter.appliedFixesSuffix.replace(
+                          '{count}',
+                          String(results[0].appliedFixCount)
+                        )
                       : ''}
                   </p>
+                  <button
+                    type="button"
+                    onClick={() => downloadBlob(results[0].result.blob, results[0].result.filename)}
+                    className="btn-glass h-8 px-3 w-full"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>{t.converter.downloadResult}</span>
+                  </button>
+                </>
+              ) : (
+                <div className="max-h-44 overflow-y-auto space-y-1.5">
+                  {results.map((item, idx) => (
+                    <div
+                      key={`${item.result.filename}-${idx}`}
+                      className="flex items-center justify-between gap-2 rounded-md bg-white/75 dark:bg-slate-900/70 px-2.5 py-1.5 text-xs"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setPreviewIdx(idx)}
+                        className="min-w-0 text-left flex-1"
+                      >
+                        <p className="truncate font-medium text-slate-800 dark:text-slate-200">
+                          {item.result.filename}
+                        </p>
+                        <p className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400">
+                          {(item.result.blob.size / 1024).toFixed(1)} KB · {item.blocksCount}{' '}
+                          {t.converter.blocks}
+                        </p>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => downloadBlob(item.result.blob, item.result.filename)}
+                        className="btn-glass h-7 px-2 shrink-0"
+                        aria-label={t.common.download}
+                      >
+                        <Download className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))}
                 </div>
-              </div>
-              <button
-                type="button"
-                onClick={handleDownload}
-                className="btn-glass h-8 px-3 w-full"
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span>{t.converter.downloadResult}</span>
-              </button>
+              )}
             </div>
           )}
         </div>
       </div>
 
-      {/* Text preview when target is text-based */}
-      {result?.previewText && (
+      {activePreview?.previewText && (
         <div className="glass-surface rounded-2xl overflow-hidden">
-          <div className="flex items-center gap-2 border-b border-slate-200/80 dark:border-slate-800/80 px-4 py-3 text-xs font-semibold text-slate-800 dark:text-slate-200">
+          <div className="flex items-center gap-2 border-b border-slate-200/80 dark:border-slate-800/80 px-4 py-3 text-xs font-medium text-slate-800 dark:text-slate-200">
             <FileCode2 className="h-4 w-4 text-blue-600 dark:text-blue-400" />
             <span>
-              {t.converter.previewResult} ({result.filename})
+              {t.converter.previewResult} ({activePreview.filename})
             </span>
           </div>
           <pre className="max-h-80 overflow-auto p-4 text-xs font-mono text-slate-800 dark:text-slate-200 whitespace-pre-wrap">
-            {result.previewText}
+            {activePreview.previewText}
           </pre>
         </div>
       )}
+
+      {/* AI Prompt & Preset Pre/Post-Processing Workbench */}
+      <AiPromptPanel
+        scope="convert"
+        aiProviders={aiProviders}
+        defaultProviderId={selectedProviderId}
+        defaultModel={selectedModel}
+        isOnline={isOnline}
+        onDataChanged={onDataChanged}
+        collapsible
+        defaultCollapsed={false}
+        title={
+          isEn
+            ? 'AI Document Processing & Restructuring (Prompt & Presets)'
+            : 'Xử lý & Chuẩn hóa Tài liệu với AI (Prompt & Presets)'
+        }
+        subtitle={
+          isEn
+            ? 'Run a prompt or preset on your uploaded file(s) or pasted text, then load the AI output directly into the converter to export DOCX/PDF/HTML/Markdown/JSON.'
+            : 'Chạy prompt hoặc preset trực tiếp trên tệp đã chọn hoặc nội dung dán, sau đó nạp kết quả AI vào khung chuyển đổi để xuất sang DOCX/PDF/HTML/Markdown/JSON.'
+        }
+        quickPrompts={[
+          {
+            label: isEn ? 'Clean & structure Markdown' : 'Cấu trúc lại Markdown',
+            prompt: isEn
+              ? 'Clean up formatting and restructure this document into well-organized Markdown with clear headings and tables.'
+              : 'Làm sạch định dạng và tổ chức lại nội dung tài liệu thành Markdown chuẩn có đề mục và bảng biểu rõ ràng.',
+            outputFormat: 'markdown',
+          },
+          {
+            label: isEn ? 'Extract structured JSON' : 'Trích xuất bảng dữ liệu JSON',
+            prompt: isEn
+              ? 'Extract all structured records, tables, and key metadata from this document into valid JSON.'
+              : 'Trích xuất toàn bộ bảng dữ liệu, danh mục và thông tin chính của tài liệu thành JSON cấu trúc chuẩn.',
+            outputFormat: 'json',
+          },
+          {
+            label: isEn ? 'Convert to CSV table' : 'Trích xuất bảng CSV',
+            prompt: isEn
+              ? 'Extract tabular data from this document into a clean CSV with header row.'
+              : 'Trích xuất toàn bộ dữ liệu dạng bảng trong tài liệu thành định dạng CSV có dòng tiêu đề.',
+            outputFormat: 'csv',
+          },
+          {
+            label: isEn ? 'Translate before export' : 'Dịch Việt ↔ Anh trước khi xuất',
+            prompt: isEn
+              ? 'Translate this document between Vietnamese and English while preserving headings, lists, and tables.'
+              : 'Dịch nội dung tài liệu giữa tiếng Việt và tiếng Anh, giữ nguyên tiêu đề, danh sách và bảng biểu.',
+            outputFormat: 'markdown',
+          },
+        ]}
+        getPayload={async () => {
+          if (sourceFiles.length > 0) {
+            const chunks: string[] = [];
+            for (const file of sourceFiles.slice(0, 3)) {
+              const model = await parseFileToDocModel(file);
+              chunks.push(`=== ${file.name} ===\n${docModelToPlainText(model)}`);
+            }
+            return {
+              text: chunks.join('\n\n'),
+              inputSummary: sourceFiles.map((f) => f.name).join(', '),
+            };
+          }
+          return {
+            text: pasteText || activePreview?.previewText || '',
+            inputSummary: `Converter (${pasteFormat.toUpperCase()})`,
+          };
+        }}
+        onApplyResult={(res) => {
+          setSourceFiles([]);
+          setPasteText(res.outputText);
+          if (res.format === 'json') setPasteFormat('json');
+          else if (res.format === 'csv') setPasteFormat('csv');
+          else if (res.format === 'html') setPasteFormat('html');
+          else if (res.format === 'markdown') setPasteFormat('md');
+          else setPasteFormat('txt');
+        }}
+        applyLabel={isEn ? 'Load into Converter Input' : 'Nạp vào khung Chuyển đổi'}
+      />
     </div>
   );
 }

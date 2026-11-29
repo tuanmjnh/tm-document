@@ -15,6 +15,7 @@ import {
   AlertCircle,
   BookOpen,
   Settings2,
+  Wrench,
 } from 'lucide-react';
 import { OPERATIONS, type OperationDef } from '@/shared/engine/registry';
 import type { JobRecord, StoredDoc } from '@/lib/cache/offline-db';
@@ -64,6 +65,7 @@ export function DashboardView({
     document: t.dashboard.groupDoc,
     pdf: t.dashboard.groupPdf,
     image: t.dashboard.groupImage,
+    utilities: t.nav.utilities,
     ai: t.dashboard.groupAi,
   };
 
@@ -79,7 +81,9 @@ export function DashboardView({
       if (!q) return true;
       return (
         op.label.toLowerCase().includes(q) ||
+        op.labelEn.toLowerCase().includes(q) ||
         op.description.toLowerCase().includes(q) ||
+        op.descriptionEn.toLowerCase().includes(q) ||
         op.inputs.some((f) => f.includes(q)) ||
         op.outputs.some((f) => f.includes(q))
       );
@@ -94,6 +98,8 @@ export function DashboardView({
         return Scissors;
       case 'image':
         return ImageIcon;
+      case 'utilities':
+        return Wrench;
       case 'ai':
         return Sparkles;
     }
@@ -269,7 +275,7 @@ export function DashboardView({
         </div>
 
         <div className="flex items-center gap-1 overflow-x-auto rounded-lg bg-slate-200/70 dark:bg-slate-800/70 p-0.5 w-full sm:w-fit">
-          {(['all', 'document', 'pdf', 'image', 'ai'] as const).map((g) => (
+          {(['all', 'document', 'pdf', 'image', 'utilities', 'ai'] as const).map((g) => (
             <button
               key={g}
               type="button"
@@ -305,26 +311,33 @@ export function DashboardView({
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
             {filteredOps.map((op) => {
               const Icon = getGroupIcon(op.group);
+              const title = locale === 'en' ? op.labelEn : op.label;
+              const desc = locale === 'en' ? op.descriptionEn : op.description;
+              const runtime = locale === 'en' ? op.runtimeLabelEn : op.runtimeLabel;
               return (
                 <button
                   key={op.id}
                   type="button"
-                  onClick={() => onNavigate(op.viewTarget, { subTab: op.id })}
+                  onClick={() =>
+                    onNavigate(op.viewTarget, {
+                      subTab: op.id.startsWith('util.') ? op.id.slice(5) : op.id,
+                    })
+                  }
                   className="glass-surface group flex flex-col justify-between rounded-lg p-3.5 text-left hover:border-blue-400/70 dark:hover:border-blue-500/70 transition-colors"
                 >
                   <div className="space-y-1.5">
                     <div className="flex items-start justify-between gap-2.5">
                       <h3 className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
-                        {op.label}
+                        {title}
                       </h3>
                       <Icon className="h-3.5 w-3.5 text-slate-400 group-hover:text-blue-600 dark:group-hover:text-blue-400 shrink-0 mt-0.5 transition-colors" />
                     </div>
                     <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                      {op.description}
+                      {desc}
                     </p>
                   </div>
                   <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-200/60 dark:border-white/[0.06] pt-2.5 text-[11px] text-slate-500 dark:text-slate-400">
-                    <span className="truncate">{op.runtimeLabel}</span>
+                    <span className="truncate">{runtime}</span>
                     <span className="font-mono-tabular uppercase shrink-0">
                       {op.inputs.slice(0, 3).join('/')} → {op.outputs.slice(0, 2).join('/')}
                     </span>

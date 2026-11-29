@@ -12,6 +12,8 @@ import {
   AlertTriangle,
   RotateCcw,
   CheckCircle2,
+  Sparkles,
+  Trash2,
 } from 'lucide-react';
 import {
   convertImageFile,
@@ -21,36 +23,126 @@ import {
   removeBackgroundChroma,
   type RasterTarget,
 } from '@/shared/image/image-tools';
+import type { UserAiProvider } from '@/shared/providers/catalog';
 import { saveJob, saveLibraryFile } from '@/lib/cache/offline-db';
+import { fileToAiImageInput, type AiImageInput } from '@/lib/ai/execute-ai-prompt';
 import { dispatchSmartNotification } from '@/lib/pwa/notifications';
 import { useI18n } from '@/lib/i18n/I18nProvider';
+import { usePageOptions } from '@/lib/storage/page-options';
+import { TextInput } from '@/components/ui/FormControls';
+import { AiPromptPanel } from '@/components/ai/AiPromptPanel';
+import {
+  BatchProgressPanel,
+  type BatchProgressState,
+} from '@/components/ui/BatchProgressPanel';
 
-type ImageTab = 'convert' | 'remove-bg' | 'inpaint';
+type ImageTab = 'convert' | 'remove-bg' | 'inpaint' | 'ai-vision';
+
+interface ImagePageOptions extends Record<string, unknown> {
+  tab: ImageTab;
+  target: RasterTarget;
+  quality: number;
+  maxWidth: string;
+  keyHex: string;
+  tolerance: number;
+  feather: number;
+  brushSize: number;
+}
+
+const VALID_IMAGE_TABS: ImageTab[] = ['convert', 'remove-bg', 'inpaint', 'ai-vision'];
+const VALID_RASTER_TARGETS: RasterTarget[] = ['png', 'jpeg', 'webp', 'avif', 'ico'];
+
+const DEFAULT_IMAGE_OPTIONS: ImagePageOptions = {
+  tab: 'convert',
+  target: 'webp',
+  quality: 90,
+  maxWidth: '',
+  keyHex: '#FFFFFF',
+  tolerance: 28,
+  feather: 12,
+  brushSize: 24,
+};
+
+function validateImageOptions(raw: Record<string, unknown>): Partial<ImagePageOptions> {
+  const out: Partial<ImagePageOptions> = {};
+  if (typeof raw.tab === 'string' && VALID_IMAGE_TABS.includes(raw.tab as ImageTab)) {
+    out.tab = raw.tab as ImageTab;
+  }
+  if (typeof raw.target === 'string' && VALID_RASTER_TARGETS.includes(raw.target as RasterTarget)) {
+    out.target = raw.target as RasterTarget;
+  }
+  if (typeof raw.quality === 'number' && raw.quality >= 10 && raw.quality <= 100) {
+    out.quality = Math.round(raw.quality);
+  }
+  if (typeof raw.maxWidth === 'string') out.maxWidth = raw.maxWidth.slice(0, 10);
+  if (typeof raw.keyHex === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.keyHex)) {
+    out.keyHex = raw.keyHex;
+  }
+  if (typeof raw.tolerance === 'number' && raw.tolerance >= 0 && raw.tolerance <= 255) {
+    out.tolerance = Math.round(raw.tolerance);
+  }
+  if (typeof raw.feather === 'number' && raw.feather >= 0 && raw.feather <= 100) {
+    out.feather = Math.round(raw.feather);
+  }
+  if (typeof raw.brushSize === 'number' && raw.brushSize >= 4 && raw.brushSize <= 120) {
+    out.brushSize = Math.round(raw.brushSize);
+  }
+  return out;
+}
 
 interface ImageStudioViewProps {
+  aiProviders?: UserAiProvider[];
+  selectedProviderId?: string;
+  selectedModel?: string;
+  isOnline?: boolean;
   onDataChanged: () => Promise<void>;
 }
 
-export function ImageStudioView({ onDataChanged }: ImageStudioViewProps) {
-  const { t } = useI18n();
-  const [tab, setTab] = useState<ImageTab>('convert');
+export function ImageStudioView({
+  aiProviders = [],
+  selectedProviderId,
+  selectedModel,
+  isOnline = true,
+  onDataChanged,
+}: ImageStudioViewProps) {
+  const { t, locale } = useI18n();
+  const isEn = locale === 'en';
+  const { options: imgOpts, setOption: setImgOpt } = usePageOptions<ImagePageOptions>(
+    'image',
+    DEFAULT_IMAGE_OPTIONS,
+    validateImageOptions
+  );
+  const { tab, target, quality, maxWidth, keyHex, tolerance, feather, brushSize } = imgOpts;
+  const setTab = (next: ImageTab) => setImgOpt('tab', next);
+  const setTarget = (next: RasterTarget) => setImgOpt('target', next);
+  const setQuality = (next: number) => setImgOpt('quality', next);
+  const setMaxWidth = (next: string) => setImgOpt('maxWidth', next);
+  const setKeyHex = (next: string) => setImgOpt('keyHex', next);
+  const setTolerance = (next: number) => setImgOpt('tolerance', next);
+  const setFeather = (next: number) => setImgOpt('feather', next);
+  const setBrushSize = (next: number) => setImgOpt('brushSize', next);
+
+  const [visionFiles, setVisionFiles] = useState<File[]>([]);
   const [encoders, setEncoders] = useState({ png: true, jpeg: true, webp: true, avif: false });
 
   // Batch Convert state
   const [batchFiles, setBatchFiles] = useState<File[]>([]);
-  const [target, setTarget] = useState<RasterTarget>('webp');
-  const [quality, setQuality] = useState(90);
-  const [maxWidth, setMaxWidth] = useState<string>('');
+  const [isDragOver, setIsDragOver] = useState(false);
   const [batchBusy, setBatchBusy] = useState(false);
   const [batchOutputs, setBatchOutputs] = useState<Array<{ filename: string; blob: Blob }>>([]);
+  const [batchProgress, setBatchProgress] = useState<BatchProgressState>({
+    active: false,
+    finished: false,
+    total: 0,
+    completed: 0,
+    failed: 0,
+    percent: 0,
+    items: [],
+  });
 
   // Canvas Studio state (shared by Remove BG & Inpaint)
   const [studioFile, setStudioFile] = useState<File | null>(null);
   const [studioImgEl, setStudioImgEl] = useState<HTMLImageElement | null>(null);
-  const [keyHex, setKeyHex] = useState('#FFFFFF');
-  const [tolerance, setTolerance] = useState(28);
-  const [feather, setFeather] = useState(12);
-  const [brushSize, setBrushSize] = useState(24);
   const [isDrawing, setIsDrawing] = useState(false);
   const [processedDataUrl, setProcessedDataUrl] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -110,47 +202,114 @@ export function ImageStudioView({ onDataChanged }: ImageStudioViewProps) {
     if (batchFiles.length === 0) return;
     setBatchBusy(true);
     setBatchOutputs([]);
+    setBatchProgress({
+      active: true,
+      finished: false,
+      total: batchFiles.length,
+      completed: 0,
+      failed: 0,
+      percent: 0,
+      currentLabel: batchFiles[0]?.name,
+      items: batchFiles.map((f, i) => ({
+        id: `${f.name}-${i}`,
+        name: f.name,
+        status: 'pending',
+      })),
+    });
+
+    const results: Array<{ filename: string; blob: Blob }> = [];
+    let completed = 0;
+    let failed = 0;
+
     try {
-      const results: Array<{ filename: string; blob: Blob }> = [];
       const mw = parseInt(maxWidth, 10) || undefined;
-      for (const f of batchFiles) {
-        const res = await convertImageFile(f, target, {
-          quality: quality / 100,
-          maxWidth: mw,
+      for (let i = 0; i < batchFiles.length; i++) {
+        const f = batchFiles[i];
+        setBatchProgress((prev) => ({
+          ...prev,
+          currentLabel: f.name,
+          percent: Math.round(((i + 0.15) / batchFiles.length) * 100),
+          items: prev.items.map((it, idx) =>
+            idx === i ? { ...it, status: 'running', error: undefined } : it
+          ),
+        }));
+        await new Promise((r) => window.requestAnimationFrame(() => r(undefined)));
+
+        try {
+          const res = await convertImageFile(f, target, {
+            quality: quality / 100,
+            maxWidth: mw,
+          });
+          results.push(res);
+          await saveLibraryFile({
+            root: 'output',
+            folder: t.image.folderName,
+            name: res.filename,
+            mime: res.blob.type,
+            size: res.blob.size,
+            format: target,
+            blob: res.blob,
+          });
+          completed++;
+          setBatchProgress((prev) => ({
+            ...prev,
+            completed,
+            percent: Math.round(((i + 1) / batchFiles.length) * 100),
+            items: prev.items.map((it, idx) =>
+              idx === i
+                ? { ...it, status: 'done', detail: `${res.filename} · ${(res.blob.size / 1024).toFixed(1)} KB` }
+                : it
+            ),
+          }));
+        } catch (err) {
+          failed++;
+          const msg = err instanceof Error ? err.message : t.pdf.processError;
+          setBatchProgress((prev) => ({
+            ...prev,
+            failed,
+            percent: Math.round(((i + 1) / batchFiles.length) * 100),
+            items: prev.items.map((it, idx) =>
+              idx === i ? { ...it, status: 'error', error: msg } : it
+            ),
+          }));
+        }
+        await new Promise((r) => window.requestAnimationFrame(() => r(undefined)));
+      }
+
+      setBatchOutputs(results);
+      setBatchProgress((prev) => ({
+        ...prev,
+        active: false,
+        finished: true,
+        completed,
+        failed,
+        percent: 100,
+        currentLabel: undefined,
+      }));
+
+      if (results.length > 0) {
+        await saveJob({
+          id: `job-img-${Date.now()}`,
+          opId: 'image.convert',
+          label: t.image.convertJobLabel
+            .replace('{count}', String(results.length))
+            .replace('{format}', target.toUpperCase()),
+          runtime: 'browser',
+          status: 'completed',
+          progress: 100,
+          inputSummary: `${batchFiles.length} ${t.image.images}`,
+          outputSummary: results.map((r) => r.filename).slice(0, 2).join(', '),
+          createdAt: new Date().toISOString(),
+          finishedAt: new Date().toISOString(),
         });
-        results.push(res);
-        await saveLibraryFile({
-          root: 'output',
-          folder: t.image.folderName,
-          name: res.filename,
-          mime: res.blob.type,
-          size: res.blob.size,
-          format: target,
-          blob: res.blob,
+        await onDataChanged();
+        await dispatchSmartNotification({
+          title: t.image.convertNotifTitle.replace('{count}', String(results.length)),
+          body: t.image.convertNotifBody.replace('{format}', target.toUpperCase()),
+          category: 'job',
+          targetView: 'image',
         });
       }
-      setBatchOutputs(results);
-      await saveJob({
-        id: `job-img-${Date.now()}`,
-        opId: 'image.convert',
-        label: t.image.convertJobLabel
-          .replace('{count}', String(results.length))
-          .replace('{format}', target.toUpperCase()),
-        runtime: 'browser',
-        status: 'completed',
-        progress: 100,
-        inputSummary: `${batchFiles.length} ${t.image.images}`,
-        outputSummary: results.map((r) => r.filename).slice(0, 2).join(', '),
-        createdAt: new Date().toISOString(),
-        finishedAt: new Date().toISOString(),
-      });
-      await onDataChanged();
-      await dispatchSmartNotification({
-        title: t.image.convertNotifTitle.replace('{count}', String(results.length)),
-        body: t.image.convertNotifBody.replace('{format}', target.toUpperCase()),
-        category: 'job',
-        targetView: 'image',
-      });
     } finally {
       setBatchBusy(false);
     }
@@ -276,12 +435,13 @@ export function ImageStudioView({ onDataChanged }: ImageStudioViewProps) {
       </div>
 
       {/* Mode Tabs */}
-      <div className="flex flex-wrap gap-1 rounded-xl bg-slate-200/70 dark:bg-slate-800/70 p-1 w-fit">
+      <div className="flex flex-wrap gap-1 rounded-lg bg-slate-200/70 dark:bg-slate-800/70 p-1 w-fit">
         {(
           [
             { id: 'convert', label: t.image.tabConvert, icon: ImageIcon },
             { id: 'remove-bg', label: t.image.tabRemoveBg, icon: Scissors },
             { id: 'inpaint', label: t.image.tabInpaint, icon: Eraser },
+            { id: 'ai-vision', label: isEn ? 'AI Vision & OCR' : 'Phân tích & OCR AI', icon: Sparkles },
           ] as const
         ).map((item) => {
           const Icon = item.icon;
@@ -294,7 +454,7 @@ export function ImageStudioView({ onDataChanged }: ImageStudioViewProps) {
                 setProcessedDataUrl(null);
                 setStatusMsg(null);
               }}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-normal transition-colors whitespace-nowrap ${
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-normal transition-colors whitespace-nowrap ${
                 tab === item.id
                   ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -307,13 +467,220 @@ export function ImageStudioView({ onDataChanged }: ImageStudioViewProps) {
         })}
       </div>
 
-      {tab === 'convert' ? (
+      {tab === 'ai-vision' ? (
+        <div className="space-y-4">
+          <div className="glass-surface rounded-2xl p-5 space-y-4">
+            <label
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragOver(true);
+              }}
+              onDragLeave={() => setIsDragOver(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDragOver(false);
+                const dropped = Array.from(e.dataTransfer.files || []).filter(
+                  (f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp)$/i.test(f.name)
+                );
+                if (dropped.length > 0) {
+                  setVisionFiles((prev) => [...prev, ...dropped].slice(0, 6));
+                }
+              }}
+              className={`flex flex-col items-center justify-center rounded-xl border border-dashed p-6 text-center cursor-pointer transition-colors ${
+                isDragOver
+                  ? 'border-blue-500 bg-blue-50/70 dark:bg-blue-950/40 ring-2 ring-blue-500/20'
+                  : 'border-slate-300 dark:border-slate-700 bg-slate-100/60 dark:bg-slate-950/50 hover:border-blue-500'
+              }`}
+            >
+              <Upload className="h-6 w-6 text-blue-600 dark:text-blue-400 mb-2" />
+              <span className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                {isEn
+                  ? 'Drop or select images for AI Vision / OCR (up to 6 images)'
+                  : 'Kéo thả hoặc chọn ảnh để phân tích / OCR bằng AI (tối đa 6 ảnh)'}
+              </span>
+              <span className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                PNG, JPG, WEBP
+              </span>
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                multiple
+                className="sr-only"
+                onChange={(e) => {
+                  const picked = Array.from(e.target.files || []);
+                  if (picked.length > 0) {
+                    setVisionFiles((prev) => [...prev, ...picked].slice(0, 6));
+                  }
+                  e.target.value = '';
+                }}
+              />
+            </label>
+
+            {visionFiles.length > 0 && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                  <span className="font-mono-tabular">
+                    {isEn
+                      ? `${visionFiles.length}/6 image(s) selected`
+                      : `Đã chọn ${visionFiles.length}/6 ảnh`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setVisionFiles([])}
+                    className="btn-glass-ghost h-7 px-2 text-red-600 dark:text-red-400"
+                  >
+                    {t.image.clearList}
+                  </button>
+                </div>
+                <div className="divide-y divide-slate-200/60 dark:divide-slate-800/70 rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-white/50 dark:bg-slate-950/40">
+                  {visionFiles.map((f, idx) => (
+                    <div
+                      key={`${f.name}-${idx}`}
+                      className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                    >
+                      <span className="truncate font-medium text-slate-800 dark:text-slate-200">
+                        <span className="font-mono-tabular text-slate-400 mr-1.5">{idx + 1}.</span>
+                        {f.name} · {(f.size / 1024).toFixed(1)} KB
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setVisionFiles((prev) => prev.filter((_, i) => i !== idx))}
+                        className="rounded-md p-1 text-slate-400 hover:text-red-600 dark:hover:text-red-400"
+                        aria-label={t.common.delete}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <AiPromptPanel
+            scope="image"
+            task="ai-extract"
+            aiProviders={aiProviders}
+            defaultProviderId={selectedProviderId}
+            defaultModel={selectedModel}
+            isOnline={isOnline}
+            onDataChanged={onDataChanged}
+            title={
+              isEn
+                ? 'AI Image Vision, OCR & Data Extraction (Prompt & Presets)'
+                : 'Phân tích Ảnh, OCR & Trích xuất Dữ liệu AI (Prompt & Presets)'
+            }
+            subtitle={
+              isEn
+                ? 'Run OCR, extract invoices/tables to JSON/CSV, translate text in images, or generate descriptions using custom prompts or presets.'
+                : 'Nhận dạng chữ tiếng Việt (OCR), trích xuất hóa đơn/bảng giá ra JSON/CSV, dịch chữ trên ảnh hoặc tạo mô tả SEO bằng Prompt và Preset.'
+            }
+            runLabel={isEn ? 'Analyze with AI' : 'Phân tích ảnh với AI'}
+            quickPrompts={[
+              {
+                label: isEn ? 'Vietnamese OCR' : 'OCR trích xuất chữ',
+                prompt: isEn
+                  ? 'Extract all visible text accurately, preserving layout, tables, and Vietnamese diacritics.'
+                  : 'Trích xuất nguyên văn toàn bộ chữ, số hiệu và bảng biểu có trong ảnh, giữ chính xác dấu tiếng Việt.',
+                outputFormat: 'markdown',
+              },
+              {
+                label: isEn ? 'Invoice / Receipt JSON' : 'Trích xuất hóa đơn / bảng giá JSON',
+                prompt: isEn
+                  ? 'Extract all items, quantities, unit prices, totals, dates, and vendor info into valid JSON.'
+                  : 'Trích xuất thông tin đơn vị, ngày tháng, danh sách hạng mục, đơn giá và tổng tiền sang định dạng JSON chuẩn.',
+                outputFormat: 'json',
+              },
+              {
+                label: isEn ? 'Translate text in image' : 'Dịch chữ trên ảnh (VI ↔ EN)',
+                prompt: isEn
+                  ? 'Read all text in the image and translate it cleanly between Vietnamese and English.'
+                  : 'Đọc toàn bộ nội dung chữ trong ảnh và dịch chuẩn xác giữa tiếng Việt và tiếng Anh.',
+                outputFormat: 'text',
+              },
+              {
+                label: isEn ? 'SEO caption & Alt-Text' : 'Viết mô tả & Alt-Text SEO',
+                prompt: isEn
+                  ? 'Describe this image clearly and provide concise SEO alt-text and caption suggestions.'
+                  : 'Mô tả chi tiết nội dung ảnh và đề xuất 3 dòng Alt-Text / chú thích ngắn gọn chuẩn SEO.',
+                outputFormat: 'markdown',
+              },
+            ]}
+            getPayload={async () => {
+              const targetFiles =
+                visionFiles.length > 0
+                  ? visionFiles
+                  : studioFile
+                  ? [studioFile]
+                  : batchFiles.slice(0, 6);
+              if (targetFiles.length === 0) {
+                throw new Error(
+                  isEn
+                    ? 'Please select at least one image first.'
+                    : 'Vui lòng chọn ít nhất một tệp ảnh để phân tích với AI.'
+                );
+              }
+              const images: AiImageInput[] = [];
+              for (const f of targetFiles.slice(0, 6)) {
+                images.push(await fileToAiImageInput(f, f.name));
+              }
+              return {
+                images,
+                inputSummary: targetFiles.map((f) => f.name).join(', '),
+              };
+            }}
+            onApplyResult={async (res) => {
+              const ext =
+                res.format === 'json'
+                  ? 'json'
+                  : res.format === 'csv'
+                  ? 'csv'
+                  : res.format === 'markdown'
+                  ? 'md'
+                  : 'txt';
+              const blob = new Blob([res.outputText], { type: 'text/plain;charset=utf-8' });
+              await saveLibraryFile({
+                root: 'output',
+                folder: 'AI Vision',
+                name: `image-vision-${Date.now()}.${ext}`,
+                mime: blob.type,
+                size: blob.size,
+                format: ext,
+                blob,
+              });
+              await onDataChanged();
+            }}
+            applyLabel={isEn ? 'Save to Library' : 'Lưu vào Thư viện'}
+          />
+        </div>
+      ) : tab === 'convert' ? (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div className="lg:col-span-7 glass-surface rounded-2xl p-5 space-y-4">
-            <label className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-100/60 dark:bg-slate-950/50 p-7 text-center cursor-pointer hover:border-blue-500 transition-colors">
+            <label
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragOver(true);
+              }}
+              onDragLeave={() => setIsDragOver(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDragOver(false);
+                const dropped = Array.from(e.dataTransfer.files || []).filter(
+                  (f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|svg)$/i.test(f.name)
+                );
+                if (dropped.length > 0) {
+                  setBatchFiles((prev) => [...prev, ...dropped]);
+                }
+              }}
+              className={`flex flex-col items-center justify-center rounded-xl border border-dashed p-7 text-center cursor-pointer transition-colors ${
+                isDragOver
+                  ? 'border-blue-500 bg-blue-50/70 dark:bg-blue-950/40 ring-2 ring-blue-500/20'
+                  : 'border-slate-300 dark:border-slate-700 bg-slate-100/60 dark:bg-slate-950/50 hover:border-blue-500'
+              }`}
+            >
               <Upload className="h-7 w-7 text-blue-600 dark:text-blue-400 mb-2" />
               <span className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                {t.image.pickImages}
+                {isDragOver ? t.pdf.dropHintActive : t.image.pickImages}
               </span>
               <span className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                 {t.image.svgNote}
@@ -339,11 +706,21 @@ export function ImageStudioView({ onDataChanged }: ImageStudioViewProps) {
                   </span>
                   <button
                     type="button"
+                    disabled={batchBusy}
                     onClick={() => {
                       setBatchFiles([]);
                       setBatchOutputs([]);
+                      setBatchProgress({
+                        active: false,
+                        finished: false,
+                        total: 0,
+                        completed: 0,
+                        failed: 0,
+                        percent: 0,
+                        items: [],
+                      });
                     }}
-                    className="text-red-600 dark:text-red-400 hover:underline"
+                    className="btn-glass-ghost h-7 px-2 text-red-600 dark:text-red-400 disabled:opacity-40"
                   >
                     {t.image.clearList}
                   </button>
@@ -365,6 +742,20 @@ export function ImageStudioView({ onDataChanged }: ImageStudioViewProps) {
                 </div>
               </div>
             )}
+
+            <BatchProgressPanel
+              state={batchProgress}
+              labels={{
+                title: t.pdf.batchQueueTitle,
+                running: t.pdf.batchRunning,
+                completed: t.pdf.batchCompleted,
+                failed: t.pdf.batchFailed,
+                itemPending: t.pdf.batchItemPending,
+                itemRunning: t.pdf.batchItemProcessing,
+                itemDone: t.pdf.batchItemDone,
+                itemError: t.pdf.batchItemError,
+              }}
+            />
           </div>
 
           <div className="lg:col-span-5 glass-surface rounded-2xl p-5 space-y-4">
@@ -405,18 +796,15 @@ export function ImageStudioView({ onDataChanged }: ImageStudioViewProps) {
               </div>
             )}
 
-            <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                {t.image.maxWidth}
-              </label>
-              <input
-                type="number"
-                value={maxWidth}
-                onChange={(e) => setMaxWidth(e.target.value)}
-                placeholder="1024"
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-950/80 px-3 py-2 text-sm font-mono-tabular text-slate-900 dark:text-slate-100"
-              />
-            </div>
+            <TextInput
+              label={t.image.maxWidth}
+              type="number"
+              showCount={false}
+              value={maxWidth}
+              onChange={(e) => setMaxWidth(e.target.value)}
+              placeholder="1024"
+              className="font-mono-tabular"
+            />
 
             <button
               type="button"
@@ -647,7 +1035,7 @@ export function ImageStudioView({ onDataChanged }: ImageStudioViewProps) {
                             .clearRect(0, 0, maskCanvasRef.current.width, maskCanvasRef.current.height);
                         }
                       }}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-md border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-normal text-slate-700 dark:text-slate-200"
+                      className="btn-glass h-8 px-3 disabled:opacity-50"
                     >
                       <RotateCcw className="h-3.5 w-3.5" />
                       <span>{t.image.repaint}</span>

@@ -1,7 +1,8 @@
 import Link from 'next/link';
-import { ArrowLeft, BookOpen, FileCheck2, ShieldCheck } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import pkg from '@/package.json';
 import type { MarkdownDoc } from '@/lib/docs/markdown-loader';
+import { DocsHeaderNav, DocsTocHeading } from '@/components/docs/DocsHeaderNav';
 
 interface MarkdownArticlePageProps {
   doc: MarkdownDoc;
@@ -36,20 +37,7 @@ export function MarkdownArticlePage({
           </span>
         </div>
 
-        <nav className="flex items-center gap-1.5 shrink-0">
-          <Link href="/guide" className="btn-glass-ghost h-7 px-2.5 text-xs">
-            <BookOpen className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Hướng dẫn</span>
-          </Link>
-          <Link href="/privacy" className="btn-glass-ghost h-7 px-2.5 text-xs">
-            <ShieldCheck className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Bảo mật</span>
-          </Link>
-          <Link href="/terms" className="btn-glass-ghost h-7 px-2.5 text-xs">
-            <FileCheck2 className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Điều khoản</span>
-          </Link>
-        </nav>
+        <DocsHeaderNav />
       </header>
 
       <main className="flex-1 mx-auto w-full max-w-[1400px] px-4 py-5 sm:px-6 lg:px-8">
@@ -62,9 +50,7 @@ export function MarkdownArticlePage({
         >
           {sidebarItems && sidebarItems.length > 0 && (
             <aside className="lg:col-span-3 glass-surface rounded-lg p-3 space-y-1 lg:sticky lg:top-16">
-              <p className="px-2 pb-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-400">
-                Mục lục hướng dẫn
-              </p>
+              <DocsTocHeading />
               {sidebarItems.map((item) => {
                 const active = item.slug === activeSlug;
                 return (

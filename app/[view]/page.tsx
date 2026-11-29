@@ -8,6 +8,7 @@ const ROUTE_VIEWS: ViewId[] = [
   'convert',
   'pdf',
   'image',
+  'utilities',
   'library',
   'profiles',
   'ai',

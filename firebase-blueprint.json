@@ -1,0 +1,18 @@
+{
+  "entities": {
+    "HealthProbe": {
+      "title": "HealthProbe",
+      "description": "Locked-down placeholder entity; primary account and backup persistence is handled in MongoDB via @tuanmjnh/tm-mongo.",
+      "type": "object",
+      "properties": {
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp"
+        }
+      },
+      "required": ["updatedAt"]
+    }
+  },
+  "firestore": {}
+}

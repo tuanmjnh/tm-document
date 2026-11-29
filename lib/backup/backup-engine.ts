@@ -1,0 +1,560 @@
+'use client';
+
+import {
+  addNotificationRecord,
+  bulkSaveAiPresets,
+  clearJobs,
+  clearNotifications,
+  deleteDoc,
+  deleteProfile,
+  getKvValue,
+  invalidateMemoryCache,
+  listAiPresets,
+  listAiProviders,
+  listDocs,
+  listJobs,
+  listNotifications,
+  listProfiles,
+  listStorageProviders,
+  saveAiProvider,
+  saveDoc,
+  saveJob,
+  saveProfile,
+  saveStorageProvider,
+  setKvValue,
+  type AppNotification,
+  type JobRecord,
+  type NotificationSettings,
+  type StoredDoc,
+} from '@/lib/cache/offline-db';
+import { PAGE_OPTIONS_PREFIX } from '@/lib/storage/page-options';
+import { hydrateSessionSecrets } from '@/lib/providers/session-vault';
+import type { StyleProfile } from '@/shared/profiles/vn-profiles';
+import type { AiPromptPreset } from '@/shared/ai/presets';
+import type { UserAiProvider, UserStorageProvider } from '@/shared/providers/catalog';
+
+export type BackupSectionKey =
+  | 'docs'
+  | 'profiles'
+  | 'aiPresets'
+  | 'aiProviders'
+  | 'storageProviders'
+  | 'pageOptions'
+  | 'notifications'
+  | 'jobs';
+
+export interface BackupSectionDescriptor {
+  key: BackupSectionKey;
+  label: string;
+  labelEn: string;
+  description: string;
+  descriptionEn: string;
+  important: boolean;
+}
+
+export const BACKUP_SECTIONS: BackupSectionDescriptor[] = [
+  {
+    key: 'docs',
+    label: 'Văn bản & Phiên bản',
+    labelEn: 'Documents & History',
+    description: 'Toàn bộ tài liệu đã soạn thảo cùng lịch sử phiên bản lưu cục bộ.',
+    descriptionEn: 'All authored documents and their local version snapshots.',
+    important: true,
+  },
+  {
+    key: 'profiles',
+    label: 'Bộ quy chuẩn thể thức VN',
+    labelEn: 'VN Style Profiles',
+    description: 'Các bộ quy chuẩn NĐ 30/2020 và quy chuẩn tùy chỉnh của bạn.',
+    descriptionEn: 'Decree 30/2020 and custom administrative formatting profiles.',
+    important: true,
+  },
+  {
+    key: 'aiPresets',
+    label: 'AI Prompt Presets',
+    labelEn: 'AI Prompt Presets',
+    description: 'Danh sách preset trích xuất bảng giá, CSV/JSON và mẫu prompt tùy chỉnh.',
+    descriptionEn: 'Saved extraction presets, CSV/JSON templates, and custom prompts.',
+    important: true,
+  },
+  {
+    key: 'aiProviders',
+    label: 'Cấu hình Nhà cung cấp AI',
+    labelEn: 'AI Provider Configs',
+    description: 'Danh sách nhà cung cấp AI, endpoint, model mặc định (không gồm khóa bí mật khi lên cloud).',
+    descriptionEn: 'AI provider endpoints and model selections (secrets excluded on cloud).',
+    important: true,
+  },
+  {
+    key: 'storageProviders',
+    label: 'Cấu hình Kho lưu trữ TM-Hub',
+    labelEn: 'TM-Hub Storage Configs',
+    description: 'Danh sách kết nối R2, S3, Cloudinary, Backblaze, Pexels... (chỉ siêu dữ liệu khi lên cloud).',
+    descriptionEn: 'Connected storage & media provider settings (metadata only on cloud).',
+    important: true,
+  },
+  {
+    key: 'pageOptions',
+    label: 'Tùy chọn từng trang (localStorage)',
+    labelEn: 'Per-Page UI Options',
+    description: 'Các tùy chọn đã lưu theo từng trang, giao diện sáng/tối và ngôn ngữ.',
+    descriptionEn: 'Saved per-page options, theme preference, badge mode, and locale.',
+    important: true,
+  },
+  {
+    key: 'notifications',
+    label: 'Thông báo & Cài đặt nhắc việc',
+    labelEn: 'Notifications & Preferences',
+    description: 'Cài đặt thông báo đẩy và lịch sử thông báo cục bộ.',
+    descriptionEn: 'Notification preferences and local notification feed.',
+    important: false,
+  },
+  {
+    key: 'jobs',
+    label: 'Nhật ký tác vụ xử lý',
+    labelEn: 'Activity & Job Logs',
+    description: 'Lịch sử các tác vụ chuyển đổi, ghép/tách PDF và trích xuất AI.',
+    descriptionEn: 'History of conversion, PDF processing, and AI extraction jobs.',
+    important: false,
+  },
+];
+
+export const ALL_BACKUP_SECTION_KEYS: BackupSectionKey[] = BACKUP_SECTIONS.map((s) => s.key);
+
+export const IMPORTANT_BACKUP_SECTION_KEYS: BackupSectionKey[] = BACKUP_SECTIONS.filter(
+  (s) => s.important
+).map((s) => s.key);
+
+export interface BackupCounts {
+  docs: number;
+  profiles: number;
+  aiPresets: number;
+  aiProviders: number;
+  storageProviders: number;
+  pageOptions: number;
+  notifications: number;
+  jobs: number;
+}
+
+export interface BackupPayloadData {
+  docs?: StoredDoc[];
+  profiles?: StyleProfile[];
+  aiPresets?: AiPromptPreset[];
+  aiProviders?: UserAiProvider[];
+  storageProviders?: UserStorageProvider[];
+  pageOptions?: Record<string, string>;
+  notifications?: {
+    items: AppNotification[];
+    settings: NotificationSettings | null;
+  };
+  jobs?: JobRecord[];
+  /** Strictly local-file only (never uploaded to MongoDB cloud) */
+  localSecrets?: {
+    providerSecrets: Record<string, string>;
+    providerCredentials: Record<string, Record<string, string>>;
+  };
+}
+
+export interface TmBackupArchive {
+  app: 'tm-document';
+  schemaVersion: number;
+  appVersion: string;
+  label: string;
+  note: string;
+  scopeMode: 'full' | 'selective';
+  sections: BackupSectionKey[];
+  counts: BackupCounts;
+  createdAt: string;
+  data: BackupPayloadData;
+}
+
+const KNOWN_APP_LOCAL_KEYS = new Set([
+  'tm_doc_theme',
+  'tm_doc_badge_mode',
+  'tm_doc_lang',
+  'tm_doc_util_editor_engine_v1',
+  'tm_doc_util_favorite_icons_v1',
+]);
+
+function readAppLocalStorageOptions(): Record<string, string> {
+  if (typeof window === 'undefined') return {};
+  const out: Record<string, string> = {};
+  try {
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const k = window.localStorage.key(i);
+      if (!k) continue;
+      if (k.startsWith(PAGE_OPTIONS_PREFIX) || KNOWN_APP_LOCAL_KEYS.has(k)) {
+        const val = window.localStorage.getItem(k);
+        if (val !== null) out[k] = val;
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return out;
+}
+
+export async function getLiveBackupCounts(): Promise<BackupCounts> {
+  const [docs, profiles, aiPresets, aiProviders, storageProviders, notifications, jobs] =
+    await Promise.all([
+      listDocs(),
+      listProfiles(),
+      listAiPresets(),
+      listAiProviders(),
+      listStorageProviders(),
+      listNotifications(),
+      listJobs(),
+    ]);
+  const pageOptions = readAppLocalStorageOptions();
+  return {
+    docs: docs.length,
+    profiles: profiles.length,
+    aiPresets: aiPresets.length,
+    aiProviders: aiProviders.length,
+    storageProviders: storageProviders.length,
+    pageOptions: Object.keys(pageOptions).length,
+    notifications: notifications.length,
+    jobs: jobs.length,
+  };
+}
+
+export async function collectBackupSnapshot(options: {
+  sections: BackupSectionKey[];
+  label: string;
+  note?: string;
+  includeLocalSecrets?: boolean;
+}): Promise<TmBackupArchive> {
+  const uniqueSections = Array.from(new Set(options.sections));
+  const data: BackupPayloadData = {};
+  const counts: BackupCounts = {
+    docs: 0,
+    profiles: 0,
+    aiPresets: 0,
+    aiProviders: 0,
+    storageProviders: 0,
+    pageOptions: 0,
+    notifications: 0,
+    jobs: 0,
+  };
+
+  if (uniqueSections.includes('docs')) {
+    const docs = await listDocs();
+    data.docs = docs;
+    counts.docs = docs.length;
+  }
+  if (uniqueSections.includes('profiles')) {
+    const profiles = await listProfiles();
+    data.profiles = profiles;
+    counts.profiles = profiles.length;
+  }
+  if (uniqueSections.includes('aiPresets')) {
+    const presets = await listAiPresets();
+    data.aiPresets = presets;
+    counts.aiPresets = presets.length;
+  }
+  if (uniqueSections.includes('aiProviders')) {
+    const aiProviders = await listAiProviders();
+    data.aiProviders = aiProviders;
+    counts.aiProviders = aiProviders.length;
+  }
+  if (uniqueSections.includes('storageProviders')) {
+    const storageProviders = await listStorageProviders();
+    data.storageProviders = storageProviders;
+    counts.storageProviders = storageProviders.length;
+  }
+  if (uniqueSections.includes('pageOptions')) {
+    const pageOptions = readAppLocalStorageOptions();
+    data.pageOptions = pageOptions;
+    counts.pageOptions = Object.keys(pageOptions).length;
+  }
+  if (uniqueSections.includes('notifications')) {
+    const [items, settings] = await Promise.all([
+      listNotifications(),
+      getKvValue<NotificationSettings | null>('notification_settings', null),
+    ]);
+    data.notifications = { items, settings };
+    counts.notifications = items.length;
+  }
+  if (uniqueSections.includes('jobs')) {
+    const jobs = await listJobs();
+    data.jobs = jobs;
+    counts.jobs = jobs.length;
+  }
+
+  if (options.includeLocalSecrets) {
+    const [providerSecrets, providerCredentials] = await Promise.all([
+      getKvValue<Record<string, string>>('provider_secrets_v1', {}),
+      getKvValue<Record<string, Record<string, string>>>('provider_credentials_v1', {}),
+    ]);
+    data.localSecrets = {
+      providerSecrets,
+      providerCredentials,
+    };
+  }
+
+  const scopeMode: 'full' | 'selective' =
+    uniqueSections.length === ALL_BACKUP_SECTION_KEYS.length ? 'full' : 'selective';
+
+  return {
+    app: 'tm-document',
+    schemaVersion: 2,
+    appVersion: '1.0.0',
+    label: options.label.trim() || 'TM Document Backup',
+    note: (options.note || '').trim(),
+    scopeMode,
+    sections: uniqueSections,
+    counts,
+    createdAt: new Date().toISOString(),
+    data,
+  };
+}
+
+export function exportBackupToFile(archive: TmBackupArchive): string {
+  const now = new Date();
+  const stamp = [
+    now.getFullYear(),
+    String(now.getMonth() + 1).padStart(2, '0'),
+    String(now.getDate()).padStart(2, '0'),
+    '-',
+    String(now.getHours()).padStart(2, '0'),
+    String(now.getMinutes()).padStart(2, '0'),
+  ].join('');
+  const filename = `tm-document-backup-${archive.scopeMode}-${stamp}.json`;
+  const blob = new Blob([JSON.stringify(archive, null, 2)], {
+    type: 'application/json;charset=utf-8',
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 2500);
+  return filename;
+}
+
+export function parseAndValidateBackupJson(rawText: string): TmBackupArchive {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    throw new Error('Tệp JSON không hợp lệ hoặc bị hỏng.');
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Cấu trúc tệp sao lưu không đúng định dạng TM Document.');
+  }
+
+  const obj = parsed as Record<string, unknown>;
+  if (obj.app !== 'tm-document' || !obj.data || typeof obj.data !== 'object') {
+    throw new Error('Tệp này không phải bản sao lưu hợp lệ của TM Document.');
+  }
+
+  const data = obj.data as BackupPayloadData;
+  const detectedSections = ALL_BACKUP_SECTION_KEYS.filter((k) => k in data);
+  if (detectedSections.length === 0) {
+    throw new Error('Bản sao lưu không chứa phân mục dữ liệu nào.');
+  }
+
+  const counts: BackupCounts = {
+    docs: Array.isArray(data.docs) ? data.docs.length : 0,
+    profiles: Array.isArray(data.profiles) ? data.profiles.length : 0,
+    aiPresets: Array.isArray(data.aiPresets) ? data.aiPresets.length : 0,
+    aiProviders: Array.isArray(data.aiProviders) ? data.aiProviders.length : 0,
+    storageProviders: Array.isArray(data.storageProviders) ? data.storageProviders.length : 0,
+    pageOptions:
+      data.pageOptions && typeof data.pageOptions === 'object'
+        ? Object.keys(data.pageOptions).length
+        : 0,
+    notifications: Array.isArray(data.notifications?.items) ? data.notifications.items.length : 0,
+    jobs: Array.isArray(data.jobs) ? data.jobs.length : 0,
+  };
+
+  return {
+    app: 'tm-document',
+    schemaVersion: typeof obj.schemaVersion === 'number' ? obj.schemaVersion : 2,
+    appVersion: typeof obj.appVersion === 'string' ? obj.appVersion : '1.0.0',
+    label: typeof obj.label === 'string' && obj.label.trim() ? obj.label.trim() : 'Imported Backup',
+    note: typeof obj.note === 'string' ? obj.note : '',
+    scopeMode: detectedSections.length === ALL_BACKUP_SECTION_KEYS.length ? 'full' : 'selective',
+    sections: detectedSections,
+    counts,
+    createdAt: typeof obj.createdAt === 'string' ? obj.createdAt : new Date().toISOString(),
+    data,
+  };
+}
+
+export async function restoreBackupSnapshot(
+  archive: TmBackupArchive,
+  selectedSections: BackupSectionKey[],
+  mode: 'merge' | 'replace',
+  restoreLocalSecrets = false
+): Promise<{ restoredSections: BackupSectionKey[]; itemCount: number }> {
+  const data = archive.data;
+  const restoredSections: BackupSectionKey[] = [];
+  let itemCount = 0;
+
+  if (selectedSections.includes('docs') && Array.isArray(data.docs)) {
+    if (mode === 'replace') {
+      const existing = await listDocs();
+      await Promise.all(existing.map((d) => deleteDoc(d.id)));
+    }
+    for (const doc of data.docs) {
+      if (doc && typeof doc.id === 'string' && doc.model) {
+        await saveDoc(doc, 'Khôi phục từ bản sao lưu');
+        itemCount++;
+      }
+    }
+    restoredSections.push('docs');
+  }
+
+  if (selectedSections.includes('profiles') && Array.isArray(data.profiles)) {
+    if (mode === 'replace') {
+      const existing = await listProfiles();
+      await Promise.all(existing.filter((p) => !p.isSystem).map((p) => deleteProfile(p.id)));
+    }
+    for (const prof of data.profiles) {
+      if (prof && typeof prof.id === 'string') {
+        await saveProfile(prof);
+        itemCount++;
+      }
+    }
+    restoredSections.push('profiles');
+  }
+
+  if (selectedSections.includes('aiPresets') && Array.isArray(data.aiPresets)) {
+    if (mode === 'replace') {
+      await bulkSaveAiPresets(data.aiPresets);
+      itemCount += data.aiPresets.length;
+    } else {
+      const existing = await listAiPresets();
+      const map = new Map<string, AiPromptPreset>();
+      for (const p of existing) map.set(p.id, p);
+      for (const p of data.aiPresets) {
+        if (p && typeof p.id === 'string') {
+          map.set(p.id, p);
+          itemCount++;
+        }
+      }
+      await bulkSaveAiPresets(Array.from(map.values()));
+    }
+    restoredSections.push('aiPresets');
+  }
+
+  if (selectedSections.includes('aiProviders') && Array.isArray(data.aiProviders)) {
+    if (mode === 'replace') {
+      await setKvValue('ai_providers_v2', data.aiProviders);
+      itemCount += data.aiProviders.length;
+    } else {
+      for (const prov of data.aiProviders) {
+        if (prov && typeof prov.id === 'string') {
+          await saveAiProvider(prov);
+          itemCount++;
+        }
+      }
+    }
+    restoredSections.push('aiProviders');
+  }
+
+  if (selectedSections.includes('storageProviders') && Array.isArray(data.storageProviders)) {
+    if (mode === 'replace') {
+      await setKvValue('storage_providers_v2', data.storageProviders);
+      itemCount += data.storageProviders.length;
+    } else {
+      for (const st of data.storageProviders) {
+        if (st && typeof st.id === 'string') {
+          await saveStorageProvider(st);
+          itemCount++;
+        }
+      }
+    }
+    restoredSections.push('storageProviders');
+  }
+
+  if (
+    selectedSections.includes('pageOptions') &&
+    data.pageOptions &&
+    typeof data.pageOptions === 'object' &&
+    typeof window !== 'undefined'
+  ) {
+    for (const [k, v] of Object.entries(data.pageOptions)) {
+      if (
+        typeof v === 'string' &&
+        (k.startsWith(PAGE_OPTIONS_PREFIX) || KNOWN_APP_LOCAL_KEYS.has(k))
+      ) {
+        try {
+          window.localStorage.setItem(k, v);
+          itemCount++;
+        } catch {
+          // ignore quota error
+        }
+      }
+    }
+    restoredSections.push('pageOptions');
+  }
+
+  if (selectedSections.includes('notifications') && data.notifications) {
+    if (mode === 'replace') {
+      await clearNotifications();
+    }
+    if (data.notifications.settings) {
+      await setKvValue('notification_settings', data.notifications.settings);
+    }
+    if (Array.isArray(data.notifications.items)) {
+      for (const n of data.notifications.items.slice(0, 50)) {
+        if (n && typeof n.title === 'string') {
+          await addNotificationRecord({
+            title: n.title,
+            body: n.body || '',
+            category: n.category || 'system',
+            targetView: n.targetView,
+          });
+          itemCount++;
+        }
+      }
+    }
+    restoredSections.push('notifications');
+  }
+
+  if (selectedSections.includes('jobs') && Array.isArray(data.jobs)) {
+    if (mode === 'replace') {
+      await clearJobs();
+    }
+    for (const job of data.jobs.slice(0, 100)) {
+      if (job && typeof job.id === 'string') {
+        await saveJob(job);
+        itemCount++;
+      }
+    }
+    restoredSections.push('jobs');
+  }
+
+  if (restoreLocalSecrets && data.localSecrets) {
+    if (
+      data.localSecrets.providerSecrets &&
+      typeof data.localSecrets.providerSecrets === 'object'
+    ) {
+      const existing = await getKvValue<Record<string, string>>('provider_secrets_v1', {});
+      await setKvValue('provider_secrets_v1', {
+        ...(mode === 'merge' ? existing : {}),
+        ...data.localSecrets.providerSecrets,
+      });
+    }
+    if (
+      data.localSecrets.providerCredentials &&
+      typeof data.localSecrets.providerCredentials === 'object'
+    ) {
+      const existing = await getKvValue<Record<string, Record<string, string>>>(
+        'provider_credentials_v1',
+        {}
+      );
+      await setKvValue('provider_credentials_v1', {
+        ...(mode === 'merge' ? existing : {}),
+        ...data.localSecrets.providerCredentials,
+      });
+    }
+    await hydrateSessionSecrets();
+  }
+
+  invalidateMemoryCache();
+  return { restoredSections, itemCount };
+}

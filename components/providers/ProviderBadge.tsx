@@ -14,14 +14,20 @@ import {
   Server,
   HardDrive,
   Cloud,
+  CloudUpload,
   Database,
   Box,
   Compass,
   Code2,
+  Upload,
+  Camera,
+  Image as ImageIcon,
+  FolderKanban,
 } from 'lucide-react';
 import {
   getAiDefinition,
   getStorageDefinition,
+  normalizeStorageDriver,
   type ProviderHealthStatus,
   type StorageDriverType,
 } from '@/shared/providers/catalog';
@@ -29,13 +35,34 @@ import type { Locale } from '@/lib/i18n/translations';
 
 function renderProviderIcon(kind: 'ai' | 'storage', key: string, className: string) {
   if (kind === 'storage') {
-    switch (key as StorageDriverType) {
+    const normalized = normalizeStorageDriver(key as StorageDriverType);
+    switch (normalized) {
       case 'local_idb':
         return <HardDrive className={className} />;
+      case 'cloudinary':
+        return <CloudUpload className={className} />;
       case 'cloudflare_r2':
         return <Cloud className={className} />;
+      case 'aws_s3':
+        return <Box className={className} />;
       case 'supabase_storage':
         return <Database className={className} />;
+      case 'backblaze_b2':
+        return <Flame className={className} />;
+      case 'filebase':
+        return <Layers className={className} />;
+      case 'storj':
+        return <Globe className={className} />;
+      case 's3_compatible':
+        return <Server className={className} />;
+      case 'uploadthing':
+        return <Upload className={className} />;
+      case 'google_drive':
+        return <FolderKanban className={className} />;
+      case 'pexels':
+        return <Camera className={className} />;
+      case 'pixabay':
+        return <ImageIcon className={className} />;
       default:
         return <Box className={className} />;
     }

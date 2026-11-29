@@ -4,9 +4,12 @@ import React, { useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  Check,
   CheckCircle2,
   Cpu,
+  DownloadCloud,
   ExternalLink,
+  ListFilter,
   Loader2,
   Pencil,
   Plus,
@@ -31,18 +34,45 @@ import {
   hasSessionSecret,
   setSessionSecret,
 } from '@/lib/providers/session-vault';
+import {
+  fetchAiProviderModels,
+  testAiProviderConnection,
+} from '@/lib/providers/provider-client';
 import { useI18n } from '@/lib/i18n/I18nProvider';
 import { ProviderBadge, getHealthMeta } from '@/components/providers/ProviderBadge';
 import { BentoCard, BasePage, CompactButton, PageHeader } from '@/components/ui/BasePage';
-import { TextArea, TextInput } from '@/components/ui/FormControls';
-import { ConfirmModal, DropdownActions, Slideover } from '@/components/ui/Overlays';
-import { AppSelect } from '@/components/ui/select';
+import { TextInput } from '@/components/ui/FormControls';
+import { ConfirmModal, DropdownActions, Modal, Slideover } from '@/components/ui/Overlays';
+import { AiPresetsManager } from '@/components/ai/AiPresetsManager';
 
 interface AiProvidersViewProps {
   aiProviders: UserAiProvider[];
   onDataChanged: () => Promise<void>;
   onTestAiProvider: (provider: UserAiProvider) => Promise<void>;
   embedded?: boolean;
+}
+
+interface ModelsModalContext {
+  mode: 'form' | 'provider';
+  providerId?: string;
+  providerName: string;
+  definitionKey: string;
+  baseUrl: string;
+  overrideSecret?: string;
+  models: string[];
+  selectedModel: string;
+}
+
+function dedupeModels(list: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of list) {
+    const clean = raw.trim();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+  }
+  return out;
 }
 
 export function AiProvidersView({
@@ -64,7 +94,7 @@ export function AiProvidersView({
     definitionKey: string;
     name: string;
     baseUrl: string;
-    modelsCsv: string;
+    models: string[];
     selectedModel: string;
     sessionSecret: string;
     isActive: boolean;
@@ -74,12 +104,27 @@ export function AiProvidersView({
     definitionKey: 'openai',
     name: 'OpenAI',
     baseUrl: 'https://api.openai.com/v1',
-    modelsCsv: 'gpt-4o-mini, gpt-4.1',
+    models: ['gpt-4o-mini', 'gpt-4.1'],
     selectedModel: 'gpt-4o-mini',
     sessionSecret: '',
     isActive: true,
     isDefault: false,
   });
+  const [formLoadStatus, setFormLoadStatus] = useState<{
+    kind: 'ok' | 'error';
+    message: string;
+  } | null>(null);
+  const [loadingFormConfig, setLoadingFormConfig] = useState(false);
+
+  const [modelsModal, setModelsModal] = useState<ModelsModalContext | null>(null);
+  const [modelSearch, setModelSearch] = useState('');
+  const [newModelInput, setNewModelInput] = useState('');
+  const [loadingModalConfig, setLoadingModalConfig] = useState(false);
+  const [testingModalModel, setTestingModalModel] = useState(false);
+  const [modalLoadStatus, setModalLoadStatus] = useState<{
+    kind: 'ok' | 'error';
+    message: string;
+  } | null>(null);
 
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
 
@@ -116,16 +161,25 @@ export function AiProvidersView({
     );
   }, [aiCatalogSearch, mergedCatalogDefs]);
 
+  const filteredModalModels = useMemo(() => {
+    if (!modelsModal) return [];
+    const q = modelSearch.trim().toLowerCase();
+    if (!q) return modelsModal.models;
+    return modelsModal.models.filter((m) => m.toLowerCase().includes(q));
+  }, [modelsModal, modelSearch]);
+
   const openAddAiDrawer = (presetKey = 'openai') => {
     const def = getAiDefinition(presetKey);
+    const initialModels = dedupeModels(def.sampleModels.length > 0 ? def.sampleModels : ['default']);
     setAiCatalogSearch('');
+    setFormLoadStatus(null);
     setAiForm({
       id: null,
       definitionKey: def.key,
       name: def.name,
       baseUrl: def.key === 'google_ai' ? '/api/v1/ai/tasks' : def.baseUrlDefault,
-      modelsCsv: def.sampleModels.join(', '),
-      selectedModel: def.sampleModels[0] || '',
+      models: initialModels,
+      selectedModel: initialModels[0] || '',
       sessionSecret: '',
       isActive: true,
       isDefault: false,
@@ -134,14 +188,20 @@ export function AiProvidersView({
   };
 
   const openEditAiDrawer = (provider: UserAiProvider) => {
+    const initialModels = dedupeModels(
+      provider.models.length > 0 ? provider.models : [provider.selectedModel || 'default']
+    );
     setAiCatalogSearch('');
+    setFormLoadStatus(null);
     setAiForm({
       id: provider.id,
       definitionKey: provider.definitionKey,
       name: provider.name,
       baseUrl: provider.baseUrl,
-      modelsCsv: provider.models.join(', '),
-      selectedModel: provider.selectedModel,
+      models: initialModels,
+      selectedModel: initialModels.includes(provider.selectedModel)
+        ? provider.selectedModel
+        : initialModels[0] || '',
       sessionSecret: '',
       isActive: provider.isActive,
       isDefault: provider.isDefault,
@@ -151,26 +211,288 @@ export function AiProvidersView({
 
   const handleSelectAiDef = (key: string) => {
     const def = getAiDefinition(key);
+    const sampleModels = dedupeModels(def.sampleModels.length > 0 ? def.sampleModels : ['default']);
+    setFormLoadStatus(null);
     setAiForm((prev) => ({
       ...prev,
       definitionKey: def.key,
       name: prev.id ? prev.name : def.name,
       baseUrl: def.key === 'google_ai' ? '/api/v1/ai/tasks' : def.baseUrlDefault,
-      modelsCsv: def.sampleModels.join(', '),
-      selectedModel: def.sampleModels[0] || '',
+      models: sampleModels,
+      selectedModel: sampleModels[0] || '',
     }));
+  };
+
+  const buildTempProviderForFetch = (ctx: {
+    id?: string | null;
+    definitionKey: string;
+    name: string;
+    baseUrl: string;
+    models: string[];
+    selectedModel: string;
+  }): UserAiProvider => {
+    const def = getAiDefinition(ctx.definitionKey);
+    const resolvedBase =
+      def.adapterType === 'google_gemini_server'
+        ? '/api/v1/ai/tasks'
+        : ctx.baseUrl.trim() || def.baseUrlDefault;
+    const now = new Date().toISOString();
+    return {
+      id: ctx.id || `temp-${def.key}`,
+      definitionKey: def.key,
+      name: ctx.name || def.name,
+      adapterType: def.adapterType,
+      baseUrl: resolvedBase,
+      mode: def.isLocalOnly || isLoopbackUrl(resolvedBase) ? 'browser_local' : 'server',
+      isActive: true,
+      isDefault: false,
+      hasKeyConfigured: true,
+      models: ctx.models,
+      selectedModel: ctx.selectedModel,
+      capabilities: def.capabilitiesSupported,
+      health: { status: 'idle' },
+      createdAt: now,
+      updatedAt: now,
+    };
+  };
+
+  const handleLoadConfigInForm = async () => {
+    setLoadingFormConfig(true);
+    setFormLoadStatus(null);
+    try {
+      const tempProvider = buildTempProviderForFetch({
+        id: aiForm.id,
+        definitionKey: aiForm.definitionKey,
+        name: aiForm.name,
+        baseUrl: aiForm.baseUrl,
+        models: aiForm.models,
+        selectedModel: aiForm.selectedModel,
+      });
+      const secretOverride = aiForm.sessionSecret.trim() || undefined;
+      const res = await fetchAiProviderModels(tempProvider, secretOverride);
+
+      if (res.status === 'healthy' && res.models && res.models.length > 0) {
+        const fetched = dedupeModels(res.models);
+        setAiForm((prev) => ({
+          ...prev,
+          models: fetched,
+          selectedModel: fetched.includes(prev.selectedModel) ? prev.selectedModel : fetched[0],
+        }));
+        setFormLoadStatus({
+          kind: 'ok',
+          message: t.aiPage.loadConfigSuccess
+            .replace('{count}', String(fetched.length))
+            .replace('{ms}', String(res.latencyMs)),
+        });
+      } else if (res.status === 'healthy') {
+        setFormLoadStatus({
+          kind: 'ok',
+          message: t.aiPage.loadConfigNoModels,
+        });
+      } else {
+        setFormLoadStatus({
+          kind: 'error',
+          message: res.message || t.aiPage.loadConfigFailed,
+        });
+      }
+    } catch {
+      setFormLoadStatus({
+        kind: 'error',
+        message: t.aiPage.loadConfigFailed,
+      });
+    } finally {
+      setLoadingFormConfig(false);
+    }
+  };
+
+  const openModelsModalFromForm = () => {
+    setModelSearch('');
+    setNewModelInput('');
+    setModalLoadStatus(null);
+    setModelsModal({
+      mode: 'form',
+      providerId: aiForm.id || undefined,
+      providerName: aiForm.name || getAiDefinition(aiForm.definitionKey).name,
+      definitionKey: aiForm.definitionKey,
+      baseUrl: aiForm.baseUrl,
+      overrideSecret: aiForm.sessionSecret.trim() || undefined,
+      models: [...aiForm.models],
+      selectedModel: aiForm.selectedModel || aiForm.models[0] || '',
+    });
+  };
+
+  const openModelsModalForProvider = (provider: UserAiProvider) => {
+    setModelSearch('');
+    setNewModelInput('');
+    setModalLoadStatus(null);
+    const list = dedupeModels(
+      provider.models.length > 0 ? provider.models : [provider.selectedModel || 'default']
+    );
+    setModelsModal({
+      mode: 'provider',
+      providerId: provider.id,
+      providerName: provider.name,
+      definitionKey: provider.definitionKey,
+      baseUrl: provider.baseUrl,
+      models: list,
+      selectedModel: list.includes(provider.selectedModel) ? provider.selectedModel : list[0] || '',
+    });
+  };
+
+  const handleLoadConfigInModal = async () => {
+    if (!modelsModal) return;
+    setLoadingModalConfig(true);
+    setModalLoadStatus(null);
+    try {
+      const tempProvider = buildTempProviderForFetch({
+        id: modelsModal.providerId,
+        definitionKey: modelsModal.definitionKey,
+        name: modelsModal.providerName,
+        baseUrl: modelsModal.baseUrl,
+        models: modelsModal.models,
+        selectedModel: modelsModal.selectedModel,
+      });
+      const res = await fetchAiProviderModels(tempProvider, modelsModal.overrideSecret);
+
+      if (res.status === 'healthy' && res.models && res.models.length > 0) {
+        const fetched = dedupeModels(res.models);
+        setModelsModal((prev) => {
+          if (!prev) return null;
+          return {
+            ...prev,
+            models: fetched,
+            selectedModel: fetched.includes(prev.selectedModel) ? prev.selectedModel : fetched[0],
+          };
+        });
+        setModalLoadStatus({
+          kind: 'ok',
+          message: t.aiPage.loadConfigSuccess
+            .replace('{count}', String(fetched.length))
+            .replace('{ms}', String(res.latencyMs)),
+        });
+      } else if (res.status === 'healthy') {
+        setModalLoadStatus({
+          kind: 'ok',
+          message: t.aiPage.loadConfigNoModels,
+        });
+      } else {
+        setModalLoadStatus({
+          kind: 'error',
+          message: res.message || t.aiPage.loadConfigFailed,
+        });
+      }
+    } catch {
+      setModalLoadStatus({
+        kind: 'error',
+        message: t.aiPage.loadConfigFailed,
+      });
+    } finally {
+      setLoadingModalConfig(false);
+    }
+  };
+
+  const handleTestSelectedModelInModal = async () => {
+    if (!modelsModal || !modelsModal.selectedModel) return;
+    setTestingModalModel(true);
+    setModalLoadStatus(null);
+    try {
+      const tempProvider = buildTempProviderForFetch({
+        id: modelsModal.providerId,
+        definitionKey: modelsModal.definitionKey,
+        name: modelsModal.providerName,
+        baseUrl: modelsModal.baseUrl,
+        models: modelsModal.models,
+        selectedModel: modelsModal.selectedModel,
+      });
+      const res = await testAiProviderConnection(tempProvider, modelsModal.overrideSecret);
+      setModalLoadStatus({
+        kind: res.status === 'healthy' ? 'ok' : 'error',
+        message: res.message,
+      });
+    } catch {
+      setModalLoadStatus({
+        kind: 'error',
+        message: t.aiPage.loadConfigFailed,
+      });
+    } finally {
+      setTestingModalModel(false);
+    }
+  };
+
+  const handleAddCustomModelInModal = () => {
+    if (!modelsModal || !newModelInput.trim()) return;
+    const added = newModelInput
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (added.length === 0) return;
+
+    setModelsModal((prev) => {
+      if (!prev) return null;
+      const merged = dedupeModels([...added, ...prev.models]);
+      return {
+        ...prev,
+        models: merged,
+        selectedModel: prev.selectedModel || merged[0] || '',
+      };
+    });
+    setNewModelInput('');
+  };
+
+  const handleRemoveModelInModal = (modelId: string) => {
+    setModelsModal((prev) => {
+      if (!prev || prev.models.length <= 1) return prev;
+      const nextModels = prev.models.filter((m) => m !== modelId);
+      const nextSelected =
+        prev.selectedModel === modelId ? nextModels[0] || '' : prev.selectedModel;
+      return {
+        ...prev,
+        models: nextModels,
+        selectedModel: nextSelected,
+      };
+    });
+  };
+
+  const handleConfirmModelsModal = async () => {
+    if (!modelsModal) return;
+    const finalModels = dedupeModels(modelsModal.models);
+    const safeModels = finalModels.length > 0 ? finalModels : ['default'];
+    const safeSelected = safeModels.includes(modelsModal.selectedModel)
+      ? modelsModal.selectedModel
+      : safeModels[0];
+
+    if (modelsModal.mode === 'form') {
+      setAiForm((prev) => ({
+        ...prev,
+        models: safeModels,
+        selectedModel: safeSelected,
+      }));
+      setModelsModal(null);
+      return;
+    }
+
+    if (modelsModal.providerId) {
+      const target = aiProviders.find((p) => p.id === modelsModal.providerId);
+      if (target) {
+        await saveAiProvider({
+          ...target,
+          models: safeModels,
+          selectedModel: safeSelected,
+        });
+        await onDataChanged();
+        setStatusBanner(t.shell.savedAiBanner.replace('{name}', target.name));
+      }
+    }
+    setModelsModal(null);
   };
 
   const handleSaveAiForm = async (e: React.FormEvent) => {
     e.preventDefault();
     const def = getAiDefinition(aiForm.definitionKey);
     const id = aiForm.id || `ai-${def.key}-${crypto.randomUUID().slice(0, 8)}`;
-    const models = aiForm.modelsCsv
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const cleaned = dedupeModels(aiForm.models);
     const finalModels =
-      models.length > 0 ? models : def.sampleModels.length > 0 ? def.sampleModels : ['default'];
+      cleaned.length > 0 ? cleaned : def.sampleModels.length > 0 ? def.sampleModels : ['default'];
     const selected = finalModels.includes(aiForm.selectedModel)
       ? aiForm.selectedModel
       : finalModels[0];
@@ -249,10 +571,6 @@ export function AiProvidersView({
   const defaultAi = aiProviders.find((p) => p.isDefault);
   const currentAiDef = getAiDefinition(aiForm.definitionKey);
   const currentTmInfo = getTmAiProviderInfo(aiForm.definitionKey);
-  const parsedModels = aiForm.modelsCsv
-    .split(',')
-    .map((m) => m.trim())
-    .filter(Boolean);
 
   const content = (
     <>
@@ -448,6 +766,12 @@ export function AiProvidersView({
                     label={`${t.common.actions} ${provider.name}`}
                     items={[
                       {
+                        id: 'models',
+                        label: t.aiPage.manageModelsBtn,
+                        icon: ListFilter,
+                        onClick: () => openModelsModalForProvider(provider),
+                      },
+                      {
                         id: 'test',
                         label: t.settings.testQuotaAction,
                         icon: RefreshCw,
@@ -494,11 +818,21 @@ export function AiProvidersView({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600 dark:text-slate-400">
-                  <span className="font-mono-tabular text-slate-800 dark:text-slate-200">
-                    {provider.selectedModel}
-                  </span>
-                  <span>·</span>
-                  <span>{provider.models.length} models</span>
+                  <button
+                    type="button"
+                    onClick={() => openModelsModalForProvider(provider)}
+                    className="btn-glass h-7 px-2 font-mono-tabular text-[11px] max-w-full"
+                    title={t.aiPage.manageModelsBtn}
+                  >
+                    <ListFilter className="h-3 w-3 text-blue-600 dark:text-blue-400 shrink-0" />
+                    <span className="truncate max-w-[180px] text-slate-800 dark:text-slate-200">
+                      {provider.selectedModel}
+                    </span>
+                    <span className="text-slate-400">·</span>
+                    <span className="shrink-0">
+                      {provider.models.length} {t.settings.modelsUnit}
+                    </span>
+                  </button>
                   <span>·</span>
                   <span>
                     {provider.mode === 'browser_local'
@@ -548,14 +882,27 @@ export function AiProvidersView({
               </div>
 
               <div className="flex items-center justify-between gap-2 border-t border-slate-200/70 dark:border-slate-800/80 pt-3">
-                <CompactButton
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => openEditAiDrawer(provider)}
-                >
-                  {t.settings.configModelsBtn}
-                </CompactButton>
+                <div className="flex items-center gap-1.5">
+                  <CompactButton
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => openEditAiDrawer(provider)}
+                  >
+                    {t.settings.configModelsBtn}
+                  </CompactButton>
+                  <CompactButton
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => openModelsModalForProvider(provider)}
+                  >
+                    <ListFilter className="h-3.5 w-3.5" />
+                    <span>
+                      {provider.models.length} {t.settings.modelsUnit}
+                    </span>
+                  </CompactButton>
+                </div>
                 <CompactButton
                   type="button"
                   variant="secondary"
@@ -572,9 +919,12 @@ export function AiProvidersView({
         })}
       </div>
 
-      {/* Add / Edit AI Provider Slideover */}
+      {/* Centralized AI Prompt Presets Library */}
+      <AiPresetsManager />
+
+      {/* Add / Edit AI Provider Slideover (temporarily steps aside while Models Modal is open so Radix focus/scroll never conflicts) */}
       <Slideover
-        open={aiDrawerOpen}
+        open={aiDrawerOpen && !modelsModal}
         onClose={() => setAiDrawerOpen(false)}
         title={aiForm.id ? t.aiPage.editDrawerTitle : t.aiPage.addDrawerTitle}
         subtitle={t.aiPage.drawerSubtitle}
@@ -602,7 +952,7 @@ export function AiProvidersView({
                       key={def.key}
                       type="button"
                       onClick={() => handleSelectAiDef(def.key)}
-                      className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${
+                      className={`flex items-center gap-2 rounded-md border px-2.5 py-2 text-left text-xs font-normal transition-colors ${
                         selected
                           ? 'border-blue-500 bg-blue-50/80 dark:bg-blue-950/40 text-blue-700 dark:text-blue-200'
                           : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/70 text-slate-700 dark:text-slate-300'
@@ -626,43 +976,13 @@ export function AiProvidersView({
               onChange={(e) => setAiForm((p) => ({ ...p, name: e.target.value }))}
             />
             <TextInput
-              label="Base URL"
+              label={t.aiPage.baseUrlLabel}
               value={aiForm.baseUrl}
               maxLength={200}
               disabled={currentAiDef.adapterType === 'google_gemini_server'}
               onChange={(e) => setAiForm((p) => ({ ...p, baseUrl: e.target.value }))}
             />
           </div>
-
-          <TextArea
-            label={t.aiPage.modelsCsvLabel}
-            value={aiForm.modelsCsv}
-            maxLength={600}
-            rows={2}
-            onChange={(e) => setAiForm((p) => ({ ...p, modelsCsv: e.target.value }))}
-          />
-
-          {parsedModels.length > 0 && (
-            <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t.aiPage.defaultModelLabel}
-              </label>
-              <AppSelect
-                value={
-                  parsedModels.includes(aiForm.selectedModel)
-                    ? aiForm.selectedModel
-                    : parsedModels[0]
-                }
-                onValueChange={(val) => setAiForm((p) => ({ ...p, selectedModel: val }))}
-              >
-                {parsedModels.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </AppSelect>
-            </div>
-          )}
 
           {currentAiDef.adapterType !== 'google_gemini_server' && (
             <TextInput
@@ -678,6 +998,65 @@ export function AiProvidersView({
               onChange={(e) => setAiForm((p) => ({ ...p, sessionSecret: e.target.value }))}
             />
           )}
+
+          {/* Unified Default Model & Model List Section + Load Config */}
+          <div className="space-y-2.5 rounded-lg border border-slate-200/80 dark:border-slate-800/80 bg-slate-50/70 dark:bg-slate-900/50 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-slate-800 dark:text-slate-200">
+                  {t.aiPage.defaultModelLabel}
+                </p>
+                <p className="mt-0.5 text-xs font-mono-tabular text-blue-700 dark:text-blue-300 truncate">
+                  {aiForm.selectedModel || aiForm.models[0] || '—'}
+                  <span className="text-slate-400 font-sans ml-1.5">
+                    ({aiForm.models.length} {t.settings.modelsUnit})
+                  </span>
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={loadingFormConfig}
+                  onClick={handleLoadConfigInForm}
+                  className="btn-glass h-7 px-2.5 disabled:opacity-50"
+                >
+                  {loadingFormConfig ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <DownloadCloud className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {loadingFormConfig ? t.aiPage.loadingConfig : t.aiPage.loadConfigBtn}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={openModelsModalFromForm}
+                  className="btn-glass-primary h-7 px-2.5"
+                >
+                  <ListFilter className="h-3.5 w-3.5" />
+                  <span>{t.aiPage.manageModelsBtn}</span>
+                </button>
+              </div>
+            </div>
+
+            {formLoadStatus && (
+              <p
+                className={`text-[11px] flex items-center gap-1.5 ${
+                  formLoadStatus.kind === 'ok'
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : 'text-red-600 dark:text-red-400'
+                }`}
+              >
+                {formLoadStatus.kind === 'ok' ? (
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <XCircle className="h-3.5 w-3.5 shrink-0" />
+                )}
+                <span>{formLoadStatus.message}</span>
+              </p>
+            )}
+          </div>
 
           {(currentTmInfo?.docsUrl || currentAiDef.docsUrl) && (
             <a
@@ -726,6 +1105,200 @@ export function AiProvidersView({
           </div>
         </form>
       </Slideover>
+
+      {/* UNIFIED MODELS & DEFAULT SELECTION MODAL (Bounded scroll + Load Config) */}
+      <Modal
+        open={Boolean(modelsModal)}
+        onClose={() => setModelsModal(null)}
+        title={
+          modelsModal
+            ? `${t.aiPage.modelsModalTitle} · ${modelsModal.providerName}`
+            : t.aiPage.modelsModalTitle
+        }
+        subtitle={t.aiPage.modelsModalSub}
+        maxWidthClass="max-w-lg"
+        footer={
+          <div className="flex w-full items-center justify-between gap-2">
+            <span className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400 truncate">
+              {modelsModal
+                ? t.aiPage.modelsCountSummary
+                    .replace('{shown}', String(filteredModalModels.length))
+                    .replace('{total}', String(modelsModal.models.length))
+                : ''}
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setModelsModal(null)}
+                className="btn-glass h-8 px-3"
+              >
+                {t.common.cancel}
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmModelsModal}
+                className="btn-glass-primary h-8 px-3"
+              >
+                {t.common.save}
+              </button>
+            </div>
+          </div>
+        }
+      >
+        {modelsModal && (
+          <div className="space-y-3">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <TextInput
+                type="search"
+                value={modelSearch}
+                maxLength={100}
+                showCount={false}
+                onChange={(e) => setModelSearch(e.target.value)}
+                placeholder={t.aiPage.searchModelsPh}
+                leftIcon={<Search className="h-3.5 w-3.5" />}
+                containerClassName="flex-1"
+              />
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={loadingModalConfig || testingModalModel}
+                  onClick={handleLoadConfigInModal}
+                  className="btn-glass h-8 px-2.5 shrink-0 disabled:opacity-50"
+                >
+                  {loadingModalConfig ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <DownloadCloud className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {loadingModalConfig ? t.aiPage.loadingConfig : t.aiPage.loadConfigBtn}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={testingModalModel || loadingModalConfig || !modelsModal.selectedModel}
+                  onClick={handleTestSelectedModelInModal}
+                  className="btn-glass h-8 px-2.5 shrink-0 disabled:opacity-50"
+                  title={modelsModal.selectedModel}
+                >
+                  {testingModalModel ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  )}
+                  <span>{t.settings.testBtn}</span>
+                </button>
+              </div>
+            </div>
+
+            {modalLoadStatus && (
+              <div
+                className={`flex items-center gap-2 rounded-md border px-3 py-2 text-xs ${
+                  modalLoadStatus.kind === 'ok'
+                    ? 'border-emerald-200 dark:border-emerald-900/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-200'
+                    : 'border-red-200 dark:border-red-900/70 bg-red-50/70 dark:bg-red-950/30 text-red-700 dark:text-red-300'
+                }`}
+              >
+                {modalLoadStatus.kind === 'ok' ? (
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <XCircle className="h-3.5 w-3.5 shrink-0" />
+                )}
+                <span>{modalLoadStatus.message}</span>
+              </div>
+            )}
+
+            <div className="flex items-center gap-2">
+              <TextInput
+                type="text"
+                value={newModelInput}
+                maxLength={160}
+                showCount={false}
+                onChange={(e) => setNewModelInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAddCustomModelInModal();
+                  }
+                }}
+                placeholder={t.aiPage.addModelPh}
+                containerClassName="flex-1"
+                className="font-mono-tabular"
+              />
+              <button
+                type="button"
+                disabled={!newModelInput.trim()}
+                onClick={handleAddCustomModelInModal}
+                className="btn-glass h-8 px-3 shrink-0 disabled:opacity-45"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>{t.aiPage.addModelBtn}</span>
+              </button>
+            </div>
+
+            <div className="max-h-[320px] overflow-y-auto divide-y divide-slate-200/60 dark:divide-slate-800/70 rounded-lg border border-slate-200/80 dark:border-slate-800/80 bg-white/60 dark:bg-slate-950/50">
+              {filteredModalModels.length === 0 ? (
+                <p className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                  {t.aiPage.noModelsMatch}
+                </p>
+              ) : (
+                filteredModalModels.map((modelId) => {
+                  const isDefaultModel = modelsModal.selectedModel === modelId;
+                  return (
+                    <div
+                      key={modelId}
+                      className={`flex items-center justify-between gap-2 px-3 py-2 text-xs transition-colors ${
+                        isDefaultModel
+                          ? 'bg-blue-50/80 dark:bg-blue-950/40'
+                          : 'hover:bg-slate-50 dark:hover:bg-slate-900/70'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setModelsModal((prev) =>
+                            prev ? { ...prev, selectedModel: modelId } : null
+                          )
+                        }
+                        className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
+                        title={t.aiPage.clickToSetDefault}
+                      >
+                        <span
+                          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors ${
+                            isDefaultModel
+                              ? 'border-blue-600 bg-blue-600 text-white'
+                              : 'border-slate-300 dark:border-slate-700'
+                          }`}
+                        >
+                          {isDefaultModel && <Check className="h-2.5 w-2.5" />}
+                        </span>
+                        <span className="font-mono-tabular truncate text-slate-900 dark:text-slate-100">
+                          {modelId}
+                        </span>
+                        {isDefaultModel && (
+                          <span className="shrink-0 rounded-md bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-medium text-blue-700 dark:text-blue-300">
+                            {t.common.defaultBadge}
+                          </span>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={modelsModal.models.length <= 1}
+                        onClick={() => handleRemoveModelInModal(modelId)}
+                        className="rounded-md p-1 text-slate-400 hover:text-red-600 dark:hover:text-red-400 disabled:opacity-25 shrink-0"
+                        aria-label={t.common.delete}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        )}
+      </Modal>
 
       <ConfirmModal
         open={Boolean(deleteTarget)}
