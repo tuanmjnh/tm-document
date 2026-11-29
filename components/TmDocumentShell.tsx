@@ -25,6 +25,7 @@ import {
   Wrench,
   Archive,
   LogIn,
+  UserRound,
 } from 'lucide-react';
 import {
   ensureSeededData,
@@ -690,29 +691,36 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
             {/* 3. Notification icon */}
             <NotificationCenter onNavigate={(v) => navigate(v)} />
 
-            {/* 4. Google Account / Backup quick trigger */}
+            {/* 4. Quick System Settings icon */}
+            <button
+              type="button"
+              onClick={() => setQuickSettingsOpen(true)}
+              className="btn-glass h-8 w-8 p-0 shrink-0"
+              aria-label={t.quickSettings.openAria}
+              title={t.quickSettings.title}
+            >
+              <Settings className="h-3.5 w-3.5" />
+            </button>
+
+            {/* 5. Google Account / Backup quick trigger */}
             {authUser ? (
               <button
                 type="button"
                 onClick={() => navigate('settings', { subTab: 'backup' })}
-                className="btn-glass h-8 px-2 gap-1.5 shrink-0"
-                title={authUser.email || authUser.displayName || 'Google Account'}
+                className="btn-glass h-8 w-8 p-0 shrink-0"
+                aria-label={t.auth.openAccount}
+                title={authUser.email || authUser.displayName || t.auth.account}
               >
                 {authUser.photoURL ? (
                   <img
                     src={authUser.photoURL}
-                    alt={authUser.displayName || 'Google'}
+                    alt=""
                     referrerPolicy="no-referrer"
                     className="h-4 w-4 rounded-sm object-cover shrink-0"
                   />
                 ) : (
-                  <span className="flex h-4 w-4 items-center justify-center rounded-sm bg-blue-600/15 text-[10px] text-blue-700 dark:text-blue-300 shrink-0">
-                    {(authUser.displayName || authUser.email || 'G').charAt(0).toUpperCase()}
-                  </span>
+                  <UserRound className="h-4 w-4 shrink-0" aria-hidden="true" />
                 )}
-                <span className="hidden xl:inline max-w-[110px] truncate text-xs">
-                  {authUser.displayName || authUser.email}
-                </span>
               </button>
             ) : (
               <button
@@ -734,17 +742,6 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
                 </span>
               </button>
             )}
-
-            {/* 5. Quick System Settings icon */}
-            <button
-              type="button"
-              onClick={() => setQuickSettingsOpen(true)}
-              className="btn-glass h-8 w-8 p-0 shrink-0"
-              aria-label={t.quickSettings.openAria}
-              title={t.quickSettings.title}
-            >
-              <Settings className="h-3.5 w-3.5" />
-            </button>
           </div>
         </header>
 

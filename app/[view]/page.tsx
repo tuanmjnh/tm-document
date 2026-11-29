@@ -1,5 +1,6 @@
 import { Suspense } from 'react';
 import { notFound } from 'next/navigation';
+import { AuthGate } from '@/components/auth/AuthGate';
 import { TmDocumentShell, type ViewId } from '@/components/TmDocumentShell';
 
 const ROUTE_VIEWS: ViewId[] = [
@@ -31,7 +32,9 @@ export default async function WorkspaceViewPage({
 
   return (
     <Suspense fallback={null}>
-      <TmDocumentShell routeView={view as ViewId} />
+      <AuthGate>
+        <TmDocumentShell routeView={view as ViewId} />
+      </AuthGate>
     </Suspense>
   );
 }

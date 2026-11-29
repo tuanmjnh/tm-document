@@ -12,6 +12,9 @@ coverage/
 *.tsbuildinfo
 .env*
 !.env.example
+firebase-applet-config.json
+firebase-adminsdk-*.json
+*serviceAccount*.json
 bun.lock
 bun.lockb
 pnpm-lock.yaml

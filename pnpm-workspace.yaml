@@ -1,4 +1,5 @@
 allowBuilds:
+  '@firebase/util': false
   '@parcel/watcher': true
   '@swc/core': true
   '@tailwindcss/oxide': true
@@ -6,3 +7,6 @@ allowBuilds:
   protobufjs: true
   re2: true
   workerd: true
+minimumReleaseAgeExclude:
+  - '@tuanmjnh/tm-core@0.2.0'
+  - '@tuanmjnh/tm-hub-client@1.2.3'

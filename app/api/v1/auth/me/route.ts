@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import firebaseConfig from '@/firebase-applet-config.json';
-import { verifyFirebaseBearerToken } from '@/lib/firebase/server-auth';
+import {
+  getFirebaseServerDatabaseId,
+  getFirebaseServerProjectId,
+  verifyFirebaseBearerToken,
+} from '@/lib/firebase/server-auth';
 import {
   getMongoConnection,
   getMongoDbName,
@@ -22,8 +25,8 @@ export async function GET(req: NextRequest) {
         mongoConfigured: false,
         mongoConnected: false,
         dbName,
-        firebaseProjectId: firebaseConfig.projectId,
-        firebaseDatabaseId: firebaseConfig.firestoreDatabaseId,
+        firebaseProjectId: getFirebaseServerProjectId(),
+        firebaseDatabaseId: getFirebaseServerDatabaseId(),
         account: null,
         backupCount: 0,
       },
@@ -38,8 +41,8 @@ export async function GET(req: NextRequest) {
         mongoConfigured: true,
         mongoConnected: false,
         dbName,
-        firebaseProjectId: firebaseConfig.projectId,
-        firebaseDatabaseId: firebaseConfig.firestoreDatabaseId,
+        firebaseProjectId: getFirebaseServerProjectId(),
+        firebaseDatabaseId: getFirebaseServerDatabaseId(),
         account: null,
         backupCount: 0,
       },
@@ -53,8 +56,8 @@ export async function GET(req: NextRequest) {
         mongoConfigured: true,
         mongoConnected: true,
         dbName,
-        firebaseProjectId: firebaseConfig.projectId,
-        firebaseDatabaseId: firebaseConfig.firestoreDatabaseId,
+        firebaseProjectId: getFirebaseServerProjectId(),
+        firebaseDatabaseId: getFirebaseServerDatabaseId(),
         account: null,
         backupCount: 0,
       },
@@ -74,8 +77,8 @@ export async function GET(req: NextRequest) {
         mongoConfigured: true,
         mongoConnected: true,
         dbName,
-        firebaseProjectId: firebaseConfig.projectId,
-        firebaseDatabaseId: firebaseConfig.firestoreDatabaseId,
+        firebaseProjectId: getFirebaseServerProjectId(),
+        firebaseDatabaseId: getFirebaseServerDatabaseId(),
         account: account
           ? {
               uid: account.uid,
@@ -131,7 +134,7 @@ export async function POST(req: NextRequest) {
         mongoConfigured: false,
         mongoConnected: false,
         dbName,
-        firebaseProjectId: firebaseConfig.projectId,
+        firebaseProjectId: getFirebaseServerProjectId(),
         account: {
           uid: verifiedUser.uid,
           email: verifiedUser.email,
@@ -179,7 +182,7 @@ export async function POST(req: NextRequest) {
           provider: 'google',
           role: assignedRole,
           projectTag: 'tm-document',
-          firebaseProjectId: firebaseConfig.projectId,
+          firebaseProjectId: getFirebaseServerProjectId(),
           lastLoginAt: now,
         },
         $setOnInsert: {
@@ -197,7 +200,7 @@ export async function POST(req: NextRequest) {
         mongoConfigured: true,
         mongoConnected: true,
         dbName,
-        firebaseProjectId: firebaseConfig.projectId,
+        firebaseProjectId: getFirebaseServerProjectId(),
         account: updated
           ? {
               uid: updated.uid,
