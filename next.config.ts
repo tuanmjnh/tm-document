@@ -39,6 +39,19 @@ const nextConfig: NextConfig = {
       },
     ],
   },
+  // FreeLLMAPI chỉ cho CORS đúng origin dashboard của nó (localhost:5173), nên gọi
+  // thẳng http://127.0.0.1:31415 từ trình duyệt sẽ bị chặn. Proxy qua chính origin
+  // của app giữ nguyên kiến trúc browser-local mà không phải cấu hình DASHBOARD_ORIGINS.
+  // Port/máy chủ đổi được qua FREELLMAPI_ORIGIN (.env); catalog và bản ghi provider không đổi theo.
+  async rewrites() {
+    const origin = (process.env.FREELLMAPI_ORIGIN || 'http://127.0.0.1:31415').replace(/\/+$/, '');
+    return [
+      {
+        source: '/freellmapi/:path*',
+        destination: `${origin}/:path*`,
+      },
+    ];
+  },
   async headers() {
     return [
       {

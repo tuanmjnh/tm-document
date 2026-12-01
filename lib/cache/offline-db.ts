@@ -9,6 +9,7 @@ import { SYSTEM_PROFILES, type StyleProfile } from '@/shared/profiles/vn-profile
 import {
   createDefaultAiProviders,
   createDefaultStorageProviders,
+  isLoopbackUrl,
   type UserAiProvider,
   type UserStorageProvider,
 } from '@/shared/providers/catalog';
@@ -588,10 +589,25 @@ export async function wipeAllLocalData(): Promise<void> {
 const AI_PROVIDERS_KEY = 'ai_providers_v2';
 const STORAGE_PROVIDERS_KEY = 'storage_providers_v2';
 
+// Alias máy chủ (rewrite /freellmapi trong next.config.ts) đọc port từ FREELLMAPI_ORIGIN.
+// Bản ghi cũ lưu URL tuyệt đối http://127.0.0.1:<port> → bị FreeLLMAPI chặn CORS và hỏng
+// ngay khi đổi port, nên quy về alias ngay khi đọc; người dùng không phải sửa Base URL tay.
+const SERVER_PROXIED_BASE_ALIAS: Record<string, string> = {
+  freellmapi: '/freellmapi/v1',
+};
+
+function normalizeStoredProvider(provider: UserAiProvider): UserAiProvider {
+  const alias = SERVER_PROXIED_BASE_ALIAS[provider.definitionKey];
+  const baseUrl = (provider.baseUrl || '').trim();
+  if (!alias || !baseUrl || baseUrl === alias) return provider;
+  if (!isLoopbackUrl(baseUrl)) return provider;
+  return { ...provider, baseUrl: alias, mode: 'browser_local' };
+}
+
 export async function listAiProviders(): Promise<UserAiProvider[]> {
   const existing = await getKvValue<UserAiProvider[] | null>(AI_PROVIDERS_KEY, null);
   if (existing && Array.isArray(existing) && existing.length > 0) {
-    return existing;
+    return existing.map(normalizeStoredProvider);
   }
   const seeded = createDefaultAiProviders();
   await setKvValue(AI_PROVIDERS_KEY, seeded);

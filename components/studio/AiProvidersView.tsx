@@ -837,7 +837,7 @@ export function AiProvidersView({
                   </div>
                   <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
                     <span>
-                      {provider.mode === 'browser_local'
+                      {provider.mode === 'browser_local' && !provider.baseUrl.startsWith('/')
                         ? t.settings.browserDirect
                         : t.settings.viaServer}
                     </span>

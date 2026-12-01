@@ -425,7 +425,11 @@ export const AI_PROVIDER_DEFINITIONS: AiProviderDefinition[] = [
     name: 'FreeLLMAPI deployment',
     shortLabel: 'FreeLLM',
     adapterType: 'openai_compatible',
-    baseUrlDefault: 'http://127.0.0.1:31415/v1',
+    // Đi qua alias /freellmapi (rewrite trong next.config.ts) để né CORS và để port
+    // đổi được qua FREELLMAPI_ORIGIN mà không phải sửa catalog hay Base URL đã lưu.
+    // Khi deploy ra máy chủ từ xa không gọi được 127.0.0.1 của người dùng → phải nhập
+    // URL tuyệt đối công khai và khai báo origin app vào DASHBOARD_ORIGINS của FreeLLMAPI.
+    baseUrlDefault: '/freellmapi/v1',
     capabilitiesSupported: ['chat'],
     modelDiscoveryStrategy: 'openai_models',
     docsUrl: null,

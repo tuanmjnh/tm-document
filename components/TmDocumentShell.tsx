@@ -31,6 +31,10 @@ import {
   FileDiff,
   Table2,
   Search,
+  PanelLeft,
+  PanelLeftClose,
+  PanelLeftDashed,
+  Scale,
 } from 'lucide-react';
 import {
   ensureSeededData,
@@ -68,6 +72,7 @@ import { DropdownActions, Slideover } from '@/components/ui/Overlays';
 import {
   QuickSettingsSlideover,
   type ProviderDisplayMode,
+  type SidebarMode,
   type ThemePreference,
 } from '@/components/studio/QuickSettingsSlideover';
 import { DashboardView } from '@/components/studio/DashboardView';
@@ -160,6 +165,7 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
 
   const [themePref, setThemePref] = useState<ThemePreference>('system');
   const [badgeMode, setBadgeMode] = useState<ProviderDisplayMode>('both');
+  const [sidebarMode, setSidebarMode] = useState<SidebarMode>('expanded');
 
   const queryDocId = searchParams.get('docId') || undefined;
   const querySubTab = searchParams.get('tab') || undefined;
@@ -375,6 +381,20 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
     localStorage.setItem('tm_doc_badge_mode', mode);
   }, []);
 
+  const handleChangeSidebarMode = useCallback((mode: SidebarMode) => {
+    setSidebarMode(mode);
+    localStorage.setItem('tm_doc_sidebar_mode', mode);
+  }, []);
+
+  // Cycle: expanded -> rail -> hidden -> expanded
+  const cycleSidebarMode = useCallback(() => {
+    setSidebarMode((prev) => {
+      const next: SidebarMode = prev === 'expanded' ? 'rail' : prev === 'rail' ? 'hidden' : 'expanded';
+      localStorage.setItem('tm_doc_sidebar_mode', next);
+      return next;
+    });
+  }, []);
+
   // Initialize theme, badge mode, Service Worker (with instant update check), and IndexedDB data
   useEffect(() => {
     const savedTheme = localStorage.getItem('tm_doc_theme');
@@ -389,6 +409,11 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
       savedBadge === 'icon' || savedBadge === 'text' || savedBadge === 'both'
         ? savedBadge
         : 'both';
+
+    const savedSidebar = localStorage.getItem('tm_doc_sidebar_mode');
+    const resolvedSidebar: SidebarMode =
+      savedSidebar === 'rail' || savedSidebar === 'hidden' ? savedSidebar : 'expanded';
+    setSidebarMode(resolvedSidebar);
 
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker
@@ -657,27 +682,53 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
         )}
       </AnimatePresence>
 
-      {/* Desktop Linear Glass Sidebar (240px, independent scroll) */}
-      <aside className="hidden lg:flex lg:w-60 lg:shrink-0 lg:flex-col h-full min-h-0 glass-bar border-r z-30">
-        <div className="flex h-12 shrink-0 items-center gap-2.5 border-b border-slate-200/70 dark:border-white/[0.06] px-4">
+      {/* Desktop Linear Glass Sidebar (240px / 80px icon rail, independent scroll) */}
+      {sidebarMode !== 'hidden' && (
+      <aside
+        className={`hidden lg:flex lg:shrink-0 lg:flex-col h-full min-h-0 glass-bar border-r z-30 transition-[width] duration-200 ${
+          sidebarMode === 'rail' ? 'lg:w-20' : 'lg:w-60'
+        }`}
+      >
+        <div
+          className={`flex h-12 shrink-0 items-center border-b border-slate-200/70 dark:border-white/[0.06] ${
+            sidebarMode === 'rail' ? 'gap-2 px-2.5' : 'gap-2.5 px-4'
+          }`}
+        >
           <img
             src="/icon.svg"
             alt="TM Document"
             className="h-6 w-6 rounded-md shrink-0"
             referrerPolicy="no-referrer"
           />
-          <div className="min-w-0 leading-tight">
-            <span className="block text-xs sm:text-sm font-medium tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
-              TM Document
-            </span>
-            <span className="block font-mono-tabular text-[10px] text-slate-400 dark:text-slate-500">
-              v{pkg.version}
-            </span>
-          </div>
+          {sidebarMode !== 'rail' && (
+            <div className="min-w-0 flex-1 leading-tight">
+              <span className="block text-xs sm:text-sm font-medium tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                TM Document
+              </span>
+              <span className="block font-mono-tabular text-[10px] text-slate-400 dark:text-slate-500">
+                v{pkg.version}
+              </span>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={cycleSidebarMode}
+            className="btn-glass h-7 w-7 p-0 shrink-0"
+            aria-label={sidebarMode === 'rail' ? t.nav.sidebarHideShort : t.nav.sidebarRailShort}
+            title={sidebarMode === 'rail' ? t.nav.sidebarHideShort : t.nav.sidebarRailShort}
+          >
+            {sidebarMode === 'rail' ? (
+              <PanelLeftDashed className="h-3.5 w-3.5" />
+            ) : (
+              <PanelLeftClose className="h-3.5 w-3.5" />
+            )}
+          </button>
         </div>
 
         <nav
-          className="flex-1 min-h-0 overflow-y-auto px-2.5 py-3 space-y-0.5"
+          className={`flex-1 min-h-0 overflow-y-auto py-3 space-y-0.5 ${
+            sidebarMode === 'rail' ? 'px-2' : 'px-2.5'
+          }`}
           aria-label={t.nav.mainNavigation}
         >
           {navItems.map((item) => {
@@ -689,14 +740,20 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
                 key={item.id}
                 type="button"
                 onClick={() => navigate(item.id)}
-                className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-xs font-normal transition-colors whitespace-nowrap ${
+                aria-label={item.label}
+                title={item.label}
+                className={`flex w-full items-center rounded-md border text-xs font-normal transition-colors ${
+                  sidebarMode === 'rail'
+                    ? 'h-8 justify-center'
+                    : 'gap-2.5 px-2.5 py-1.5 whitespace-nowrap'
+                } ${
                   active
-                    ? 'bg-blue-600/12 dark:bg-blue-500/18 text-blue-700 dark:text-blue-300 border border-blue-500/20'
-                    : 'text-slate-600 dark:text-slate-400 border border-transparent hover:bg-slate-200/50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100'
+                    ? 'bg-blue-600/12 dark:bg-blue-500/18 text-blue-700 dark:text-blue-300 border-blue-500/20'
+                    : 'text-slate-600 dark:text-slate-400 border-transparent hover:bg-slate-200/50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">{item.label}</span>
+                {sidebarMode !== 'rail' && <span className="truncate">{item.label}</span>}
               </button>
             );
           })}
@@ -704,21 +761,33 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
           <div className="pt-2 mt-2 border-t border-slate-200/60 dark:border-white/[0.06]">
             <Link
               href="/guide"
-              className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-xs font-normal text-slate-600 dark:text-slate-400 border border-transparent hover:bg-slate-200/50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100 transition-colors whitespace-nowrap"
+              aria-label={t.nav.guide}
+              title={t.nav.guide}
+              className={`flex w-full items-center rounded-md border text-xs font-normal text-slate-600 dark:text-slate-400 border-transparent hover:bg-slate-200/50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100 transition-colors ${
+                sidebarMode === 'rail'
+                  ? 'h-8 justify-center'
+                  : 'gap-2.5 px-2.5 py-1.5 whitespace-nowrap'
+              }`}
             >
               <BookOpen className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">{t.nav.guide}</span>
+              {sidebarMode !== 'rail' && <span className="truncate">{t.nav.guide}</span>}
             </Link>
           </div>
         </nav>
 
         <div className="shrink-0 border-t border-slate-200/70 dark:border-white/[0.06] p-3 space-y-2.5">
           {/* Unified Account & Local-First Status Card */}
-          <div className="glass-surface flex items-center gap-2 rounded-md p-2">
+          <div
+            className={`glass-surface flex rounded-md p-2 ${
+              sidebarMode === 'rail' ? 'flex-col items-center gap-2' : 'items-center gap-2'
+            }`}
+          >
             <button
               type="button"
               onClick={() => navigate('settings', { subTab: 'backup' })}
-              className="flex flex-1 items-center gap-2.5 min-w-0 text-left rounded-md hover:opacity-90 transition-opacity"
+              className={`flex items-center min-w-0 text-left rounded-md hover:opacity-90 transition-opacity ${
+                sidebarMode === 'rail' ? 'w-full justify-center' : 'flex-1 gap-2.5'
+              }`}
               aria-label={t.auth.openAccount}
               title={
                 authUser
@@ -821,24 +890,44 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
             )}
           </div>
 
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center">
-            {isOnline ? t.common.onlineCacheSynced : t.common.offlineLocalMode}
-          </p>
-          <div className="flex items-center justify-center gap-3 text-[10px] text-slate-400 dark:text-slate-500">
-            <Link href="/privacy" className="hover:text-slate-700 dark:hover:text-slate-300">
-              {t.nav.privacyShort}
-            </Link>
-            <span aria-hidden="true">·</span>
-            <Link href="/terms" className="hover:text-slate-700 dark:hover:text-slate-300">
-              {t.nav.termsShort}
-            </Link>
-            <span aria-hidden="true">·</span>
-            <Link href="/guide" className="hover:text-slate-700 dark:hover:text-slate-300">
-              {t.nav.guideShort}
-            </Link>
-          </div>
+          {sidebarMode === 'rail' ? (
+            <div className="flex flex-col items-center gap-1.5 text-slate-400 dark:text-slate-500">
+              <Link
+                href="/privacy"
+                aria-label={t.nav.privacyShort}
+                title={t.nav.privacyShort}
+                className="btn-glass h-7 w-7 p-0"
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+              </Link>
+              <Link
+                href="/terms"
+                aria-label={t.nav.termsShort}
+                title={t.nav.termsShort}
+                className="btn-glass h-7 w-7 p-0"
+              >
+                <Scale className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+          ) : (
+            <>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center">
+                {isOnline ? t.common.onlineCacheSynced : t.common.offlineLocalMode}
+              </p>
+              <div className="flex items-center justify-center gap-3 text-[10px] text-slate-400 dark:text-slate-500">
+                <Link href="/privacy" className="hover:text-slate-700 dark:hover:text-slate-300">
+                  {t.nav.privacyShort}
+                </Link>
+                <span aria-hidden="true">·</span>
+                <Link href="/terms" className="hover:text-slate-700 dark:hover:text-slate-300">
+                  {t.nav.termsShort}
+                </Link>
+              </div>
+            </>
+          )}
         </div>
       </aside>
+      )}
 
       {/* Main Content Shell (independent scroll & min-h-0) */}
       <div className="flex flex-1 flex-col min-w-0 min-h-0 h-full">
@@ -872,6 +961,17 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
                 {currentNavLabel}
               </span>
             </div>
+            {sidebarMode === 'hidden' && (
+              <button
+                type="button"
+                onClick={() => handleChangeSidebarMode('expanded')}
+                className="btn-glass hidden lg:flex h-8 w-8 p-0 shrink-0"
+                aria-label={t.nav.sidebarShowShort}
+                title={t.nav.sidebarShowShort}
+              >
+                <PanelLeft className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
@@ -1361,6 +1461,8 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
         onChangeTheme={handleChangeTheme}
         badgeMode={badgeMode}
         onChangeBadgeMode={handleChangeBadgeMode}
+        sidebarMode={sidebarMode}
+        onChangeSidebarMode={handleChangeSidebarMode}
         isOnline={isOnline}
         aiProviders={aiProviders}
         storageProviders={storageProviders}

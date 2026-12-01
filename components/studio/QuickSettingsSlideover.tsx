@@ -19,6 +19,9 @@ import {
   CheckCircle2,
   Wifi,
   WifiOff,
+  LayoutPanelLeft,
+  PanelLeftClose,
+  PanelLeftDashed,
 } from 'lucide-react';
 import { useI18n } from '@/lib/i18n/I18nProvider';
 import type { UserAiProvider, UserStorageProvider } from '@/shared/providers/catalog';
@@ -45,6 +48,7 @@ import { ConfirmModal, Slideover } from '@/components/ui/Overlays';
 
 export type ThemePreference = 'light' | 'dark' | 'system';
 export type ProviderDisplayMode = 'both' | 'icon' | 'text';
+export type SidebarMode = 'expanded' | 'rail' | 'hidden';
 
 interface QuickSettingsSlideoverProps {
   open: boolean;
@@ -53,6 +57,8 @@ interface QuickSettingsSlideoverProps {
   onChangeTheme: (pref: ThemePreference) => void;
   badgeMode: ProviderDisplayMode;
   onChangeBadgeMode: (mode: ProviderDisplayMode) => void;
+  sidebarMode: SidebarMode;
+  onChangeSidebarMode: (mode: SidebarMode) => void;
   isOnline: boolean;
   aiProviders: UserAiProvider[];
   storageProviders: UserStorageProvider[];
@@ -71,6 +77,8 @@ export function QuickSettingsSlideover({
   onChangeTheme,
   badgeMode,
   onChangeBadgeMode,
+  sidebarMode,
+  onChangeSidebarMode,
   isOnline,
   aiProviders,
   storageProviders,
@@ -250,6 +258,34 @@ export function QuickSettingsSlideover({
                   </button>
                 );
               })}
+            </div>
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                {t.quickSettings.sidebarDisplay}
+              </span>
+              <div className="flex items-center gap-0.5 rounded-lg bg-slate-100 dark:bg-slate-800/80 p-0.5 text-[11px]">
+                {(
+                  [
+                    { id: 'expanded', label: t.quickSettings.sidebarExpanded, icon: LayoutPanelLeft },
+                    { id: 'rail', label: t.quickSettings.sidebarRail, icon: PanelLeftClose },
+                    { id: 'hidden', label: t.quickSettings.sidebarHidden, icon: PanelLeftDashed },
+                  ] as const
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => onChangeSidebarMode(m.id)}
+                    className={`flex items-center gap-1 rounded-md px-2 py-1 font-normal transition-colors ${
+                      sidebarMode === m.id
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    <m.icon className="h-3 w-3" />
+                    <span>{m.label}</span>
+                  </button>
+                ))}
+              </div>
             </div>
           </section>
 
