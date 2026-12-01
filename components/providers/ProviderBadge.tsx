@@ -127,7 +127,13 @@ export function ProviderBadge({
   const iconClass = size === 'md' ? 'h-4 w-4' : 'h-3.5 w-3.5';
 
   return (
-    <span className="inline-flex items-center gap-2 min-w-0">
+    <span
+      className={
+        display === 'icon'
+          ? 'inline-flex items-center shrink-0'
+          : 'inline-flex items-center gap-2 min-w-0'
+      }
+    >
       {display !== 'text' && (
         <span
           className={`inline-flex items-center justify-center shrink-0 text-white shadow-xs ${boxClass}`}

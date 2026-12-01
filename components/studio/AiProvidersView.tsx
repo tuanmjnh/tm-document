@@ -579,7 +579,7 @@ export function AiProvidersView({
           title={t.aiPage.title}
           subtitle={t.aiPage.subtitle}
           actions={
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <CompactButton
                 type="button"
                 variant="secondary"
@@ -604,13 +604,13 @@ export function AiProvidersView({
         />
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div>
+          <div className="min-w-0 flex-1 basis-[200px]">
             <h2 className="text-sm font-medium text-slate-900 dark:text-slate-100">
               {t.aiPage.title}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">{t.aiPage.subtitle}</p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <CompactButton
               type="button"
               variant="secondary"
@@ -817,38 +817,41 @@ export function AiProvidersView({
                   />
                 </div>
 
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600 dark:text-slate-400">
-                  <button
-                    type="button"
-                    onClick={() => openModelsModalForProvider(provider)}
-                    className="btn-glass h-7 px-2 font-mono-tabular text-[11px] max-w-full"
-                    title={t.aiPage.manageModelsBtn}
-                  >
-                    <ListFilter className="h-3 w-3 text-blue-600 dark:text-blue-400 shrink-0" />
-                    <span className="truncate max-w-[180px] text-slate-800 dark:text-slate-200">
-                      {provider.selectedModel}
+                <div className="flex flex-col gap-1.5 text-xs text-slate-600 dark:text-slate-400">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openModelsModalForProvider(provider)}
+                      className="btn-glass h-7 px-2 font-mono-tabular text-[11px] max-w-full"
+                      title={t.aiPage.manageModelsBtn}
+                    >
+                      <ListFilter className="h-3 w-3 text-blue-600 dark:text-blue-400 shrink-0" />
+                      <span className="truncate max-w-[160px] sm:max-w-[180px] text-slate-800 dark:text-slate-200">
+                        {provider.selectedModel}
+                      </span>
+                      <span className="text-slate-400">·</span>
+                      <span className="shrink-0">
+                        {provider.models.length} {t.settings.modelsUnit}
+                      </span>
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    <span>
+                      {provider.mode === 'browser_local'
+                        ? t.settings.browserDirect
+                        : t.settings.viaServer}
                     </span>
-                    <span className="text-slate-400">·</span>
-                    <span className="shrink-0">
-                      {provider.models.length} {t.settings.modelsUnit}
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {provider.adapterType === 'google_gemini_server'
+                        ? t.settings.serverKeySafe
+                        : !def.requiresKey
+                        ? t.settings.noKeyRequired
+                        : sessionKeyLoaded
+                        ? t.settings.sessionKeyLoaded
+                        : t.settings.sessionKeyMissing}
                     </span>
-                  </button>
-                  <span>·</span>
-                  <span>
-                    {provider.mode === 'browser_local'
-                      ? t.settings.browserDirect
-                      : t.settings.viaServer}
-                  </span>
-                  <span>·</span>
-                  <span>
-                    {provider.adapterType === 'google_gemini_server'
-                      ? t.settings.serverKeySafe
-                      : !def.requiresKey
-                      ? t.settings.noKeyRequired
-                      : sessionKeyLoaded
-                      ? t.settings.sessionKeyLoaded
-                      : t.settings.sessionKeyMissing}
-                  </span>
+                  </div>
                 </div>
 
                 <div className="flex items-start gap-2 rounded-xl bg-slate-100/80 dark:bg-slate-800/70 px-3 py-2.5 text-xs">
@@ -881,8 +884,8 @@ export function AiProvidersView({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between gap-2 border-t border-slate-200/70 dark:border-slate-800/80 pt-3">
-                <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 dark:border-slate-800/80 pt-3">
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                   <CompactButton
                     type="button"
                     variant="ghost"
@@ -896,6 +899,7 @@ export function AiProvidersView({
                     variant="secondary"
                     size="sm"
                     onClick={() => openModelsModalForProvider(provider)}
+                    className="hidden sm:inline-flex"
                   >
                     <ListFilter className="h-3.5 w-3.5" />
                     <span>
@@ -909,6 +913,7 @@ export function AiProvidersView({
                   size="sm"
                   disabled={isTesting}
                   onClick={() => handleRunSingleAiTest(provider)}
+                  className="shrink-0"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${isTesting ? 'animate-spin' : ''}`} />
                   <span>{t.settings.testBtn}</span>

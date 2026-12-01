@@ -17,6 +17,7 @@ import {
   Trash2,
   Archive,
   Sparkles,
+  Stamp,
 } from 'lucide-react';
 import {
   cleanPdfWatermarks,
@@ -45,11 +46,13 @@ import {
   type BatchProgressItem,
   type BatchProgressState,
 } from '@/components/ui/BatchProgressPanel';
+import { PdfSignStampPanel } from '@/components/studio/pdf/PdfSignStampPanel';
 
 type PdfTab =
   | 'merge'
   | 'split'
   | 'rotate'
+  | 'sign-stamp'
   | 'img2pdf'
   | 'pdf2img'
   | 'watermark'
@@ -74,6 +77,7 @@ const VALID_PDF_TABS: PdfTab[] = [
   'merge',
   'split',
   'rotate',
+  'sign-stamp',
   'img2pdf',
   'pdf2img',
   'watermark',
@@ -642,6 +646,7 @@ export function PdfToolsView({
     { id: 'merge', label: t.pdf.tabMerge, icon: Files },
     { id: 'split', label: t.pdf.tabSplit, icon: Scissors },
     { id: 'rotate', label: t.pdf.tabRotate, icon: RotateCw },
+    { id: 'sign-stamp', label: isEn ? 'Sign, Stamp & QR' : 'Ký tên, Đóng dấu & QR', icon: Stamp },
     { id: 'img2pdf', label: t.pdf.tabImg2Pdf, icon: Images },
     { id: 'pdf2img', label: t.pdf.tabPdf2Img, icon: FileImage },
     { id: 'watermark', label: t.pdf.tabWatermark, icon: Eraser },
@@ -718,6 +723,9 @@ export function PdfToolsView({
         </div>
       )}
 
+      {tab === 'sign-stamp' ? (
+        <PdfSignStampPanel onDataChanged={onDataChanged} />
+      ) : (
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 items-start">
         <div
           className={`${
@@ -1298,6 +1306,7 @@ export function PdfToolsView({
         </div>
         )}
       </div>
+      )}
 
       {tab === 'pdf2img' && outputs.length > 0 && (
         <div className="glass-surface rounded-2xl p-5 space-y-4">

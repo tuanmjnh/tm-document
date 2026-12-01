@@ -1,11 +1,13 @@
 import { Suspense } from 'react';
 import { notFound } from 'next/navigation';
-import { AuthGate } from '@/components/auth/AuthGate';
 import { TmDocumentShell, type ViewId } from '@/components/TmDocumentShell';
 
 const ROUTE_VIEWS: ViewId[] = [
   'dashboard',
   'editor',
+  'templates',
+  'compare',
+  'excel',
   'convert',
   'pdf',
   'image',
@@ -32,9 +34,7 @@ export default async function WorkspaceViewPage({
 
   return (
     <Suspense fallback={null}>
-      <AuthGate>
-        <TmDocumentShell routeView={view as ViewId} />
-      </AuthGate>
+      <TmDocumentShell routeView={view as ViewId} />
     </Suspense>
   );
 }

@@ -56,7 +56,7 @@ interface FirebaseAuthContextValue {
 const DEFAULT_MONGO_STATUS: MongoServerStatus = {
   mongoConfigured: false,
   mongoConnected: false,
-  dbName: 'tm_document',
+  dbName: 'tm-document',
   firebaseProjectId: FIREBASE_PROJECT_META.projectId,
   firebaseDatabaseId: FIREBASE_PROJECT_META.firestoreDatabaseId,
   backupCount: 0,
@@ -74,25 +74,33 @@ export function FirebaseAuthProvider({ children }: { children: ReactNode }) {
 
   const syncAccountWithServer = useCallback(async (firebaseUser: User | null, upsert = false) => {
     try {
-      const headers: Record<string, string> = {};
-      if (firebaseUser) {
-        const token = await firebaseUser.getIdToken();
-        headers.Authorization = `Bearer ${token}`;
-      }
+      const callApi = async (forceRefresh: boolean) => {
+        const headers: Record<string, string> = {};
+        if (firebaseUser) {
+          const token = await firebaseUser.getIdToken(forceRefresh);
+          headers.Authorization = `Bearer ${token}`;
+        }
 
-      const method = firebaseUser && upsert ? 'POST' : 'GET';
-      const res = await fetch('/api/v1/auth/me', {
-        method,
-        headers,
-        cache: 'no-store',
-      });
+        const method = firebaseUser && upsert ? 'POST' : 'GET';
+        return fetch('/api/v1/auth/me', {
+          method,
+          headers,
+          cache: 'no-store',
+        });
+      };
+
+      let res = await callApi(false);
+      if (res.status === 401 && firebaseUser) {
+        res = await callApi(true);
+      }
       const json = await res.json().catch(() => null);
 
       if (res.ok && json?.ok && json.data) {
+        setAuthError(null);
         setMongoStatus({
           mongoConfigured: Boolean(json.data.mongoConfigured),
           mongoConnected: Boolean(json.data.mongoConnected),
-          dbName: json.data.dbName || 'tm_document',
+          dbName: json.data.dbName || 'tm-document',
           firebaseProjectId: json.data.firebaseProjectId || FIREBASE_PROJECT_META.projectId,
           firebaseDatabaseId:
             json.data.firebaseDatabaseId || FIREBASE_PROJECT_META.firestoreDatabaseId,

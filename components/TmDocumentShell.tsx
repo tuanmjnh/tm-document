@@ -25,7 +25,12 @@ import {
   Wrench,
   Archive,
   LogIn,
+  LogOut,
   UserRound,
+  FileSpreadsheet,
+  FileDiff,
+  Table2,
+  Search,
 } from 'lucide-react';
 import {
   ensureSeededData,
@@ -59,7 +64,7 @@ import { PWASplashScreen } from '@/components/pwa/PWASplashScreen';
 import { PWAInstallButton } from '@/components/pwa/PWAInstallButton';
 import { NotificationCenter } from '@/components/pwa/NotificationCenter';
 import { ModelSelector } from '@/components/ai/ModelSelector';
-import { Slideover } from '@/components/ui/Overlays';
+import { DropdownActions, Slideover } from '@/components/ui/Overlays';
 import {
   QuickSettingsSlideover,
   type ProviderDisplayMode,
@@ -72,6 +77,10 @@ import { PdfToolsView } from '@/components/studio/PdfToolsView';
 import { ImageStudioView } from '@/components/studio/ImageStudioView';
 import { LibraryActivityView } from '@/components/studio/LibraryActivityView';
 import { ProfilesView } from '@/components/studio/ProfilesView';
+import { TemplatesView } from '@/components/studio/TemplatesView';
+import { CompareView } from '@/components/studio/CompareView';
+import { ExcelToolsView } from '@/components/studio/ExcelToolsView';
+import { CommandPalette } from '@/components/studio/CommandPalette';
 import { SettingsPwaView, type SettingsTab } from '@/components/studio/SettingsPwaView';
 import {
   UtilitiesStudioView,
@@ -79,10 +88,15 @@ import {
 } from '@/components/studio/utilities/UtilitiesStudioView';
 import { readPageOptions, writePageOptions } from '@/lib/storage/page-options';
 import { useFirebaseAuth } from '@/components/auth/FirebaseAuthProvider';
+import { scheduleIdleOfflineWarmup } from '@/lib/pwa/offline-manager';
+import { runAutoCloudBackupIfNeeded } from '@/lib/backup/auto-cloud-backup';
 
 export type ViewId =
   | 'dashboard'
   | 'editor'
+  | 'templates'
+  | 'compare'
+  | 'excel'
   | 'convert'
   | 'pdf'
   | 'image'
@@ -95,6 +109,9 @@ export type ViewId =
 const VALID_VIEWS: ViewId[] = [
   'dashboard',
   'editor',
+  'templates',
+  'compare',
+  'excel',
   'convert',
   'pdf',
   'image',
@@ -117,19 +134,29 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
   const searchParams = useSearchParams();
   const { t, locale } = useI18n();
   const isEn = locale === 'en';
-  const { user: authUser, signingIn, signInWithGoogle } = useFirebaseAuth();
+  const {
+    user: authUser,
+    mongoStatus,
+    signingIn,
+    signInWithGoogle,
+    signOut,
+    getIdToken,
+  } = useFirebaseAuth();
   const isOnline = useOnlineStatus();
   const prevOnlineRef = useRef<boolean | null>(null);
 
   const [ready, setReady] = useState(false);
+  const [offlineViewOverride, setOfflineViewOverride] = useState<ViewId | null>(null);
   const queryView = searchParams.get('view') as ViewId | null;
-  const activeView: ViewId =
+  const serverView: ViewId =
     routeView === 'dashboard' && queryView && VALID_VIEWS.includes(queryView)
       ? queryView
       : routeView;
+  const activeView: ViewId = offlineViewOverride ?? serverView;
   const [viewTransitioning, setViewTransitioning] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [quickSettingsOpen, setQuickSettingsOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
 
   const [themePref, setThemePref] = useState<ThemePreference>('system');
   const [badgeMode, setBadgeMode] = useState<ProviderDisplayMode>('both');
@@ -159,17 +186,21 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
   );
 
   const resolvedUtilitiesTab: UtilityTabId =
-    querySubTab === 'text' ||
-    querySubTab === 'encode' ||
-    querySubTab === 'random' ||
-    querySubTab === 'icons' ||
-    querySubTab === 'editor'
+    !isOnline || offlineViewOverride !== null
+      ? utilitiesTab
+      : querySubTab === 'text' ||
+        querySubTab === 'encode' ||
+        querySubTab === 'random' ||
+        querySubTab === 'icons' ||
+        querySubTab === 'editor'
       ? querySubTab
       : utilitiesTab;
 
   const resolvedSettingsSubTab: SettingsTab =
     activeView === 'ai'
       ? 'ai'
+      : !isOnline || offlineViewOverride !== null
+      ? settingsSubTab
       : querySubTab === 'ai' ||
         querySubTab === 'storage' ||
         querySubTab === 'backup' ||
@@ -193,6 +224,21 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
     () => [
       { id: 'dashboard', label: t.nav.dashboard, icon: LayoutGrid },
       { id: 'editor', label: t.nav.editor, icon: FileText },
+      {
+        id: 'templates',
+        label: isEn ? 'Templates (Word/Excel)' : 'Mẫu Word & Excel',
+        icon: FileSpreadsheet,
+      },
+      {
+        id: 'compare',
+        label: isEn ? 'Compare Docs (Diff)' : 'So sánh văn bản',
+        icon: FileDiff,
+      },
+      {
+        id: 'excel',
+        label: isEn ? 'Excel Merger & Cleaner' : 'Gộp & Chuẩn hóa Excel',
+        icon: Table2,
+      },
       { id: 'convert', label: t.nav.convert, icon: ArrowRightLeft },
       { id: 'pdf', label: t.nav.pdf, icon: Scissors },
       { id: 'image', label: t.nav.image, icon: ImageIcon },
@@ -201,7 +247,7 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
       { id: 'profiles', label: t.nav.profiles, icon: ShieldCheck },
       { id: 'settings', label: t.nav.settings, icon: Settings },
     ],
-    [t]
+    [t, isEn]
   );
 
   const mobilePrimaryTabs: Array<{ id: ViewId; label: string; icon: typeof LayoutGrid }> = useMemo(
@@ -347,7 +393,10 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker
         .register('/sw.js', { scope: '/' })
-        .then((reg) => reg.update().catch(() => undefined))
+        .then((reg) => {
+          reg.update().catch(() => undefined);
+          scheduleIdleOfflineWarmup();
+        })
         .catch(() => undefined);
 
       navigator.serviceWorker.addEventListener('message', (event) => {
@@ -356,7 +405,12 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
             const url = new URL(event.data.url, window.location.origin);
             const v = url.searchParams.get('view') as ViewId | null;
             if (v && VALID_VIEWS.includes(v)) {
-              router.push(v === 'dashboard' ? '/' : `/${v}`);
+              if (!navigator.onLine) {
+                setOfflineViewOverride(v);
+                window.history.pushState(null, '', v === 'dashboard' ? '/' : `/${v}`);
+              } else {
+                router.push(v === 'dashboard' ? '/' : `/${v}`);
+              }
             }
           } catch {
             // ignore
@@ -364,6 +418,29 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
         }
       });
     }
+
+    // Keep browser Back/Forward buttons working smoothly in offline client-side mode
+    const handlePopState = () => {
+      if (navigator.onLine) return;
+      const seg = window.location.pathname.replace(/^\/+|\/+$/g, '') as ViewId;
+      const params = new URLSearchParams(window.location.search);
+      const tab = params.get('tab');
+      const nextView: ViewId = seg && VALID_VIEWS.includes(seg) ? seg : 'dashboard';
+      setOfflineViewOverride(nextView);
+      if (
+        nextView === 'settings' &&
+        (tab === 'ai' || tab === 'storage' || tab === 'backup' || tab === 'pwa' || tab === 'notifications')
+      ) {
+        setSettingsSubTab(tab);
+      }
+      if (
+        nextView === 'utilities' &&
+        (tab === 'text' || tab === 'encode' || tab === 'random' || tab === 'icons' || tab === 'editor')
+      ) {
+        setUtilitiesTab(tab);
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
 
     const media = window.matchMedia('(prefers-color-scheme: dark)');
     const onMediaChange = () => {
@@ -417,6 +494,7 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
 
     return () => {
       active = false;
+      window.removeEventListener('popstate', handlePopState);
       media.removeEventListener('change', onMediaChange);
     };
   }, [loadWorkspaceData, router]);
@@ -470,6 +548,23 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
     };
   }, [activeView, t]);
 
+  // Smart Auto Cloud Backup scheduler (runs silently only when online, signed in, MongoDB connected, and data changed)
+  useEffect(() => {
+    if (!ready || !isOnline || !authUser || !mongoStatus.mongoConnected) return;
+    let active = true;
+    const tick = () => {
+      if (!active) return;
+      runAutoCloudBackupIfNeeded({ getIdToken }).catch(() => undefined);
+    };
+    const initialTimer = window.setTimeout(tick, 15_000);
+    const intervalId = window.setInterval(tick, 120_000);
+    return () => {
+      active = false;
+      window.clearTimeout(initialTimer);
+      window.clearInterval(intervalId);
+    };
+  }, [ready, isOnline, authUser, mongoStatus.mongoConnected, getIdToken]);
+
   const navigate = useCallback(
     (view: string, opts?: { docId?: string; subTab?: string }) => {
       const target: ViewId = VALID_VIEWS.includes(view as ViewId)
@@ -512,10 +607,21 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
         setViewTransitioning(true);
         window.setTimeout(() => setViewTransitioning(false), 200);
       }
-      router.push(href);
+      if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+        // Pure client-side route switching offline: zero RSC network requests!
+        setOfflineViewOverride(target);
+        try {
+          window.history.pushState(null, '', href);
+        } catch {
+          // ignore
+        }
+      } else {
+        setOfflineViewOverride(null);
+        router.push(href);
+      }
       setMobileMoreOpen(false);
     },
-    [activeView, router]
+    [activeView, isOnline, router]
   );
 
   const currentNavLabel =
@@ -523,6 +629,9 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
       ? t.nav.settings
       : navItems.find((n) => n.id === activeView)?.label || t.nav.dashboard;
   const isSecondaryMobileView =
+    activeView === 'templates' ||
+    activeView === 'compare' ||
+    activeView === 'excel' ||
     activeView === 'pdf' ||
     activeView === 'image' ||
     activeView === 'utilities' ||
@@ -603,7 +712,115 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
           </div>
         </nav>
 
-        <div className="shrink-0 border-t border-slate-200/70 dark:border-white/[0.06] p-3 space-y-2">
+        <div className="shrink-0 border-t border-slate-200/70 dark:border-white/[0.06] p-3 space-y-2.5">
+          {/* Unified Account & Local-First Status Card */}
+          <div className="glass-surface flex items-center gap-2 rounded-md p-2">
+            <button
+              type="button"
+              onClick={() => navigate('settings', { subTab: 'backup' })}
+              className="flex flex-1 items-center gap-2.5 min-w-0 text-left rounded-md hover:opacity-90 transition-opacity"
+              aria-label={t.auth.openAccount}
+              title={
+                authUser
+                  ? authUser.email || authUser.displayName || t.auth.account
+                  : isEn
+                  ? 'Local-first storage & backup settings'
+                  : 'Mở cài đặt Sao lưu & Tài khoản'
+              }
+            >
+              {authUser ? (
+                <span className="relative shrink-0">
+                  {authUser.photoURL ? (
+                    <img
+                      src={authUser.photoURL}
+                      alt=""
+                      referrerPolicy="no-referrer"
+                      className="h-7 w-7 rounded-md object-cover shrink-0"
+                    />
+                  ) : (
+                    <span className="flex h-7 w-7 items-center justify-center rounded-md bg-blue-500/12 text-blue-600 dark:text-blue-400">
+                      <UserRound className="h-3.5 w-3.5" aria-hidden="true" />
+                    </span>
+                  )}
+                  {mongoStatus.mongoConnected && (
+                    <span
+                      className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-900"
+                      aria-hidden="true"
+                    />
+                  )}
+                </span>
+              ) : (
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-blue-500/10 text-blue-600 dark:text-blue-400">
+                  <HardDrive className="h-3.5 w-3.5" aria-hidden="true" />
+                </span>
+              )}
+
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate leading-tight">
+                  {authUser
+                    ? authUser.displayName || authUser.email || t.auth.account
+                    : isEn
+                    ? 'Local Mode'
+                    : 'Chế độ cục bộ'}
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 truncate leading-tight">
+                  {authUser
+                    ? authUser.email ||
+                      (mongoStatus.mongoConnected
+                        ? isEn
+                          ? 'Cloud synced'
+                          : 'Đã đồng bộ Cloud'
+                        : isEn
+                        ? 'Google account'
+                        : 'Tài khoản Google')
+                    : isEn
+                    ? 'Backup & Sign in'
+                    : 'Sao lưu & Đăng nhập'}
+                </p>
+              </div>
+            </button>
+
+            {authUser ? (
+              <DropdownActions
+                label={t.auth.openAccount}
+                items={[
+                  {
+                    id: 'backup-account',
+                    label: isEn ? 'Backup & Account' : 'Sao lưu & Tài khoản',
+                    icon: Archive,
+                    onClick: () => navigate('settings', { subTab: 'backup' }),
+                  },
+                  {
+                    id: 'sign-out',
+                    label: isEn ? 'Sign out' : 'Đăng xuất',
+                    icon: LogOut,
+                    danger: true,
+                    onClick: () => {
+                      signOut().catch(() => undefined);
+                    },
+                  },
+                ]}
+              />
+            ) : (
+              <button
+                type="button"
+                disabled={signingIn || !isOnline}
+                onClick={() => {
+                  signInWithGoogle().catch(() => undefined);
+                }}
+                className="btn-glass h-7 w-7 p-0 shrink-0 disabled:opacity-45"
+                aria-label={isEn ? 'Sign in with Google' : 'Đăng nhập Google'}
+                title={
+                  isEn
+                    ? 'Sign in with Google for Cloud Backup'
+                    : 'Đăng nhập Google để sao lưu đám mây'
+                }
+              >
+                <LogIn className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
           <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center">
             {isOnline ? t.common.onlineCacheSynced : t.common.offlineLocalMode}
           </p>
@@ -626,15 +843,23 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
       {/* Main Content Shell (independent scroll & min-h-0) */}
       <div className="flex flex-1 flex-col min-w-0 min-h-0 h-full">
         {/* Compact Linear Glass Header */}
-        <header className="shrink-0 z-20 flex h-12 items-center justify-between gap-3 border-b glass-bar px-3.5 sm:px-5">
+        <header className="shrink-0 z-20 flex h-12 items-center justify-between gap-2 border-b glass-bar px-3 sm:px-5">
           <div className="flex items-center gap-2 min-w-0">
-            <img
-              src="/icon.svg"
-              alt="TM Document"
-              className="h-6 w-6 rounded-md lg:hidden shrink-0"
-              referrerPolicy="no-referrer"
-            />
-            <div className="flex items-center gap-2 text-xs sm:text-sm min-w-0">
+            <button
+              type="button"
+              onClick={() => navigate('dashboard')}
+              aria-label="TM Document"
+              title="TM Document"
+              className="flex h-8 w-8 items-center justify-center rounded-md lg:hidden shrink-0 hover:bg-slate-200/60 dark:hover:bg-slate-800/70 transition-colors"
+            >
+              <img
+                src="/icon.svg"
+                alt="TM Document"
+                className="h-6 w-6 rounded-md shrink-0"
+                referrerPolicy="no-referrer"
+              />
+            </button>
+            <div className="hidden sm:flex items-center gap-2 text-xs sm:text-sm min-w-0">
               <button
                 type="button"
                 onClick={() => navigate('dashboard')}
@@ -642,22 +867,36 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
               >
                 TM Document
               </button>
-              <span className="text-slate-400 hidden sm:inline" aria-hidden="true">/</span>
-              <span className="text-xs font-normal text-slate-500 dark:text-slate-400 truncate hidden sm:inline">
+              <span className="text-slate-400" aria-hidden="true">/</span>
+              <span className="text-xs font-normal text-slate-500 dark:text-slate-400 truncate">
                 {currentNavLabel}
               </span>
             </div>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {/* 1. Compose primary button */}
+            {/* 0. Command Palette quick trigger (Ctrl+K) — icon-only on mobile/tablet */}
+            <button
+              type="button"
+              onClick={() => setCommandPaletteOpen(true)}
+              className="btn-glass h-8 w-8 p-0 md:w-auto md:px-2.5 shrink-0 text-slate-500 dark:text-slate-400"
+              aria-label={isEn ? 'Quick Search (Ctrl+K)' : 'Tìm nhanh (Ctrl+K)'}
+              title={isEn ? 'Quick Search & Jump (Ctrl+K)' : 'Tìm & điều hướng nhanh (Ctrl+K)'}
+            >
+              <Search className="h-3.5 w-3.5" />
+              <span className="hidden md:inline text-[11px] font-mono-tabular">Ctrl+K</span>
+            </button>
+
+            {/* 1. Compose primary button — icon-only on mobile (<sm), icon + label on sm+ */}
             <button
               type="button"
               onClick={() => navigate('editor')}
-              className="hidden sm:inline-flex btn-glass-primary h-8 px-2.5 shrink-0"
+              aria-label={t.common.compose}
+              title={t.common.compose}
+              className="btn-glass-primary h-8 w-8 p-0 sm:w-auto sm:px-2.5 shrink-0"
             >
               <Plus className="h-3.5 w-3.5" />
-              <span>{t.common.compose}</span>
+              <span className="hidden sm:inline">{t.common.compose}</span>
             </button>
 
             {/* 2. AI Model Selector */}
@@ -701,55 +940,27 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
             >
               <Settings className="h-3.5 w-3.5" />
             </button>
-
-            {/* 5. Google Account / Backup quick trigger */}
-            {authUser ? (
-              <button
-                type="button"
-                onClick={() => navigate('settings', { subTab: 'backup' })}
-                className="btn-glass h-8 w-8 p-0 shrink-0"
-                aria-label={t.auth.openAccount}
-                title={authUser.email || authUser.displayName || t.auth.account}
-              >
-                {authUser.photoURL ? (
-                  <img
-                    src={authUser.photoURL}
-                    alt=""
-                    referrerPolicy="no-referrer"
-                    className="h-4 w-4 rounded-sm object-cover shrink-0"
-                  />
-                ) : (
-                  <UserRound className="h-4 w-4 shrink-0" aria-hidden="true" />
-                )}
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={signingIn || !isOnline}
-                onClick={() => {
-                  signInWithGoogle().catch(() => undefined);
-                }}
-                className="btn-glass h-8 px-2.5 shrink-0"
-                title={
-                  isEn
-                    ? 'Sign in with Google for MongoDB Cloud Backup'
-                    : 'Đăng nhập Google để sao lưu lên MongoDB'
-                }
-              >
-                <LogIn className="h-3.5 w-3.5" />
-                <span className="hidden xl:inline text-xs">
-                  {isEn ? 'Google' : 'Đăng nhập'}
-                </span>
-              </button>
-            )}
           </div>
         </header>
 
         {/* Non-intrusive offline connectivity bar */}
         {!isOnline && (
-          <div className="shrink-0 flex items-center justify-center gap-2 border-b border-amber-200/80 dark:border-amber-900/80 bg-amber-50/90 dark:bg-amber-950/70 px-4 py-1 text-xs font-medium text-amber-900 dark:text-amber-200">
-            <WifiOff className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">{t.common.offlineBanner}</span>
+          <div className="shrink-0 flex items-center justify-between gap-2 border-b border-amber-200/80 dark:border-amber-900/80 bg-amber-50/90 dark:bg-amber-950/70 px-4 py-1.5 text-xs text-amber-900 dark:text-amber-200">
+            <div className="flex items-center gap-2 min-w-0">
+              <WifiOff className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate font-normal">
+                {isEn
+                  ? 'Offline Mode Active — Editor, PDF, Image, Converter, Utilities, IndexedDB & .json Backup work locally.'
+                  : 'Chế độ ngoại tuyến đang bật — Soạn thảo, PDF, Ảnh, Chuyển đổi, Tiện ích & Sao lưu .json hoạt động bình thường.'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate('settings', { subTab: 'pwa' })}
+              className="btn-glass h-6 px-2 text-[11px] shrink-0"
+            >
+              {isEn ? 'Offline status' : 'Chi tiết Offline'}
+            </button>
           </div>
         )}
 
@@ -797,6 +1008,21 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
                   onDataChanged={loadWorkspaceData}
                 />
               )}
+              {activeView === 'templates' && (
+                <TemplatesView
+                  aiProviders={aiProviders}
+                  selectedProviderId={effectiveProviderId}
+                  selectedModel={effectiveModel}
+                  isOnline={isOnline}
+                  onDataChanged={loadWorkspaceData}
+                />
+              )}
+              {activeView === 'compare' && (
+                <CompareView docs={docs} onDataChanged={loadWorkspaceData} />
+              )}
+              {activeView === 'excel' && (
+                <ExcelToolsView onDataChanged={loadWorkspaceData} />
+              )}
               {activeView === 'convert' && (
                 <ConverterStudioView
                   profiles={profiles}
@@ -839,7 +1065,11 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
                       utilitiesTab: tab,
                       settingsSubTab: resolvedSettingsSubTab,
                     });
-                    router.replace(`/utilities?tab=${tab}`, { scroll: false });
+                    if (!isOnline || offlineViewOverride !== null) {
+                      window.history.replaceState(null, '', `/utilities?tab=${tab}`);
+                    } else {
+                      router.replace(`/utilities?tab=${tab}`, { scroll: false });
+                    }
                   }}
                 />
               )}
@@ -866,7 +1096,11 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
                       utilitiesTab: resolvedUtilitiesTab,
                       settingsSubTab: tab,
                     });
-                    router.replace(`/settings?tab=${tab}`, { scroll: false });
+                    if (!isOnline || offlineViewOverride !== null) {
+                      window.history.replaceState(null, '', `/settings?tab=${tab}`);
+                    } else {
+                      router.replace(`/settings?tab=${tab}`, { scroll: false });
+                    }
                   }}
                   onTestAiProvider={handleTestAiProvider}
                   onTestStorageProvider={handleTestStorageProvider}
@@ -929,6 +1163,91 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
         subtitle={t.nav.mobileMoreSubtitle}
       >
         <div className="space-y-5">
+          {/* Account & Local-First Status Card (Mobile/Tablet equivalent of Sidebar footer) */}
+          <div className="glass-surface flex items-center justify-between gap-2.5 rounded-md p-2.5">
+            <button
+              type="button"
+              onClick={() => navigate('settings', { subTab: 'backup' })}
+              className="flex flex-1 items-center gap-2.5 min-w-0 text-left"
+              aria-label={t.auth.openAccount}
+            >
+              {authUser ? (
+                <span className="relative shrink-0">
+                  {authUser.photoURL ? (
+                    <img
+                      src={authUser.photoURL}
+                      alt=""
+                      referrerPolicy="no-referrer"
+                      className="h-8 w-8 rounded-md object-cover shrink-0"
+                    />
+                  ) : (
+                    <span className="flex h-8 w-8 items-center justify-center rounded-md bg-blue-500/12 text-blue-600 dark:text-blue-400">
+                      <UserRound className="h-4 w-4" aria-hidden="true" />
+                    </span>
+                  )}
+                  {mongoStatus.mongoConnected && (
+                    <span
+                      className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-900"
+                      aria-hidden="true"
+                    />
+                  )}
+                </span>
+              ) : (
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-blue-500/10 text-blue-600 dark:text-blue-400">
+                  <HardDrive className="h-4 w-4" aria-hidden="true" />
+                </span>
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate">
+                  {authUser
+                    ? authUser.displayName || authUser.email || t.auth.account
+                    : isEn
+                    ? 'Local Mode (IndexedDB)'
+                    : 'Chế độ cục bộ (IndexedDB)'}
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  {authUser
+                    ? authUser.email ||
+                      (mongoStatus.mongoConnected
+                        ? isEn
+                          ? 'Cloud synced'
+                          : 'Đã đồng bộ Cloud'
+                        : isEn
+                        ? 'Google account'
+                        : 'Tài khoản Google')
+                    : isEn
+                    ? 'Tap to manage backup or sign in'
+                    : 'Chạm để sao lưu hoặc đăng nhập Cloud'}
+                </p>
+              </div>
+            </button>
+
+            {authUser ? (
+              <button
+                type="button"
+                onClick={() => {
+                  signOut().catch(() => undefined);
+                }}
+                className="btn-glass-danger h-7 px-2.5 text-xs shrink-0"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>{isEn ? 'Sign out' : 'Thoát'}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={signingIn || !isOnline}
+                onClick={() => {
+                  signInWithGoogle().catch(() => undefined);
+                }}
+                className="btn-glass-primary h-7 px-2.5 text-xs shrink-0 disabled:opacity-45"
+              >
+                <LogIn className="h-3.5 w-3.5" />
+                <span>{isEn ? 'Sign in' : 'Đăng nhập'}</span>
+              </button>
+            )}
+          </div>
+
           <div className="space-y-2">
             <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
               {t.dashboard.activeModelTitle}
@@ -948,6 +1267,21 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
             <div className="grid grid-cols-2 gap-2">
               {(
                 [
+                  {
+                    id: 'templates',
+                    label: isEn ? 'Templates' : 'Mẫu Word & Excel',
+                    icon: FileSpreadsheet,
+                  },
+                  {
+                    id: 'compare',
+                    label: isEn ? 'Compare Docs' : 'So sánh văn bản',
+                    icon: FileDiff,
+                  },
+                  {
+                    id: 'excel',
+                    label: isEn ? 'Excel Cleaner' : 'Gộp & Sạch Excel',
+                    icon: Table2,
+                  },
                   { id: 'pdf', label: t.nav.pdf, icon: Scissors },
                   { id: 'image', label: t.nav.image, icon: ImageIcon },
                   { id: 'utilities', label: t.nav.utilities, icon: Wrench },
@@ -1036,6 +1370,17 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
         onTestAiProvider={handleTestAiProvider}
         onOpenFullSettings={(subTab) => navigate('settings', { subTab: subTab || 'ai' })}
         onDataChanged={loadWorkspaceData}
+      />
+
+      {/* Global Command Palette (Ctrl+K / Cmd+K) */}
+      <CommandPalette
+        open={commandPaletteOpen}
+        onOpenChange={setCommandPaletteOpen}
+        docs={docs}
+        themePref={themePref}
+        onChangeTheme={handleChangeTheme}
+        onNavigate={navigate}
+        onOpenExternalPath={(path) => router.push(path)}
       />
     </div>
   );

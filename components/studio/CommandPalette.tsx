@@ -1,0 +1,452 @@
+'use client';
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import * as Dialog from '@radix-ui/react-dialog';
+import {
+  LayoutGrid,
+  FileText,
+  FileSpreadsheet,
+  FileDiff,
+  Table2,
+  ArrowRightLeft,
+  Scissors,
+  Image as ImageIcon,
+  Wrench,
+  FolderArchive,
+  ShieldCheck,
+  Settings,
+  Archive,
+  HardDrive,
+  Search,
+  Sun,
+  Moon,
+  BookOpen,
+  CornerDownLeft,
+  type LucideIcon,
+} from 'lucide-react';
+import {
+  listDocumentTemplates,
+  type StoredDoc,
+} from '@/lib/cache/offline-db';
+import type { DocumentTemplateRecord } from '@/shared/templates/template-engine';
+import type { ThemePreference } from '@/components/studio/QuickSettingsSlideover';
+import { useI18n } from '@/lib/i18n/I18nProvider';
+
+interface CommandPaletteProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  docs: StoredDoc[];
+  themePref: ThemePreference;
+  onChangeTheme: (pref: ThemePreference) => void;
+  onNavigate: (view: string, opts?: { docId?: string; subTab?: string }) => void;
+  onOpenExternalPath: (path: string) => void;
+}
+
+interface PaletteItem {
+  id: string;
+  group: string;
+  label: string;
+  subtitle?: string;
+  keywords: string;
+  icon: LucideIcon;
+  onSelect: () => void;
+}
+
+function normalizeSearch(s: string): string {
+  return s
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .trim();
+}
+
+export function CommandPalette({
+  open,
+  onOpenChange,
+  docs,
+  themePref,
+  onChangeTheme,
+  onNavigate,
+  onOpenExternalPath,
+}: CommandPaletteProps) {
+  const { locale } = useI18n();
+  const isEn = locale === 'en';
+
+  const [query, setQuery] = useState('');
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [templates, setTemplates] = useState<DocumentTemplateRecord[]>([]);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  // Global Ctrl+K / Cmd+K shortcut
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        onOpenChange(!open);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onOpenChange]);
+
+  // Lazy load templates & reset query when palette opens
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    Promise.resolve()
+      .then(async () => {
+        if (cancelled) return;
+        setQuery('');
+        setSelectedIndex(0);
+        const list = await listDocumentTemplates().catch(() => []);
+        if (!cancelled) setTemplates(list);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
+  const allItems = useMemo<PaletteItem[]>(() => {
+    const closeAnd = (fn: () => void) => () => {
+      onOpenChange(false);
+      fn();
+    };
+
+    const routeGroup = isEn ? 'Workspace & Tools' : 'Phân hệ & Công cụ';
+    const routes: PaletteItem[] = [
+      {
+        id: 'nav-dashboard',
+        group: routeGroup,
+        label: isEn ? 'Dashboard Overview' : 'Tổng quan hệ thống',
+        subtitle: '/',
+        keywords: 'dashboard tong quan home trang chu',
+        icon: LayoutGrid,
+        onSelect: closeAnd(() => onNavigate('dashboard')),
+      },
+      {
+        id: 'nav-editor',
+        group: routeGroup,
+        label: isEn ? 'Document Editor & VN Official Style' : 'Soạn thảo & Thể thức NĐ 30/2020',
+        subtitle: '/editor',
+        keywords: 'editor soan thao van ban the thuc nd30 word',
+        icon: FileText,
+        onSelect: closeAnd(() => onNavigate('editor')),
+      },
+      {
+        id: 'nav-templates',
+        group: routeGroup,
+        label: isEn ? 'Word & Excel Template Manager' : 'Kho mẫu Template Word & Excel',
+        subtitle: '/templates',
+        keywords: 'template mau word excel docx xlsx mail merge tron hang loat',
+        icon: FileSpreadsheet,
+        onSelect: closeAnd(() => onNavigate('templates')),
+      },
+      {
+        id: 'nav-compare',
+        group: routeGroup,
+        label: isEn ? 'Document Diff & Comparison' : 'So sánh & Đối chiếu văn bản (Diff)',
+        subtitle: '/compare',
+        keywords: 'compare diff so sanh doi chieu hop dong phien ban',
+        icon: FileDiff,
+        onSelect: closeAnd(() => onNavigate('compare')),
+      },
+      {
+        id: 'nav-excel',
+        group: routeGroup,
+        label: isEn ? 'Excel Merger & VN Data Cleaner' : 'Gộp file Excel & Chuẩn hóa dữ liệu VN',
+        subtitle: '/excel',
+        keywords: 'excel csv merge gop bang tinh chuan hoa sdt ngay tien te loc trung',
+        icon: Table2,
+        onSelect: closeAnd(() => onNavigate('excel')),
+      },
+      {
+        id: 'nav-convert',
+        group: routeGroup,
+        label: isEn ? 'Document Converter' : 'Chuyển đổi tài liệu đa định dạng',
+        subtitle: '/convert',
+        keywords: 'convert chuyen doi docx pdf markdown html csv json xml',
+        icon: ArrowRightLeft,
+        onSelect: closeAnd(() => onNavigate('convert')),
+      },
+      {
+        id: 'nav-pdf',
+        group: routeGroup,
+        label: isEn ? 'PDF Studio (Merge, Split, Sign, Stamp & QR)' : 'Công cụ PDF (Ghép, Tách, Ký tên, Đóng dấu & QR)',
+        subtitle: '/pdf',
+        keywords: 'pdf merge split rotate sign stamp qr ky ten dong dau moc do',
+        icon: Scissors,
+        onSelect: closeAnd(() => onNavigate('pdf')),
+      },
+      {
+        id: 'nav-image',
+        group: routeGroup,
+        label: isEn ? 'Image Studio & Background Removal' : 'Studio Ảnh & Tách nền cục bộ',
+        subtitle: '/image',
+        keywords: 'image anh tach nen icon ico icns webp png',
+        icon: ImageIcon,
+        onSelect: closeAnd(() => onNavigate('image')),
+      },
+      {
+        id: 'nav-utilities',
+        group: routeGroup,
+        label: isEn ? 'Extended Utilities (Text, Hash, JWT, Icons)' : 'Tiện ích mở rộng (Văn bản, Hash, JWT, Icon)',
+        subtitle: '/utilities',
+        keywords: 'utilities tien ich hash jwt base64 uuid random icon tiptap tinymce',
+        icon: Wrench,
+        onSelect: closeAnd(() => onNavigate('utilities')),
+      },
+      {
+        id: 'nav-library',
+        group: routeGroup,
+        label: isEn ? 'Library & Activity Logs' : 'Thư viện tệp & Nhật ký xử lý',
+        subtitle: '/library',
+        keywords: 'library thu vien tep nhat ky jobs',
+        icon: FolderArchive,
+        onSelect: closeAnd(() => onNavigate('library')),
+      },
+      {
+        id: 'nav-profiles',
+        group: routeGroup,
+        label: isEn ? 'VN Official Style Profiles' : 'Bộ quy chuẩn thể thức Việt Nam',
+        subtitle: '/profiles',
+        keywords: 'profiles quy chuan nd30 the thuc',
+        icon: ShieldCheck,
+        onSelect: closeAnd(() => onNavigate('profiles')),
+      },
+      {
+        id: 'nav-backup',
+        group: routeGroup,
+        label: isEn ? 'Backup, Restore & Google Account' : 'Sao lưu đám mây (MongoDB) & Tài khoản',
+        subtitle: '/settings?tab=backup',
+        keywords: 'backup sao luu khoi phuc mongodb google account',
+        icon: Archive,
+        onSelect: closeAnd(() => onNavigate('settings', { subTab: 'backup' })),
+      },
+      {
+        id: 'nav-pwa',
+        group: routeGroup,
+        label: isEn ? 'Offline Mode & PWA Cache' : 'Chế độ ngoại tuyến & Bộ nhớ PWA',
+        subtitle: '/settings?tab=pwa',
+        keywords: 'offline pwa cache ngoai tuyen cai dat',
+        icon: HardDrive,
+        onSelect: closeAnd(() => onNavigate('settings', { subTab: 'pwa' })),
+      },
+      {
+        id: 'nav-settings',
+        group: routeGroup,
+        label: isEn ? 'AI Providers & Storage Settings' : 'Cài đặt AI Provider & Lưu trữ',
+        subtitle: '/settings?tab=ai',
+        keywords: 'settings cai dat ai gemini ollama storage',
+        icon: Settings,
+        onSelect: closeAnd(() => onNavigate('settings', { subTab: 'ai' })),
+      },
+      {
+        id: 'nav-guide',
+        group: routeGroup,
+        label: isEn ? 'User Guide & Documentation' : 'Hướng dẫn sử dụng chi tiết',
+        subtitle: '/guide',
+        keywords: 'guide huong dan docs help',
+        icon: BookOpen,
+        onSelect: closeAnd(() => onOpenExternalPath('/guide')),
+      },
+    ];
+
+    const docGroup = isEn ? 'Saved Documents' : 'Văn bản đã lưu';
+    const docItems: PaletteItem[] = docs.slice(0, 12).map((d) => {
+      const docType = d.model?.meta?.docType || 'DocModel';
+      return {
+        id: `doc-${d.id}`,
+        group: docGroup,
+        label: d.title || (isEn ? 'Untitled Document' : 'Văn bản chưa đặt tên'),
+        subtitle: `${docType} • v${d.version}`,
+        keywords: `doc van ban ${d.title} ${docType}`,
+        icon: FileText,
+        onSelect: closeAnd(() => onNavigate('editor', { docId: d.id })),
+      };
+    });
+
+    const tplGroup = isEn ? 'Word & Excel Templates' : 'Mẫu Word & Excel';
+    const tplItems: PaletteItem[] = templates.slice(0, 12).map((tpl) => ({
+      id: `tpl-${tpl.id}`,
+      group: tplGroup,
+      label: tpl.name,
+      subtitle: `${tpl.kind.toUpperCase()} • ${tpl.variables.length} ${isEn ? 'vars' : 'biến'}`,
+      keywords: `template mau ${tpl.name} ${tpl.fileName} ${tpl.kind}`,
+      icon: FileSpreadsheet,
+      onSelect: closeAnd(() => onNavigate('templates')),
+    }));
+
+    const actionGroup = isEn ? 'Quick Actions' : 'Thao tác nhanh';
+    const actions: PaletteItem[] = [
+      {
+        id: 'act-theme-toggle',
+        group: actionGroup,
+        label:
+          themePref === 'dark'
+            ? isEn
+              ? 'Switch to Light Theme'
+              : 'Chuyển sang giao diện Sáng (Light)'
+            : isEn
+            ? 'Switch to Dark Theme'
+            : 'Chuyển sang giao diện Tối (Dark)',
+        subtitle: isEn ? 'Appearance' : 'Giao diện',
+        keywords: 'theme dark light giao dien sang toi',
+        icon: themePref === 'dark' ? Sun : Moon,
+        onSelect: closeAnd(() => onChangeTheme(themePref === 'dark' ? 'light' : 'dark')),
+      },
+    ];
+
+    return [...routes, ...docItems, ...tplItems, ...actions];
+  }, [docs, templates, isEn, themePref, onChangeTheme, onNavigate, onOpenExternalPath, onOpenChange]);
+
+  const filteredItems = useMemo(() => {
+    const q = normalizeSearch(query);
+    if (!q) return allItems.slice(0, 18);
+    const terms = q.split(/\s+/).filter(Boolean);
+    return allItems
+      .filter((item) => {
+        const hay = normalizeSearch(`${item.label} ${item.subtitle || ''} ${item.keywords}`);
+        return terms.every((term) => hay.includes(term));
+      })
+      .slice(0, 24);
+  }, [allItems, query]);
+
+  const safeIndex = Math.min(selectedIndex, Math.max(0, filteredItems.length - 1));
+
+  // Group filtered items while preserving global flat index
+  const grouped = useMemo(() => {
+    const map = new Map<string, Array<{ item: PaletteItem; flatIdx: number }>>();
+    filteredItems.forEach((item, flatIdx) => {
+      const list = map.get(item.group) || [];
+      list.push({ item, flatIdx });
+      map.set(item.group, list);
+    });
+    return Array.from(map.entries());
+  }, [filteredItems]);
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setSelectedIndex((prev) =>
+        filteredItems.length > 0 ? (prev + 1) % filteredItems.length : 0
+      );
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setSelectedIndex((prev) =>
+        filteredItems.length > 0 ? (prev - 1 + filteredItems.length) % filteredItems.length : 0
+      );
+    } else if (e.key === 'Enter' && filteredItems[safeIndex]) {
+      e.preventDefault();
+      filteredItems[safeIndex].onSelect();
+    }
+  };
+
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-xs" />
+        <Dialog.Content
+          aria-describedby={undefined}
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            inputRef.current?.focus();
+          }}
+          className="fixed left-1/2 top-[14%] z-50 w-[calc(100vw-2rem)] max-w-xl -translate-x-1/2 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white/95 dark:bg-slate-950/95 shadow-2xl backdrop-blur-xl overflow-hidden focus:outline-none"
+        >
+          <Dialog.Title className="sr-only">
+            {isEn ? 'Quick Command Palette' : 'Tìm kiếm & Điều hướng nhanh'}
+          </Dialog.Title>
+
+          {/* Search Input Header */}
+          <div className="flex items-center gap-2.5 border-b border-slate-200/80 dark:border-slate-800 px-3.5 py-2.5">
+            <Search className="h-4 w-4 text-slate-400 shrink-0" />
+            <input
+              ref={inputRef}
+              type="text"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setSelectedIndex(0);
+              }}
+              onKeyDown={handleKeyDown}
+              placeholder={
+                isEn
+                  ? 'Jump to tools, documents, Word/Excel templates, or actions...'
+                  : 'Tìm nhanh công cụ, văn bản, mẫu Word/Excel hoặc thao tác...'
+              }
+              className="w-full bg-transparent text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
+            />
+            <kbd className="hidden sm:inline-flex items-center rounded border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 px-1.5 py-0.5 text-[10px] font-mono-tabular text-slate-500">
+              ESC
+            </kbd>
+          </div>
+
+          {/* Results */}
+          <div className="max-h-[60vh] overflow-y-auto p-2 space-y-2.5">
+            {grouped.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+                {isEn
+                  ? `No matches found for "${query}".`
+                  : `Không tìm thấy kết quả phù hợp với "${query}".`}
+              </div>
+            ) : (
+              grouped.map(([groupName, entries]) => (
+                <div key={groupName} className="space-y-0.5">
+                  <p className="px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                    {groupName}
+                  </p>
+                  {entries.map(({ item, flatIdx }) => {
+                    const Icon = item.icon;
+                    const active = flatIdx === safeIndex;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onMouseEnter={() => setSelectedIndex(flatIdx)}
+                        onClick={item.onSelect}
+                        className={`flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-2 text-left text-xs font-normal transition-colors ${
+                          active
+                            ? 'bg-blue-600/12 dark:bg-blue-500/20 text-blue-700 dark:text-blue-200'
+                            : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-900'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <Icon
+                            className={`h-3.5 w-3.5 shrink-0 ${
+                              active ? 'text-blue-600 dark:text-blue-400' : 'text-slate-400'
+                            }`}
+                          />
+                          <span className="truncate">{item.label}</span>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {item.subtitle && (
+                            <span className="text-[11px] font-mono-tabular text-slate-400 dark:text-slate-500">
+                              {item.subtitle}
+                            </span>
+                          )}
+                          {active && (
+                            <CornerDownLeft className="h-3 w-3 text-blue-600 dark:text-blue-400" />
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* Footer Hints */}
+          <div className="flex items-center justify-between gap-2 border-t border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/60 px-3.5 py-2 text-[11px] text-slate-500 dark:text-slate-400">
+            <div className="flex items-center gap-3">
+              <span>↑↓ {isEn ? 'Navigate' : 'Di chuyển'}</span>
+              <span>↵ {isEn ? 'Open' : 'Mở ngay'}</span>
+            </div>
+            <span className="font-mono-tabular">Ctrl + K</span>
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}

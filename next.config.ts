@@ -3,7 +3,7 @@ import type {NextConfig} from 'next';
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   productionBrowserSourceMaps: false,
-  serverExternalPackages: ['docx', 'pdf-lib', 'mammoth', 'jszip', 'tinymce', 'pdfjs-dist'],
+  serverExternalPackages: ['docx', 'pdf-lib', 'mammoth', 'jszip', 'tinymce', 'pdfjs-dist', 'firebase-admin'],
   experimental: {
     webpackMemoryOptimizations: true,
     cpus: 1,

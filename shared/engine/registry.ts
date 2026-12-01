@@ -31,7 +31,7 @@ export interface OperationDef {
   runtimeLabel: string;
   runtimeLabelEn: string;
   needs?: Array<'ai' | 'ai-vision'>;
-  viewTarget: 'convert' | 'editor' | 'pdf' | 'image' | 'utilities' | 'ai';
+  viewTarget: 'convert' | 'editor' | 'templates' | 'compare' | 'excel' | 'pdf' | 'image' | 'utilities' | 'ai';
 }
 
 export const FORMAT_META: Record<
@@ -83,6 +83,54 @@ export const OPERATIONS: OperationDef[] = [
     runtimeLabel: 'Xử lý trên máy bạn',
     runtimeLabelEn: 'Runs locally on your device',
     viewTarget: 'convert',
+  },
+  {
+    id: 'doc.templates',
+    group: 'document',
+    label: 'Quản lý mẫu Template Word & Excel',
+    labelEn: 'Word & Excel Template Manager',
+    description:
+      'Tải lên hoặc tạo mẫu .docx/.xlsx có biến {{ten_bien}}, xem trước trực tiếp, điền form đơn lẻ hoặc trộn hàng loạt ra ZIP.',
+    descriptionEn:
+      'Manage reusable .docx/.xlsx templates with {{variable}} placeholders, live preview, single fill, and batch ZIP mail-merge.',
+    inputs: ['docx', 'xlsx', 'csv'],
+    outputs: ['docx', 'xlsx'],
+    runtime: 'browser',
+    runtimeLabel: 'Xử lý trên máy bạn',
+    runtimeLabelEn: 'Runs locally on your device',
+    viewTarget: 'templates',
+  },
+  {
+    id: 'doc.compare',
+    group: 'document',
+    label: 'So sánh & Đối chiếu văn bản (Diff)',
+    labelEn: 'Document Diff & Version Comparison',
+    description:
+      'Đối chiếu 2 tệp Word (.docx), PDF, văn bản hoặc 2 phiên bản đã lưu với tô màu từng từ thêm/xóa/sửa và xuất biên bản.',
+    descriptionEn:
+      'Compare two Word, PDF, text files, or saved versions side by side with inline word-level diffing and HTML/DOCX report export.',
+    inputs: ['docx', 'pdf', 'md', 'html', 'txt'],
+    outputs: ['docx', 'html'],
+    runtime: 'browser',
+    runtimeLabel: 'Xử lý trên máy bạn',
+    runtimeLabelEn: 'Runs locally on your device',
+    viewTarget: 'compare',
+  },
+  {
+    id: 'sheet.merge-clean',
+    group: 'document',
+    label: 'Gộp file Excel & Chuẩn hóa dữ liệu VN',
+    labelEn: 'Excel Merger & Vietnamese Data Cleaner',
+    description:
+      'Gộp nhiều file Excel (.xlsx) / CSV thành 1 bảng tổng hợp hoặc nhiều sheet, lọc trùng lặp, chuẩn hóa SĐT VN (+84 → 0), ngày DD/MM/YYYY và tiền tệ.',
+    descriptionEn:
+      'Merge multiple Excel/CSV files into one master table or multi-sheet workbook, deduplicate rows, and normalize VN phone numbers, dates, and currency.',
+    inputs: ['xlsx', 'csv'],
+    outputs: ['xlsx', 'csv', 'json'],
+    runtime: 'browser',
+    runtimeLabel: 'Xử lý trên máy bạn',
+    runtimeLabelEn: 'Runs locally on your device',
+    viewTarget: 'excel',
   },
   {
     id: 'doc.vn-format',
@@ -154,6 +202,22 @@ export const OPERATIONS: OperationDef[] = [
     description: 'Xoay trang 90°/180°/270° và thêm dấu chữ bản sao/số trang bằng pdf-lib.',
     descriptionEn: 'Rotate pages 90°/180°/270° and add diagonal stamps or page numbers using pdf-lib.',
     inputs: ['pdf'],
+    outputs: ['pdf'],
+    runtime: 'browser',
+    runtimeLabel: 'Xử lý trên máy bạn',
+    runtimeLabelEn: 'Runs locally on your device',
+    viewTarget: 'pdf',
+  },
+  {
+    id: 'pdf.sign-stamp-qr',
+    group: 'pdf',
+    label: 'Ký tên viết tay, Đóng dấu đỏ & Mã QR lên PDF',
+    labelEn: 'Handwritten Signature, Office Stamp & QR on PDF',
+    description:
+      'Vẽ chữ ký tay hoặc tải ảnh tự tách nền trắng, tạo dấu mộc đỏ hành chính chuẩn dấu tiếng Việt, chèn mã QR định vị trực quan trên trang PDF.',
+    descriptionEn:
+      'Draw or upload transparent handwritten signatures, build Vietnamese office stamps, generate QR codes, and place them interactively on PDF pages.',
+    inputs: ['pdf', 'png', 'jpeg'],
     outputs: ['pdf'],
     runtime: 'browser',
     runtimeLabel: 'Xử lý trên máy bạn',

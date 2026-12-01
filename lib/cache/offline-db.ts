@@ -18,6 +18,10 @@ import {
   type AiPromptPreset,
 } from '@/shared/ai/presets';
 import { createHoaPhatStarterPreset } from '@/shared/ai/product-csv';
+import {
+  createStarterTemplates,
+  type DocumentTemplateRecord,
+} from '@/shared/templates/template-engine';
 
 export interface StoredDoc {
   id: string;
@@ -741,4 +745,81 @@ export async function resetAiPresetsToDefault(): Promise<AiPromptPreset[]> {
   notifyPresetsChanged();
   return seeded;
 }
+
+// --- Word (.docx) & Excel (.xlsx) Templates Repository (persisted offline in IndexedDB kv) ---
+const DOC_TEMPLATES_KEY = 'doc_templates_v1';
+const DOC_TEMPLATES_SEEDED_KEY = 'doc_templates_seeded_v1';
+
+export async function listDocumentTemplates(): Promise<DocumentTemplateRecord[]> {
+  const existing = await getKvValue<DocumentTemplateRecord[] | null>(DOC_TEMPLATES_KEY, null);
+  if (existing && Array.isArray(existing)) {
+    return existing;
+  }
+  const alreadySeeded = await getKvValue<boolean>(DOC_TEMPLATES_SEEDED_KEY, false);
+  if (alreadySeeded) {
+    return [];
+  }
+  const seeded = await createStarterTemplates();
+  await setKvValue(DOC_TEMPLATES_KEY, seeded);
+  await setKvValue(DOC_TEMPLATES_SEEDED_KEY, true);
+  return seeded;
+}
+
+export async function saveDocumentTemplate(
+  template: DocumentTemplateRecord
+): Promise<DocumentTemplateRecord[]> {
+  const list = await listDocumentTemplates();
+  const now = new Date().toISOString();
+  const idx = list.findIndex((item) => item.id === template.id);
+  let next: DocumentTemplateRecord[];
+  if (idx >= 0) {
+    next = list.map((item) =>
+      item.id === template.id ? { ...template, updatedAt: now } : item
+    );
+  } else {
+    next = [{ ...template, createdAt: template.createdAt || now, updatedAt: now }, ...list];
+  }
+  await setKvValue(DOC_TEMPLATES_KEY, next);
+  await setKvValue(DOC_TEMPLATES_SEEDED_KEY, true);
+  return next;
+}
+
+export async function bulkSaveDocumentTemplates(
+  templates: DocumentTemplateRecord[]
+): Promise<DocumentTemplateRecord[]> {
+  await setKvValue(DOC_TEMPLATES_KEY, templates);
+  await setKvValue(DOC_TEMPLATES_SEEDED_KEY, true);
+  return templates;
+}
+
+export async function deleteDocumentTemplate(id: string): Promise<DocumentTemplateRecord[]> {
+  const list = await listDocumentTemplates();
+  const next = list.filter((item) => item.id !== id);
+  await setKvValue(DOC_TEMPLATES_KEY, next);
+  await setKvValue(DOC_TEMPLATES_SEEDED_KEY, true);
+  return next;
+}
+
+export async function incrementTemplateUsage(id: string): Promise<DocumentTemplateRecord[]> {
+  const list = await listDocumentTemplates();
+  const now = new Date().toISOString();
+  const next = list.map((item) =>
+    item.id === id
+      ? { ...item, usageCount: (item.usageCount || 0) + 1, updatedAt: now }
+      : item
+  );
+  await setKvValue(DOC_TEMPLATES_KEY, next);
+  return next;
+}
+
+export async function resetStarterDocumentTemplates(): Promise<DocumentTemplateRecord[]> {
+  const existing = await listDocumentTemplates();
+  const starters = await createStarterTemplates();
+  const customOnly = existing.filter((item) => !item.isSystem);
+  const merged = [...customOnly, ...starters];
+  await setKvValue(DOC_TEMPLATES_KEY, merged);
+  await setKvValue(DOC_TEMPLATES_SEEDED_KEY, true);
+  return merged;
+}
+
 

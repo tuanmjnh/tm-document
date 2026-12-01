@@ -566,22 +566,22 @@ export function StorageIntegrationsView({
     <div className="space-y-4">
       {/* Local-First IndexedDB Architecture Banner */}
       <div className="glass-surface rounded-xl p-4 sm:p-5 space-y-3">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start gap-3 min-w-0">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex items-start gap-3 min-w-0 flex-1">
             <ProviderBadge kind="storage" providerKey="local_idb" display="icon" size="md" />
-            <div className="min-w-0 space-y-1">
+            <div className="min-w-0 flex-1 space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100">
+                <h2 className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 leading-snug">
                   {isEn
                     ? 'Local-First Mode · IndexedDB (No Login, No Server DB)'
                     : 'Chế độ cục bộ · IndexedDB (Không đăng nhập, không cần CSDL máy chủ)'}
                 </h2>
-                <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-700 dark:text-emerald-300">
-                  <ShieldCheck className="h-3 w-3" />
+                <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-700 dark:text-emerald-300 shrink-0">
+                  <ShieldCheck className="h-3 w-3 shrink-0" />
                   <span>{isEn ? 'Active on this device' : 'Đang lưu trực tiếp trên máy'}</span>
                 </span>
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
                 {isEn
                   ? 'All documents, files, AI presets, API keys, and storage credentials stay in your browser IndexedDB. Connect any optional cloud storage or stock media provider below using your own keys.'
                   : 'Mọi tài liệu, tệp thư viện, AI Presets, API key và khóa kết nối lưu trữ đều được lưu ngay trong IndexedDB trên máy của bạn. Bạn có thể kết nối thêm các dịch vụ lưu trữ/media bên dưới bằng khóa cá nhân (BYOK).'}
@@ -589,7 +589,7 @@ export function StorageIntegrationsView({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             {localEntry?.saved && (
               <button
                 type="button"
@@ -784,20 +784,25 @@ export function StorageIntegrationsView({
               className="glass-surface rounded-xl p-4 flex flex-col justify-between gap-3.5 transition-colors hover:border-blue-500/30"
             >
               <div className="space-y-2.5">
-                {/* Header Row: Icon + Name + Mode Tag + Status Pill */}
+                {/* Header Row: Icon + Name + Actions, with clean wrapping badge strip */}
                 <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-start gap-2.5 min-w-0">
+                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
                     <ProviderBadge
                       kind="storage"
                       providerKey={def.driver}
                       display="icon"
                       size="md"
                     />
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <h3 className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
-                          {entry.isExtraInstance && saved ? saved.name : def.name}
-                        </h3>
+                    <div className="min-w-0 flex-1">
+                      <h3 className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 leading-snug break-words">
+                        {entry.isExtraInstance && saved ? saved.name : def.name}
+                      </h3>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`rounded-md border px-1.5 py-0.5 text-[10px] whitespace-nowrap shrink-0 ${statusBadge.className}`}
+                        >
+                          {statusBadge.label}
+                        </span>
                         <span className="rounded border border-blue-500/25 bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-mono-tabular text-blue-700 dark:text-blue-300 shrink-0">
                           {modeTag}
                         </span>
@@ -808,19 +813,14 @@ export function StorageIntegrationsView({
                           </span>
                         )}
                       </div>
-                      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 line-clamp-2">
+                      <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 line-clamp-2 leading-relaxed">
                         {isEn ? def.descriptionEn : def.description}
                       </p>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1 shrink-0">
-                    <span
-                      className={`rounded-md border px-2 py-0.5 text-[11px] whitespace-nowrap ${statusBadge.className}`}
-                    >
-                      {statusBadge.label}
-                    </span>
-                    {saved && (
+                  {saved && (
+                    <div className="shrink-0">
                       <DropdownActions
                         label={`${t.common.actions} ${saved.name}`}
                         items={[
@@ -859,8 +859,8 @@ export function StorageIntegrationsView({
                             : []),
                         ]}
                       />
-                    )}
-                  </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Connected Metadata / Account / Last Test / Scopes */}
@@ -1068,8 +1068,8 @@ export function StorageIntegrationsView({
       >
         <form id="storage-integration-form" onSubmit={handleSaveForm} className="space-y-4">
           {/* Provider Header Info */}
-          <div className="flex items-start justify-between gap-3 rounded-lg bg-slate-100/80 dark:bg-slate-800/70 p-3">
-            <div className="flex items-start gap-2.5 min-w-0">
+          <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg bg-slate-100/80 dark:bg-slate-800/70 p-3">
+            <div className="flex items-start gap-2.5 min-w-0 flex-1 basis-[180px]">
               <ProviderBadge
                 kind="storage"
                 providerKey={currentDef.driver}

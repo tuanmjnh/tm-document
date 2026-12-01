@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Archive,
   CheckCircle2,
+  Clock,
   Cloud,
   CloudOff,
   CloudUpload,
@@ -46,6 +47,14 @@ import { CompactButton } from '@/components/ui/BasePage';
 import { TextInput } from '@/components/ui/FormControls';
 import { AppSelect } from '@/components/ui/select';
 import { ConfirmModal, Modal } from '@/components/ui/Overlays';
+import {
+  DEFAULT_AUTO_CLOUD_BACKUP_CONFIG,
+  readAutoCloudBackupConfig,
+  runAutoCloudBackupIfNeeded,
+  writeAutoCloudBackupConfig,
+  type AutoBackupIntervalMinutes,
+  type AutoCloudBackupConfig,
+} from '@/lib/backup/auto-cloud-backup';
 
 interface CloudBackupSummary {
   id: string;
@@ -102,7 +111,7 @@ export function BackupAccountView({
   onDataChanged,
   onStatusMessage,
 }: BackupAccountViewProps) {
-  const { locale } = useI18n();
+  const { t, locale } = useI18n();
   const isEn = locale === 'en';
   const {
     user,
@@ -122,6 +131,7 @@ export function BackupAccountView({
 
   const [counts, setCounts] = useState<BackupCounts>({
     docs: 0,
+    templates: 0,
     profiles: 0,
     aiPresets: 0,
     aiProviders: 0,
@@ -156,6 +166,54 @@ export function BackupAccountView({
   const [deleteTarget, setDeleteTarget] = useState<CloudBackupSummary | null>(null);
   const [signOutConfirmOpen, setSignOutConfirmOpen] = useState(false);
 
+  const [autoBackupCfg, setAutoBackupCfg] = useState<AutoCloudBackupConfig>(
+    DEFAULT_AUTO_CLOUD_BACKUP_CONFIG
+  );
+  const [runningAutoNow, setRunningAutoNow] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      setAutoBackupCfg(readAutoCloudBackupConfig());
+    });
+    const onCfgChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<AutoCloudBackupConfig>).detail;
+      if (detail) setAutoBackupCfg(detail);
+    };
+    window.addEventListener('tm-auto-backup-config-changed', onCfgChanged);
+    return () => {
+      active = false;
+      window.removeEventListener('tm-auto-backup-config-changed', onCfgChanged);
+    };
+  }, []);
+
+  const updateAutoBackupCfg = (patch: Partial<AutoCloudBackupConfig>) => {
+    const next: AutoCloudBackupConfig = { ...autoBackupCfg, ...patch };
+    setAutoBackupCfg(next);
+    writeAutoCloudBackupConfig(next);
+  };
+
+  const handleRunAutoBackupNow = async () => {
+    if (!user || !mongoStatus.mongoConnected || !isOnline) return;
+    setRunningAutoNow(true);
+    try {
+      const res = await runAutoCloudBackupIfNeeded({ getIdToken, force: true });
+      setAutoBackupCfg(res.config);
+      if (res.status === 'uploaded') {
+        toast.success(
+          isEn ? 'Auto cloud snapshot saved to MongoDB.' : 'Đã chạy tự động sao lưu lên MongoDB.'
+        );
+        await fetchCloudSnapshots();
+        await refreshAccount();
+      } else if (res.status === 'error') {
+        toast.error(res.message || 'Tự động sao lưu thất bại.');
+      }
+    } finally {
+      setRunningAutoNow(false);
+    }
+  };
+
   const refreshLiveCounts = useCallback(async () => {
     const next = await getLiveBackupCounts();
     setCounts(next);
@@ -170,12 +228,21 @@ export function BackupAccountView({
     setLoadingCloud(true);
     setCloudError(null);
     try {
-      const token = await getIdToken();
+      let token = await getIdToken(false);
       if (!token) return;
-      const res = await fetch('/api/v1/backups', {
+      let res = await fetch('/api/v1/backups', {
         headers: { Authorization: `Bearer ${token}` },
         cache: 'no-store',
       });
+      if (res.status === 401) {
+        token = await getIdToken(true);
+        if (token) {
+          res = await fetch('/api/v1/backups', {
+            headers: { Authorization: `Bearer ${token}` },
+            cache: 'no-store',
+          });
+        }
+      }
       const json = await res.json().catch(() => null);
       if (!res.ok || !json?.ok) {
         setCloudError(
@@ -553,16 +620,28 @@ export function BackupAccountView({
                 </div>
               </div>
             ) : (
-              <div className="rounded-lg bg-slate-100/70 dark:bg-slate-900/50 px-3 py-2.5 text-[11px] text-slate-600 dark:text-slate-300 space-y-1">
-                <p>
-                  {isEn
-                    ? 'Firebase Auth is configured for TM Document so you can sign in with Google and link your MongoDB backups.'
-                    : 'Firebase Auth đã sẵn sàng cho dự án TM Document để bạn đăng nhập bằng Google và quản lý bản sao lưu theo tài khoản trên MongoDB.'}
+              <div className="rounded-lg bg-slate-100/70 dark:bg-slate-900/50 px-3 py-2.5 text-[11px] text-slate-600 dark:text-slate-300 space-y-2">
+                <p className="font-medium text-slate-800 dark:text-slate-200">
+                  {t.auth.benefitsTitle}
                 </p>
-                <p className="font-mono-tabular text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                  Firebase Project: {mongoStatus.firebaseProjectId} · DB:{' '}
-                  {mongoStatus.firebaseDatabaseId}
-                </p>
+                <ul className="space-y-1.5">
+                  {[
+                    t.auth.benefitCloudBackup,
+                    t.auth.benefitMultiDevice,
+                    t.auth.benefitSelectiveRestore,
+                    t.auth.benefitLocalSecrets,
+                  ].map((benefit) => (
+                    <li key={benefit} className="flex items-start gap-1.5 leading-relaxed">
+                      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                      <span>{benefit}</span>
+                    </li>
+                  ))}
+                </ul>
+                {mongoStatus.firebaseProjectId && (
+                  <p className="font-mono-tabular text-[10px] text-slate-400 dark:text-slate-500 truncate pt-1 border-t border-slate-200/70 dark:border-white/[0.06]">
+                    Firebase Project: {mongoStatus.firebaseProjectId}
+                  </p>
+                )}
               </div>
             )}
           </div>
@@ -732,6 +811,86 @@ export function BackupAccountView({
         </div>
       </div>
 
+      {/* 1.5 SMART AUTO CLOUD BACKUP (MongoDB) */}
+      <div className="glass-surface rounded-xl p-4 sm:p-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-start gap-2.5 min-w-0">
+          <div className="flex h-8 w-8 items-center justify-center rounded-md border border-blue-500/25 bg-blue-500/10 text-blue-600 dark:text-blue-400 shrink-0">
+            <Clock className="h-4 w-4" />
+          </div>
+          <div className="min-w-0">
+            <h2 className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100">
+              {isEn
+                ? 'Smart Auto Cloud Backup (MongoDB)'
+                : 'Tự động sao lưu đám mây thông minh (MongoDB)'}
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              {isEn
+                ? 'Silently saves important workspace data (Docs, Templates, Profiles, Presets) when online & signed in — only when changes are detected.'
+                : 'Tự động sao lưu ngầm các mục quan trọng (Văn bản, Mẫu Word/Excel, Quy chuẩn, Presets) khi trực tuyến & đã đăng nhập — chỉ tải lên khi có thay đổi mới.'}
+            </p>
+            <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400 font-mono-tabular">
+              <span>
+                {isEn ? 'Last auto backup:' : 'Lần tự sao lưu gần nhất:'}{' '}
+                {autoBackupCfg.lastAutoAt
+                  ? formatDateTime(autoBackupCfg.lastAutoAt, isEn)
+                  : isEn
+                  ? 'Never'
+                  : 'Chưa chạy'}
+              </span>
+              {autoBackupCfg.lastError && (
+                <span className="text-rose-600 dark:text-rose-400">
+                  {autoBackupCfg.lastError}
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer select-none px-2">
+            <input
+              type="checkbox"
+              checked={autoBackupCfg.enabled}
+              disabled={!user || !mongoStatus.mongoConnected}
+              onChange={(e) => updateAutoBackupCfg({ enabled: e.target.checked, lastError: null })}
+              className="h-3.5 w-3.5 rounded border-slate-300 dark:border-slate-700"
+            />
+            <span>{autoBackupCfg.enabled ? (isEn ? 'Enabled' : 'Đang bật') : isEn ? 'Off' : 'Đang tắt'}</span>
+          </label>
+
+          <div className="w-28">
+            <AppSelect
+              value={String(autoBackupCfg.intervalMinutes)}
+              onValueChange={(val) =>
+                updateAutoBackupCfg({
+                  intervalMinutes: Number(val) as AutoBackupIntervalMinutes,
+                })
+              }
+              aria-label={isEn ? 'Auto backup interval' : 'Chu kỳ tự sao lưu'}
+            >
+              <option value="15">{isEn ? 'Every 15m' : 'Mỗi 15 phút'}</option>
+              <option value="30">{isEn ? 'Every 30m' : 'Mỗi 30 phút'}</option>
+              <option value="60">{isEn ? 'Every 60m' : 'Mỗi 60 phút'}</option>
+            </AppSelect>
+          </div>
+
+          <CompactButton
+            type="button"
+            variant="secondary"
+            size="sm"
+            disabled={!user || !mongoStatus.mongoConnected || !isOnline || runningAutoNow}
+            onClick={() => void handleRunAutoBackupNow()}
+          >
+            {runningAutoNow ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <CloudUpload className="h-3.5 w-3.5" />
+            )}
+            <span>{isEn ? 'Run now' : 'Chạy ngay'}</span>
+          </CompactButton>
+        </div>
+      </div>
+
       {/* 2. CREATE BACKUP (FULL OR SELECTIVE) */}
       <div className="glass-surface rounded-xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-slate-200/70 dark:border-white/[0.06] pb-3.5">
@@ -790,7 +949,7 @@ export function BackupAccountView({
         <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-4">
           {BACKUP_SECTIONS.map((sec) => {
             const checked = selectedSections.includes(sec.key);
-            const itemCount = counts[sec.key];
+            const itemCount = counts[sec.key] ?? 0;
             return (
               <label
                 key={sec.key}

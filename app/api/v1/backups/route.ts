@@ -10,6 +10,9 @@ import {
 
 const VALID_SECTIONS = [
   'docs',
+  'templates',
+  'vnJsonTemplates',
+  'autoSaveDrafts',
   'profiles',
   'aiPresets',
   'aiProviders',
@@ -28,6 +31,9 @@ const CreateBackupSchema = z.object({
   sections: z.array(z.enum(VALID_SECTIONS)).min(1).max(VALID_SECTIONS.length),
   counts: z.object({
     docs: z.number().int().min(0).default(0),
+    templates: z.number().int().min(0).optional().default(0),
+    vnJsonTemplates: z.number().int().min(0).optional().default(0),
+    autoSaveDrafts: z.number().int().min(0).optional().default(0),
     profiles: z.number().int().min(0).default(0),
     aiPresets: z.number().int().min(0).default(0),
     aiProviders: z.number().int().min(0).default(0),

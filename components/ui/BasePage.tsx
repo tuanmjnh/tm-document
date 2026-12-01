@@ -66,7 +66,7 @@ export function PageHeader({
           )}
         </div>
         {actions && (
-          <div className="flex flex-wrap items-center gap-1.5 shrink-0">{actions}</div>
+          <div className="flex flex-wrap items-center gap-1.5 max-w-full shrink-0">{actions}</div>
         )}
       </div>
       {bottomSlot && <div className="shrink-0">{bottomSlot}</div>}
@@ -108,23 +108,29 @@ export function BentoCard({
       {hasHeader && (
         <div
           className={cn(
-            'flex items-start justify-between gap-2.5 shrink-0',
+            'flex flex-wrap items-start justify-between gap-2.5 shrink-0',
             noPadding ? 'px-4 pt-3.5 pb-2.5 border-b border-slate-200/70 dark:border-white/[0.06]' : 'mb-3'
           )}
         >
-          <div className="min-w-0">
-            {title && (
-              <h2 className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
-                {title}
-              </h2>
-            )}
-            {subtitle && (
-              <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                {subtitle}
-              </p>
-            )}
-          </div>
-          {actions && <div className="flex items-center gap-1.5 shrink-0">{actions}</div>}
+          {(title || subtitle) && (
+            <div className="min-w-0 flex-1 basis-[180px]">
+              {title && (
+                <h2 className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 leading-snug break-words">
+                  {title}
+                </h2>
+              )}
+              {subtitle && (
+                <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                  {subtitle}
+                </p>
+              )}
+            </div>
+          )}
+          {actions && (
+            <div className="flex flex-wrap items-center gap-1.5 max-w-full shrink-0">
+              {actions}
+            </div>
+          )}
         </div>
       )}
       <div className={cn('min-h-0 flex-1 flex flex-col', bodyClassName)}>{children}</div>

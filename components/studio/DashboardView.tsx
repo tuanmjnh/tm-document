@@ -16,6 +16,7 @@ import {
   BookOpen,
   Settings2,
   Wrench,
+  Table2,
 } from 'lucide-react';
 import { OPERATIONS, type OperationDef } from '@/shared/engine/registry';
 import type { JobRecord, StoredDoc } from '@/lib/cache/offline-db';
@@ -25,6 +26,7 @@ import { ModelSelector } from '@/components/ai/ModelSelector';
 import { ProviderBadge, getHealthMeta } from '@/components/providers/ProviderBadge';
 import { BasePage, BentoCard, CompactButton } from '@/components/ui/BasePage';
 import { TextInput } from '@/components/ui/FormControls';
+import { DropdownActions } from '@/components/ui/Overlays';
 import { useI18n } from '@/lib/i18n/I18nProvider';
 
 interface DashboardViewProps {
@@ -137,11 +139,47 @@ export function DashboardView({
                 type="button"
                 variant="secondary"
                 size="md"
-                onClick={() => onNavigate('convert')}
+                onClick={() => onNavigate('templates')}
+                className="hidden sm:inline-flex"
               >
                 <FileSpreadsheet className="h-3.5 w-3.5" />
+                <span>{locale === 'en' ? 'Word & Excel Templates' : 'Mẫu Word & Excel'}</span>
+              </CompactButton>
+              <CompactButton
+                type="button"
+                variant="secondary"
+                size="md"
+                onClick={() => onNavigate('convert')}
+                className="hidden sm:inline-flex"
+              >
+                <FileText className="h-3.5 w-3.5" />
                 <span>{t.dashboard.ctaConvert}</span>
               </CompactButton>
+              <div className="sm:hidden">
+                <DropdownActions
+                  label={locale === 'en' ? 'More quick actions' : 'Lối tắt khác'}
+                  items={[
+                    {
+                      id: 'hero-templates',
+                      label: locale === 'en' ? 'Word & Excel Templates' : 'Mẫu Word & Excel',
+                      icon: FileSpreadsheet,
+                      onClick: () => onNavigate('templates'),
+                    },
+                    {
+                      id: 'hero-convert',
+                      label: t.dashboard.ctaConvert,
+                      icon: FileText,
+                      onClick: () => onNavigate('convert'),
+                    },
+                    {
+                      id: 'hero-excel',
+                      label: locale === 'en' ? 'Merge & Clean Excel' : 'Gộp & Làm sạch Excel',
+                      icon: Table2,
+                      onClick: () => onNavigate('excel'),
+                    },
+                  ]}
+                />
+              </div>
             </div>
           </div>
 
@@ -251,6 +289,123 @@ export function DashboardView({
               {t.common.manage}
             </CompactButton>
           </BentoCard>
+        </div>
+      </section>
+
+      {/* Primary Quick Navigation Cards: Editor, PDF, Excel & AI (glass-surface) */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100">
+              {locale === 'en' ? 'Quick Studio Navigation' : 'Điều hướng nhanh phân hệ chính'}
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {locale === 'en'
+                ? 'Jump straight into Editor, PDF, Excel, or AI workspaces — offline-ready with IndexedDB.'
+                : 'Truy cập tức thì 4 phân hệ cốt lõi Editor, PDF, Excel và AI — đồng bộ ngoại tuyến qua IndexedDB.'}
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
+          {(
+            [
+              {
+                id: 'editor',
+                title: locale === 'en' ? 'Editor · Tiptap & VN Style' : 'Editor · Soạn thảo Tiptap',
+                description:
+                  locale === 'en'
+                    ? 'Rich text drafting with Vietnamese Decree 30/2020 shortcuts, live A4 preview, and offline IndexedDB sync.'
+                    : 'Soạn thảo Rich Text Tiptap, phím tắt thể thức hành chính NĐ 30/2020 và tự động lưu IndexedDB ngoại tuyến.',
+                meta: `${docs.length} ${locale === 'en' ? 'saved docs' : 'văn bản lưu'}`,
+                cta: locale === 'en' ? 'Open Editor' : 'Mở Editor',
+                icon: FileText,
+                iconTone:
+                  'border-blue-500/25 bg-blue-500/10 text-blue-600 dark:text-blue-400',
+                onClick: () => onNavigate('editor'),
+              },
+              {
+                id: 'pdf',
+                title: locale === 'en' ? 'PDF Studio' : 'PDF · Ký tên, Đóng dấu & Tách',
+                description:
+                  locale === 'en'
+                    ? 'Merge, split, rotate, draw handwritten signatures, apply Vietnamese office stamps & QR codes locally.'
+                    : 'Ghép, tách, xoay trang, ký tên viết tay, đóng dấu đỏ chuẩn tiếng Việt, chèn mã QR và xuất ảnh cục bộ.',
+                meta: locale === 'en' ? '8 local PDF tools' : '8 công cụ PDF cục bộ',
+                cta: locale === 'en' ? 'Open PDF' : 'Mở PDF',
+                icon: Scissors,
+                iconTone:
+                  'border-rose-500/25 bg-rose-500/10 text-rose-600 dark:text-rose-400',
+                onClick: () => onNavigate('pdf'),
+              },
+              {
+                id: 'excel',
+                title: locale === 'en' ? 'Excel Merger & Cleaner' : 'Excel · Gộp & Chuẩn hóa VN',
+                description:
+                  locale === 'en'
+                    ? 'Merge multiple .xlsx/.csv workbooks, remove duplicates, and normalize VN phone numbers, dates, and currency.'
+                    : 'Gộp nhiều file .xlsx/.csv thành 1 bảng hoặc nhiều sheet, lọc trùng, chuẩn hóa SĐT VN, ngày và tiền tệ.',
+                meta: 'XLSX · CSV · JSON',
+                cta: locale === 'en' ? 'Open Excel' : 'Mở Excel',
+                icon: Table2,
+                iconTone:
+                  'border-emerald-500/25 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
+                onClick: () => onNavigate('excel'),
+              },
+              {
+                id: 'ai',
+                title: locale === 'en' ? 'AI Assistant & Models' : 'AI · Trợ lý & Cấu hình Model',
+                description:
+                  locale === 'en'
+                    ? 'Extract tables & fields, audit VN document compliance, run Vision OCR, and configure Gemini or local Ollama.'
+                    : 'Bóc tách dữ liệu, soát lỗi thể thức văn bản, OCR ảnh chụp và quản lý kết nối Gemini hoặc Ollama cục bộ.',
+                meta: `${selectedModel || 'Gemini'} · ${aiProviders.length} provider`,
+                cta: locale === 'en' ? 'Open AI' : 'Mở AI',
+                icon: Sparkles,
+                iconTone:
+                  'border-violet-500/25 bg-violet-500/10 text-violet-600 dark:text-violet-400',
+                onClick: () => onNavigate('settings', { subTab: 'ai' }),
+              },
+            ] as const
+          ).map((card) => {
+            const Icon = card.icon;
+            return (
+              <button
+                key={card.id}
+                type="button"
+                onClick={card.onClick}
+                className="glass-surface group flex flex-col justify-between gap-4 rounded-xl p-4 sm:p-5 text-left transition-all hover:border-blue-400/70 dark:hover:border-blue-500/60"
+              >
+                <div className="space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div
+                      className={`flex h-9 w-9 items-center justify-center rounded-md border shrink-0 ${card.iconTone}`}
+                    >
+                      <Icon className="h-4 w-4" />
+                    </div>
+                    <ArrowRight className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-blue-600 dark:group-hover:text-blue-400 shrink-0 mt-0.5" />
+                  </div>
+                  <div className="space-y-1">
+                    <h3 className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
+                      {card.title}
+                    </h3>
+                    <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                      {card.description}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 border-t border-slate-200/60 dark:border-white/[0.06] pt-2.5 text-[11px]">
+                  <span className="font-mono-tabular text-slate-500 dark:text-slate-400 truncate">
+                    {card.meta}
+                  </span>
+                  <span className="shrink-0 font-normal text-blue-600 dark:text-blue-400">
+                    {card.cta}
+                  </span>
+                </div>
+              </button>
+            );
+          })}
         </div>
       </section>
 

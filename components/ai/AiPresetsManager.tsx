@@ -203,6 +203,7 @@ export function AiPresetsManager() {
           <CompactButton
             variant="secondary"
             onClick={() => importInputRef.current?.click()}
+            className="hidden sm:inline-flex"
           >
             <Upload className="h-3.5 w-3.5" />
             <span>{isEn ? 'Import JSON' : 'Nhập JSON'}</span>
@@ -211,6 +212,7 @@ export function AiPresetsManager() {
             variant="secondary"
             onClick={handleExportAll}
             disabled={presets.length === 0}
+            className="hidden sm:inline-flex"
           >
             <Download className="h-3.5 w-3.5" />
             <span>{isEn ? 'Export all' : 'Xuất tất cả'}</span>
@@ -218,6 +220,7 @@ export function AiPresetsManager() {
           <CompactButton
             variant="ghost"
             onClick={() => setResetConfirmOpen(true)}
+            className="hidden sm:inline-flex"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             <span>{isEn ? 'Reset defaults' : 'Khôi phục mẫu'}</span>
@@ -232,6 +235,32 @@ export function AiPresetsManager() {
             <Plus className="h-3.5 w-3.5" />
             <span>{isEn ? 'New preset' : 'Tạo preset'}</span>
           </CompactButton>
+          <div className="sm:hidden">
+            <DropdownActions
+              label={isEn ? 'Preset actions' : 'Thao tác preset'}
+              items={[
+                {
+                  id: 'import-json',
+                  label: isEn ? 'Import JSON' : 'Nhập JSON',
+                  icon: Upload,
+                  onClick: () => importInputRef.current?.click(),
+                },
+                {
+                  id: 'export-all',
+                  label: isEn ? 'Export all' : 'Xuất tất cả',
+                  icon: Download,
+                  disabled: presets.length === 0,
+                  onClick: handleExportAll,
+                },
+                {
+                  id: 'reset-defaults',
+                  label: isEn ? 'Reset defaults' : 'Khôi phục mẫu',
+                  icon: RotateCcw,
+                  onClick: () => setResetConfirmOpen(true),
+                },
+              ]}
+            />
+          </div>
           <input
             ref={importInputRef}
             type="file"

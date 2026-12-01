@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Loader2 } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Loader2 } from 'lucide-react';
 import pkg from '@/package.json';
 import { Button } from '@/components/ui/button';
 import { useFirebaseAuth } from '@/components/auth/FirebaseAuthProvider';
@@ -55,10 +55,17 @@ export function LoginView() {
     }
   };
 
+  const benefits = [
+    t.auth.benefitCloudBackup,
+    t.auth.benefitMultiDevice,
+    t.auth.benefitSelectiveRestore,
+    t.auth.benefitLocalSecrets,
+  ];
+
   return (
     <main className="relative flex min-h-dvh items-center justify-center overflow-hidden px-4 py-10">
       <div className="pointer-events-none absolute inset-x-0 top-0 h-64 bg-[radial-gradient(circle_at_top,rgba(59,130,246,0.12),transparent_65%)]" aria-hidden="true" />
-      <section className="glass-surface relative w-full max-w-sm rounded-lg p-5 sm:p-6" aria-labelledby="login-title">
+      <section className="glass-surface relative w-full max-w-md rounded-lg p-5 sm:p-6" aria-labelledby="login-title">
         <div className="flex items-center gap-3">
           <Image src="/icon.svg" alt="" width={32} height={32} className="h-8 w-8 rounded-md" />
           <div>
@@ -69,13 +76,27 @@ export function LoginView() {
           </div>
         </div>
 
-        <div className="mt-6">
+        <div className="mt-5">
           <h1 id="login-title" className="text-base font-medium tracking-tight text-slate-900 dark:text-slate-100 sm:text-lg">
             {t.auth.title}
           </h1>
-          <p className="mt-2 text-xs font-normal leading-relaxed text-slate-500 dark:text-slate-400">
+          <p className="mt-1.5 text-xs font-normal leading-relaxed text-slate-500 dark:text-slate-400">
             {t.auth.subtitle}
           </p>
+        </div>
+
+        <div className="mt-4 rounded-md border border-slate-200/80 bg-slate-100/70 p-3 dark:border-white/[0.06] dark:bg-slate-900/50">
+          <p className="text-[11px] font-medium text-slate-800 dark:text-slate-200">
+            {t.auth.benefitsTitle}
+          </p>
+          <ul className="mt-2 space-y-1.5">
+            {benefits.map((item) => (
+              <li key={item} className="flex items-start gap-2 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
+                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                <span>{item}</span>
+              </li>
+            ))}
+          </ul>
         </div>
 
         {!firebaseConfigured && (
@@ -90,27 +111,37 @@ export function LoginView() {
           </p>
         )}
 
-        <Button
-          type="button"
-          variant="primary"
-          size="md"
-          className="mt-5 w-full justify-center gap-2"
-          disabled={signingIn || !firebaseConfigured}
-          onClick={handleGoogleLogin}
-        >
-          {signingIn ? (
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-          ) : (
-            <GoogleIcon />
-          )}
-          <span>{signingIn ? t.auth.signingIn : t.auth.googleButton}</span>
-        </Button>
+        <div className="mt-5 space-y-2">
+          <Button
+            type="button"
+            variant="primary"
+            size="md"
+            className="w-full justify-center gap-2"
+            disabled={signingIn || !firebaseConfigured}
+            onClick={handleGoogleLogin}
+          >
+            {signingIn ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <GoogleIcon />
+            )}
+            <span>{signingIn ? t.auth.signingIn : t.auth.googleButton}</span>
+          </Button>
+
+          <Link
+            href={nextPath}
+            className="btn-glass h-8 w-full justify-center gap-1.5 px-3 text-xs"
+          >
+            <span>{t.auth.continueWithoutLogin}</span>
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </Link>
+        </div>
 
         <p className="mt-3 text-center text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
           {t.auth.remember}
         </p>
 
-        <div className="mt-6 flex items-center justify-center gap-3 border-t border-slate-200/70 pt-4 text-[11px] text-slate-500 dark:border-white/[0.065] dark:text-slate-400">
+        <div className="mt-5 flex items-center justify-center gap-3 border-t border-slate-200/70 pt-4 text-[11px] text-slate-500 dark:border-white/[0.065] dark:text-slate-400">
           <Link href="/privacy" className="rounded-sm hover:text-blue-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 dark:hover:text-blue-400">
             {t.auth.privacy}
           </Link>

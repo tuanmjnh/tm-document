@@ -14,7 +14,7 @@ export function isMongoConfigured(): boolean {
 
 export function getMongoDbName(): string {
   const raw = process.env.MONGODB_DB_NAME?.trim();
-  return raw || 'tm_document';
+  return raw || 'tm-document';
 }
 
 export async function getMongoConnection(): Promise<Connection | null> {
@@ -67,6 +67,9 @@ const TmAccountSchema = new Schema<TmAccountDoc>(
 // --- Cloud Backup Snapshot Schema (tm_backups) ---
 export interface TmBackupCounts {
   docs: number;
+  templates?: number;
+  vnJsonTemplates?: number;
+  autoSaveDrafts?: number;
   profiles: number;
   aiPresets: number;
   aiProviders: number;
@@ -105,6 +108,9 @@ const TmBackupSchema = new Schema<TmBackupDoc>(
     sections: { type: [String], default: [] },
     counts: {
       docs: { type: Number, default: 0 },
+      templates: { type: Number, default: 0 },
+      vnJsonTemplates: { type: Number, default: 0 },
+      autoSaveDrafts: { type: Number, default: 0 },
       profiles: { type: Number, default: 0 },
       aiPresets: { type: Number, default: 0 },
       aiProviders: { type: Number, default: 0 },

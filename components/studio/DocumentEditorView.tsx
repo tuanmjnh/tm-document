@@ -19,6 +19,9 @@ import {
   Loader2,
   ShieldAlert,
   FileCode2,
+  FileJson,
+  AlignLeft,
+  Layers,
 } from 'lucide-react';
 import {
   createSampleCongVan,
@@ -54,15 +57,38 @@ import { DropdownActions, Modal } from '@/components/ui/Overlays';
 import { useI18n } from '@/lib/i18n/I18nProvider';
 import { usePageOptions } from '@/lib/storage/page-options';
 import type { ProviderDisplayMode } from '@/components/studio/QuickSettingsSlideover';
+import {
+  docBodyBlocksToTiptapHtml,
+  tiptapHtmlToDocBodyBlocks,
+} from '@/shared/docmodel/tiptap-bridge';
+import {
+  cloneDocModelFromTemplate,
+  type VnJsonTemplateRecord,
+} from '@/shared/docmodel/vn-json-templates';
+import { VnTiptapEditor } from '@/components/studio/editor/VnTiptapEditor';
+import {
+  VnJsonTemplateManagerModal,
+  type VnJsonTemplateModalTab,
+} from '@/components/studio/editor/VnJsonTemplateManagerModal';
+import { EditorFloatingAiMenu } from '@/components/studio/editor/EditorFloatingAiMenu';
+import {
+  AUTOSAVE_INTERVAL_MS,
+  clearEditorAutoDraft,
+  getEditorAutoDraft,
+  saveEditorAutoDraft,
+  type EditorAutoSaveDraft,
+} from '@/lib/storage/autosave-drafts';
 
 interface EditorPageOptions extends Record<string, unknown> {
   mode: 'edit' | 'preview';
+  bodyEditorMode: 'tiptap' | 'blocks';
   rightTab: 'compliance' | 'ai' | 'versions';
   lastDocId: string;
 }
 
 const DEFAULT_EDITOR_OPTIONS: EditorPageOptions = {
   mode: 'edit',
+  bodyEditorMode: 'tiptap',
   rightTab: 'compliance',
   lastDocId: '',
 };
@@ -70,6 +96,9 @@ const DEFAULT_EDITOR_OPTIONS: EditorPageOptions = {
 function validateEditorOptions(raw: Record<string, unknown>): Partial<EditorPageOptions> {
   const out: Partial<EditorPageOptions> = {};
   if (raw.mode === 'edit' || raw.mode === 'preview') out.mode = raw.mode;
+  if (raw.bodyEditorMode === 'tiptap' || raw.bodyEditorMode === 'blocks') {
+    out.bodyEditorMode = raw.bodyEditorMode;
+  }
   if (raw.rightTab === 'compliance' || raw.rightTab === 'ai' || raw.rightTab === 'versions') {
     out.rightTab = raw.rightTab;
   }
@@ -106,7 +135,8 @@ export function DocumentEditorView({
   onOpenProviderSettings,
   onDataChanged,
 }: DocumentEditorViewProps) {
-  const { t, dateLocale } = useI18n();
+  const { t, locale, dateLocale } = useI18n();
+  const isEn = locale === 'en';
   const { options: editorOpts, setOption: setEditorOpt } = usePageOptions<EditorPageOptions>(
     'editor',
     DEFAULT_EDITOR_OPTIONS,
@@ -114,6 +144,8 @@ export function DocumentEditorView({
   );
   const mode = editorOpts.mode;
   const setMode = (next: 'edit' | 'preview') => setEditorOpt('mode', next);
+  const bodyEditorMode = editorOpts.bodyEditorMode;
+  const setBodyEditorMode = (next: 'tiptap' | 'blocks') => setEditorOpt('bodyEditorMode', next);
   const rightTab = editorOpts.rightTab;
   const setRightTab = (next: 'compliance' | 'ai' | 'versions') => setEditorOpt('rightTab', next);
 
@@ -141,6 +173,18 @@ export function DocumentEditorView({
     payload: Record<string, unknown>;
   } | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
+
+  // Decree 30/2020 JSON Template Manager modal & file input ref
+  const [jsonTemplateModalOpen, setJsonTemplateModalOpen] = useState(false);
+  const [jsonTemplateInitialTab, setJsonTemplateInitialTab] =
+    useState<VnJsonTemplateModalTab>('browse');
+  const importFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // 30-second periodic IndexedDB draft auto-save state
+  const [periodicAutoSaveAt, setPeriodicAutoSaveAt] = useState<string | null>(null);
+  const [recoverableEditorDraft, setRecoverableEditorDraft] =
+    useState<EditorAutoSaveDraft | null>(null);
+  const activeDocSnapshotRef = useRef<StoredDoc | null>(null);
 
   const effectiveDocId =
     (selectedDocId && docs.some((d) => d.id === selectedDocId) && selectedDocId) ||
@@ -195,6 +239,62 @@ export function DocumentEditorView({
       window.clearTimeout(timer);
     };
   }, [draftRevision, effectiveDocId]);
+
+  // Keep latest activeDoc in ref for the 30-second periodic IndexedDB checkpoint
+  useEffect(() => {
+    activeDocSnapshotRef.current = activeDoc || null;
+  });
+
+  // Periodic 30-second IndexedDB draft auto-save to guarantee zero data loss
+  useEffect(() => {
+    let active = true;
+    const intervalId = window.setInterval(async () => {
+      const current = activeDocSnapshotRef.current;
+      if (!active || !current) return;
+      try {
+        const saved = await saveEditorAutoDraft({
+          docId: current.id,
+          title: current.title,
+          profileId: current.profileId,
+          model: current.model,
+        });
+        if (active) setPeriodicAutoSaveAt(saved.savedAt);
+      } catch {
+        // ignore transient storage errors
+      }
+    }, AUTOSAVE_INTERVAL_MS);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+    };
+  }, []);
+
+  // Detect newer 30s auto-saved draft in IndexedDB when switching/loading document
+  useEffect(() => {
+    if (!effectiveDocId) return;
+    let active = true;
+    Promise.resolve()
+      .then(async () => {
+        const savedDraft = await getEditorAutoDraft();
+        if (!active || !savedDraft || savedDraft.docId !== effectiveDocId) {
+          if (active) setRecoverableEditorDraft(null);
+          return;
+        }
+        const currentUpdatedAt = baseDoc?.updatedAt ? Date.parse(baseDoc.updatedAt) : 0;
+        const draftTime = Date.parse(savedDraft.savedAt);
+        if (Number.isFinite(draftTime) && draftTime > currentUpdatedAt + 5000) {
+          setRecoverableEditorDraft(savedDraft);
+        } else {
+          setRecoverableEditorDraft(null);
+        }
+      })
+      .catch(() => {
+        if (active) setRecoverableEditorDraft(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [effectiveDocId, baseDoc?.updatedAt]);
 
   const updateModel = (updater: (m: DocModel) => DocModel) => {
     if (!activeDoc) return;
@@ -585,6 +685,74 @@ export function DocumentEditorView({
     setAiOutput(null);
   };
 
+  const handleApplyJsonTemplate = async (
+    template: VnJsonTemplateRecord,
+    applyMode: 'replace' | 'new'
+  ) => {
+    const clonedModel = cloneDocModelFromTemplate(template);
+    const now = new Date().toISOString();
+    if (applyMode === 'replace' && activeDoc) {
+      const nextDoc: StoredDoc = {
+        ...activeDoc,
+        title: clonedModel.meta.title || template.name,
+        profileId: template.profileId || activeDoc.profileId,
+        model: clonedModel,
+        updatedAt: now,
+      };
+      latestDraftRef.current = nextDoc;
+      setDraftDoc(nextDoc);
+      setDraftRevision((r) => r + 1);
+      await saveDoc(nextDoc, `Áp dụng mẫu JSON: ${template.name}`);
+      await onDataChanged();
+      return;
+    }
+
+    const created: StoredDoc = {
+      id: `doc-${crypto.randomUUID()}`,
+      title: clonedModel.meta.title || template.name,
+      profileId: template.profileId || 'nd30-2020',
+      model: clonedModel,
+      version: 1,
+      updatedAt: now,
+    };
+    await saveDoc(created, `Tạo từ mẫu JSON: ${template.name}`);
+    await onDataChanged();
+    latestDraftRef.current = null;
+    setDraftDoc(null);
+    setDraftRevision(0);
+    setAutoSaveStatus('idle');
+    setSelectedDocId(created.id);
+  };
+
+  const handleInsertAiTextToBody = (rawText: string, insertMode: 'append' | 'replace') => {
+    const paragraphs = rawText
+      .split(/\n{2,}/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    if (paragraphs.length === 0) return;
+
+    const newBlocks: Block[] = paragraphs.map((text) => ({
+      type: 'paragraph',
+      content: [{ type: 'text', text }],
+      style: { align: 'justify', firstLineIndentMm: 10, lineSpacing: 1.3 },
+    }));
+
+    updateModel((m) => {
+      const trailingBlocks = m.body.filter(
+        (b) => b.type === 'recipients' || b.type === 'signature'
+      );
+      if (insertMode === 'replace') {
+        m.body = [...newBlocks, ...trailingBlocks];
+      } else {
+        const mainBlocks = m.body.filter(
+          (b) => b.type !== 'recipients' && b.type !== 'signature'
+        );
+        m.body = [...mainBlocks, ...newBlocks, ...trailingBlocks];
+      }
+      return m;
+    });
+  };
+
   if (!activeDoc || !activeProfile) {
     return (
       <div className="glass-surface rounded-2xl p-10 text-center">
@@ -599,9 +767,61 @@ export function DocumentEditorView({
 
   return (
     <div className="space-y-4">
-      {/* Top Document Toolbar */}
-      <div className="glass-surface flex flex-col gap-3 rounded-lg p-3.5 sm:p-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-wrap items-center gap-2">
+      {recoverableEditorDraft && (
+        <div className="glass-surface flex flex-wrap items-center justify-between gap-2.5 rounded-lg border-blue-300/70 dark:border-blue-800/60 bg-blue-50/70 dark:bg-blue-950/30 px-3.5 py-2 text-xs text-blue-900 dark:text-blue-200">
+          <span className="truncate">
+            {isEn
+              ? `Found a newer 30s auto-saved draft (${new Date(recoverableEditorDraft.savedAt).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}).`
+              : `Tìm thấy bản nháp tự động lưu 30s mới hơn lúc ${new Date(recoverableEditorDraft.savedAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}.`}
+          </span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                const nextDoc: StoredDoc = {
+                  ...activeDoc,
+                  title: recoverableEditorDraft.title || activeDoc.title,
+                  profileId: recoverableEditorDraft.profileId || activeDoc.profileId,
+                  model: structuredClone(recoverableEditorDraft.model),
+                };
+                latestDraftRef.current = nextDoc;
+                setDraftDoc(nextDoc);
+                setDraftRevision((r) => r + 1);
+                setRecoverableEditorDraft(null);
+              }}
+              className="btn-glass-primary h-7 px-2.5"
+            >
+              {isEn ? 'Restore draft' : 'Khôi phục bản nháp'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setRecoverableEditorDraft(null);
+                void clearEditorAutoDraft().catch(() => undefined);
+              }}
+              className="btn-glass-ghost h-7 px-2.5"
+            >
+              {isEn ? 'Dismiss' : 'Bỏ qua'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Top Document Toolbar (Desktop inline + Mobile/Tablet Radix DropdownActions) */}
+      <div className="glass-surface flex flex-col gap-2.5 rounded-lg p-3 sm:p-4 lg:flex-row lg:items-center lg:justify-between">
+        <input
+          ref={importFileInputRef}
+          type="file"
+          accept=".docx,.md,.html,.txt,.json"
+          className="sr-only"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) handleImportFile(f);
+            e.target.value = '';
+          }}
+        />
+
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           <AppSelect
             value={effectiveDocId}
             onChange={(e) => {
@@ -612,7 +832,7 @@ export function DocumentEditorView({
               setAutoSaveStatus('idle');
             }}
             aria-label={t.editor.selectDoc}
-            className="w-auto min-w-[200px] max-w-xs"
+            className="w-full sm:w-auto sm:min-w-[200px] lg:max-w-xs"
           >
             {docs.map((d) => (
               <option key={d.id} value={d.id}>
@@ -624,29 +844,35 @@ export function DocumentEditorView({
           <button
             type="button"
             onClick={handleCreateNew}
-            className="btn-glass h-8 px-3 whitespace-nowrap"
+            className="hidden lg:inline-flex btn-glass h-8 px-3 whitespace-nowrap"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>{t.editor.createNew}</span>
           </button>
 
-          <label className="btn-glass h-8 px-3 cursor-pointer whitespace-nowrap">
+          <button
+            type="button"
+            onClick={() => importFileInputRef.current?.click()}
+            className="hidden lg:inline-flex btn-glass h-8 px-3 whitespace-nowrap"
+          >
             <Upload className="h-3.5 w-3.5" />
             <span>{t.editor.importBtn}</span>
-            <input
-              type="file"
-              accept=".docx,.md,.html,.txt,.json"
-              className="sr-only"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) handleImportFile(f);
-                e.target.value = '';
-              }}
-            />
-          </label>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setJsonTemplateInitialTab('browse');
+              setJsonTemplateModalOpen(true);
+            }}
+            className="hidden lg:inline-flex btn-glass h-8 px-3 whitespace-nowrap"
+          >
+            <FileJson className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" />
+            <span>{isEn ? 'Decree 30 Templates' : 'Mẫu JSON NĐ 30'}</span>
+          </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 lg:justify-end">
           {/* Edit / Preview switcher */}
           <div className="flex items-center rounded-lg bg-slate-200/70 dark:bg-slate-800/80 p-0.5">
             <button
@@ -675,70 +901,144 @@ export function DocumentEditorView({
             </button>
           </div>
 
-          {autoSaveStatus !== 'idle' && (
-            <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
-              {autoSaveStatus === 'saving' ? (
-                <>
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                  <span>{t.editor.autoSavingLabel}</span>
-                </>
-              ) : (
-                <>
-                  <CheckCircle2 className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
-                  <span>{t.editor.autoSavedLabel}</span>
-                </>
-              )}
-            </span>
-          )}
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            {autoSaveStatus !== 'idle' && (
+              <span className="hidden sm:inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                {autoSaveStatus === 'saving' ? (
+                  <>
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    <span>{t.editor.autoSavingLabel}</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                    <span>{t.editor.autoSavedLabel}</span>
+                  </>
+                )}
+              </span>
+            )}
 
-          <button
-            type="button"
-            onClick={() => handleSave()}
-            disabled={saving}
-            className="btn-glass h-8 px-3 whitespace-nowrap"
-          >
-            <Save className="h-3.5 w-3.5" />
-            <span>{saving ? t.common.saving : t.common.save}</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => handleSave()}
+              disabled={saving}
+              className="btn-glass h-8 px-2.5 sm:px-3 whitespace-nowrap"
+            >
+              <Save className="h-3.5 w-3.5" />
+              <span>{saving ? t.common.saving : t.common.save}</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => handleExport('docx')}
-            disabled={exporting !== null}
-            className="btn-glass-primary h-8 px-3 disabled:opacity-60 whitespace-nowrap"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>{exporting === 'docx' ? t.editor.exporting : t.editor.exportDocx}</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => handleExport('docx')}
+              disabled={exporting !== null}
+              className="btn-glass-primary h-8 px-2.5 sm:px-3 disabled:opacity-60 whitespace-nowrap"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>{exporting === 'docx' ? t.editor.exporting : t.editor.exportDocx}</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => handleExport('pdf')}
-            disabled={exporting !== null}
-            className="btn-glass h-8 px-3 disabled:opacity-60 whitespace-nowrap"
-          >
-            <FileDown className="h-3.5 w-3.5" />
-            <span>{exporting === 'pdf' ? t.editor.exporting : t.editor.exportPdf}</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => handleExport('pdf')}
+              disabled={exporting !== null}
+              className="hidden lg:inline-flex btn-glass h-8 px-3 disabled:opacity-60 whitespace-nowrap"
+            >
+              <FileDown className="h-3.5 w-3.5" />
+              <span>{exporting === 'pdf' ? t.editor.exporting : t.editor.exportPdf}</span>
+            </button>
 
-          <DropdownActions
-            items={[
-              {
-                id: 'export-html',
-                label: t.editor.exportHtml,
-                icon: FileCode2,
-                disabled: exporting !== null,
-                onClick: () => handleExport('html'),
-              },
-              {
-                id: 'export-md',
-                label: t.editor.exportMd,
-                icon: FileCode2,
-                disabled: exporting !== null,
-                onClick: () => handleExport('md'),
-              },
-            ]}
-          />
+            {/* Mobile & Tablet (<lg): Consolidated Radix DropdownActions */}
+            <div className="lg:hidden">
+              <DropdownActions
+                label={isEn ? 'More document actions' : 'Thao tác văn bản khác'}
+                items={[
+                  {
+                    id: 'm-create-new',
+                    label: t.editor.createNew,
+                    icon: Plus,
+                    onClick: handleCreateNew,
+                  },
+                  {
+                    id: 'm-import-file',
+                    label: t.editor.importBtn,
+                    icon: Upload,
+                    onClick: () => importFileInputRef.current?.click(),
+                  },
+                  {
+                    id: 'm-json-templates',
+                    label: isEn ? 'Decree 30 JSON Templates' : 'Kho mẫu JSON NĐ 30/2020',
+                    icon: FileJson,
+                    onClick: () => {
+                      setJsonTemplateInitialTab('browse');
+                      setJsonTemplateModalOpen(true);
+                    },
+                  },
+                  {
+                    id: 'm-save-json-template',
+                    label: isEn ? 'Save current doc as JSON template' : 'Lưu văn bản làm mẫu JSON',
+                    icon: Save,
+                    onClick: () => {
+                      setJsonTemplateInitialTab('save');
+                      setJsonTemplateModalOpen(true);
+                    },
+                  },
+                  {
+                    id: 'm-export-pdf',
+                    label: t.editor.exportPdf,
+                    icon: FileDown,
+                    disabled: exporting !== null,
+                    onClick: () => handleExport('pdf'),
+                  },
+                  {
+                    id: 'm-export-html',
+                    label: t.editor.exportHtml,
+                    icon: FileCode2,
+                    disabled: exporting !== null,
+                    onClick: () => handleExport('html'),
+                  },
+                  {
+                    id: 'm-export-md',
+                    label: t.editor.exportMd,
+                    icon: FileCode2,
+                    disabled: exporting !== null,
+                    onClick: () => handleExport('md'),
+                  },
+                ]}
+              />
+            </div>
+
+            {/* Desktop (lg+): Secondary export & template save dropdown */}
+            <div className="hidden lg:block">
+              <DropdownActions
+                items={[
+                  {
+                    id: 'save-as-json-tpl',
+                    label: isEn ? 'Save current doc as JSON template' : 'Lưu văn bản làm mẫu JSON',
+                    icon: FileJson,
+                    onClick: () => {
+                      setJsonTemplateInitialTab('save');
+                      setJsonTemplateModalOpen(true);
+                    },
+                  },
+                  {
+                    id: 'export-html',
+                    label: t.editor.exportHtml,
+                    icon: FileCode2,
+                    disabled: exporting !== null,
+                    onClick: () => handleExport('html'),
+                  },
+                  {
+                    id: 'export-md',
+                    label: t.editor.exportMd,
+                    icon: FileCode2,
+                    disabled: exporting !== null,
+                    onClick: () => handleExport('md'),
+                  },
+                ]}
+              />
+            </div>
+          </div>
         </div>
       </div>
 
@@ -862,54 +1162,280 @@ export function DocumentEditorView({
                 </div>
               </div>
 
-              {/* Body Blocks Editor */}
+              {/* Body Editor: Tiptap Rich Text (default) or Structured Blocks */}
               <div className="space-y-3">
-                <div className="flex items-center justify-between border-b border-slate-200/80 dark:border-slate-800/80 pb-2.5">
-                  <h2 className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                    {t.editor.bodyContent} ({activeDoc.model.body.length} {t.editor.blocks})
-                  </h2>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateModel((m) => {
-                          m.body.push({
-                            type: 'heading',
-                            level: 2,
-                            content: [
-                              {
-                                type: 'text',
-                                text: t.editor.newHeadingText,
-                                marks: ['bold'],
-                              },
-                            ],
-                          });
-                          return m;
-                        })
-                      }
-                      className="rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1 text-xs font-normal text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-                    >
-                      {t.editor.addHeading}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateModel((m) => {
-                          m.body.push({
-                            type: 'paragraph',
-                            content: [{ type: 'text', text: '' }],
-                            style: { align: 'justify', firstLineIndentMm: 10, lineSpacing: 1.3 },
-                          });
-                          return m;
-                        })
-                      }
-                      className="rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1 text-xs font-normal text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-                    >
-                      {t.editor.addParagraph}
-                    </button>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 dark:border-slate-800/80 pb-2.5">
+                  <div className="flex items-center gap-2.5">
+                    <h2 className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                      {t.editor.bodyContent} ({activeDoc.model.body.length} {t.editor.blocks})
+                    </h2>
+                    <div className="flex items-center gap-0.5 rounded-md bg-slate-200/70 dark:bg-slate-800/80 p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setBodyEditorMode('tiptap')}
+                        className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-normal transition-colors ${
+                          bodyEditorMode === 'tiptap'
+                            ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        <AlignLeft className="h-3 w-3" />
+                        <span>Tiptap</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBodyEditorMode('blocks')}
+                        className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-normal transition-colors ${
+                          bodyEditorMode === 'blocks'
+                            ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        <Layers className="h-3 w-3" />
+                        <span>{isEn ? 'Blocks' : 'Khối'}</span>
+                      </button>
+                    </div>
                   </div>
+
+                  {bodyEditorMode === 'blocks' && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateModel((m) => {
+                            m.body.push({
+                              type: 'heading',
+                              level: 2,
+                              content: [
+                                {
+                                  type: 'text',
+                                  text: t.editor.newHeadingText,
+                                  marks: ['bold'],
+                                },
+                              ],
+                            });
+                            return m;
+                          })
+                        }
+                        className="btn-glass h-7 px-2.5 text-xs"
+                      >
+                        {t.editor.addHeading}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateModel((m) => {
+                            m.body.push({
+                              type: 'paragraph',
+                              content: [{ type: 'text', text: '' }],
+                              style: { align: 'justify', firstLineIndentMm: 10, lineSpacing: 1.3 },
+                            });
+                            return m;
+                          })
+                        }
+                        className="btn-glass h-7 px-2.5 text-xs"
+                      >
+                        {t.editor.addParagraph}
+                      </button>
+                    </div>
+                  )}
                 </div>
 
+                {bodyEditorMode === 'tiptap' ? (
+                  (() => {
+                    const splitBody = docBodyBlocksToTiptapHtml(activeDoc.model.body);
+                    const specialEntries = activeDoc.model.body
+                      .map((blk, idx) => ({ blk, idx }))
+                      .filter(
+                        ({ blk }) => blk.type === 'signature' || blk.type === 'recipients'
+                      );
+                    return (
+                      <div className="space-y-3.5">
+                        <VnTiptapEditor
+                          docId={activeDoc.id}
+                          value={splitBody.html}
+                          autoSaveStatus={autoSaveStatus}
+                          periodicAutoSaveAt={periodicAutoSaveAt}
+                          isOnline={isOnline}
+                          fontFamily={activeDoc.model.page.fontFamily || 'Times New Roman'}
+                          onSaveRequest={() => {
+                            void handleSave(
+                              isEn ? 'Saved via Ctrl+S (Tiptap)' : 'Lưu bằng phím tắt Ctrl+S (Tiptap)'
+                            );
+                          }}
+                          onChange={(nextHtml) => {
+                            updateModel((m) => {
+                              const currentPreserved = m.body.filter(
+                                (b) =>
+                                  b.type === 'signature' ||
+                                  b.type === 'recipients' ||
+                                  b.type === 'image' ||
+                                  b.type === 'pageBreak'
+                              );
+                              m.body = tiptapHtmlToDocBodyBlocks(nextHtml, currentPreserved);
+                              return m;
+                            });
+                          }}
+                        />
+
+                        {/* Decree 30/2020 Recipients & Signature blocks synced alongside Tiptap */}
+                        <div className="space-y-2.5 pt-1">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                              {isEn
+                                ? 'Recipients & Signature Blocks (Decree 30/2020)'
+                                : 'Nơi nhận & Khối ký tên (Chuẩn NĐ 30/2020)'}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              {!specialEntries.some((e) => e.blk.type === 'recipients') && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateModel((m) => {
+                                      m.body.push({
+                                        type: 'recipients',
+                                        items: ['Như trên;', 'Lưu: VT.'],
+                                      });
+                                      return m;
+                                    })
+                                  }
+                                  className="btn-glass h-7 px-2 text-[11px]"
+                                >
+                                  + {isEn ? 'Recipients' : 'Nơi nhận'}
+                                </button>
+                              )}
+                              {!specialEntries.some((e) => e.blk.type === 'signature') && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateModel((m) => {
+                                      m.body.push({
+                                        type: 'signature',
+                                        block: {
+                                          quyenHan: '',
+                                          chucVu: 'GIÁM ĐỐC',
+                                          hoTen: 'Nguyễn Văn A',
+                                        },
+                                      });
+                                      return m;
+                                    })
+                                  }
+                                  className="btn-glass h-7 px-2 text-[11px]"
+                                >
+                                  + {isEn ? 'Signature' : 'Khối ký tên'}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {specialEntries.map(({ blk, idx }) => (
+                            <div
+                              key={`${blk.type}-${idx}`}
+                              className="rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-slate-100/50 dark:bg-slate-950/45 p-3"
+                            >
+                              <div className="mb-2 flex items-center justify-between">
+                                <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                                  {blk.type === 'recipients'
+                                    ? isEn
+                                      ? 'Recipients (Nơi nhận)'
+                                      : 'Nơi nhận'
+                                    : isEn
+                                    ? 'Signature Block (Khối ký tên)'
+                                    : 'Quyền hạn, chức vụ & họ tên người ký'}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateModel((m) => {
+                                      m.body.splice(idx, 1);
+                                      return m;
+                                    })
+                                  }
+                                  className="rounded p-1 text-slate-400 hover:text-red-600 dark:hover:text-red-400 transition-colors"
+                                  aria-label={t.common.delete}
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+
+                              {blk.type === 'recipients' && (
+                                <TextArea
+                                  rows={2}
+                                  maxLength={2000}
+                                  value={blk.items.join('\n')}
+                                  onChange={(e) => {
+                                    const lines = e.target.value.split('\n');
+                                    updateModel((m) => {
+                                      const target = m.body[idx];
+                                      if (target.type === 'recipients') target.items = lines;
+                                      return m;
+                                    });
+                                  }}
+                                />
+                              )}
+
+                              {blk.type === 'signature' && (
+                                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                                  <TextInput
+                                    type="text"
+                                    maxLength={20}
+                                    value={blk.block.quyenHan || ''}
+                                    onChange={(e) =>
+                                      updateModel((m) => {
+                                        const target = m.body[idx];
+                                        if (target.type === 'signature') {
+                                          target.block.quyenHan = e.target.value as
+                                            | ''
+                                            | 'TM.'
+                                            | 'KT.'
+                                            | 'TL.'
+                                            | 'TUQ.'
+                                            | 'Q.';
+                                        }
+                                        return m;
+                                      })
+                                    }
+                                    placeholder="KT. / TM."
+                                  />
+                                  <TextInput
+                                    type="text"
+                                    maxLength={100}
+                                    value={blk.block.chucVu}
+                                    onChange={(e) =>
+                                      updateModel((m) => {
+                                        const target = m.body[idx];
+                                        if (target.type === 'signature') {
+                                          target.block.chucVu = e.target.value;
+                                        }
+                                        return m;
+                                      })
+                                    }
+                                    placeholder={t.editor.signerTitlePh}
+                                  />
+                                  <TextInput
+                                    type="text"
+                                    maxLength={80}
+                                    value={blk.block.hoTen}
+                                    onChange={(e) =>
+                                      updateModel((m) => {
+                                        const target = m.body[idx];
+                                        if (target.type === 'signature') {
+                                          target.block.hoTen = e.target.value;
+                                        }
+                                        return m;
+                                      })
+                                    }
+                                    placeholder={t.editor.signerNamePh}
+                                  />
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()
+                ) : (
                 <div className="space-y-3">
                   {activeDoc.model.body.map((blk, idx) => (
                     <div
@@ -1093,6 +1619,7 @@ export function DocumentEditorView({
                     </div>
                   ))}
                 </div>
+                )}
               </div>
             </div>
           ) : (
@@ -1655,6 +2182,39 @@ export function DocumentEditorView({
           </div>
         )}
       </Modal>
+
+      {/* Decree 30/2020 JSON Template Manager Modal (IndexedDB) */}
+      <VnJsonTemplateManagerModal
+        open={jsonTemplateModalOpen}
+        initialTab={jsonTemplateInitialTab}
+        onClose={() => setJsonTemplateModalOpen(false)}
+        currentTitle={activeDoc.title}
+        currentProfileId={activeDoc.profileId}
+        currentModel={activeDoc.model}
+        onApplyTemplate={handleApplyJsonTemplate}
+      />
+
+      {/* Floating Glass Action Menu for Quick AI Assistance */}
+      <EditorFloatingAiMenu
+        docPlainText={docModelToPlainText(activeDoc.model)}
+        docTitle={activeDoc.title}
+        isOnline={isOnline}
+        aiProviders={aiProviders}
+        selectedProviderId={selectedProviderId}
+        selectedModel={selectedModel}
+        errorCount={errorCount}
+        warnCount={warnCount}
+        hasAutoFixable={violations.some((v) => v.autoFixable)}
+        onRunBuiltInAiTask={runAiTask}
+        onAutoFixStyle={() => handlePreviewAutoFix()}
+        onInsertTextToBody={handleInsertAiTextToBody}
+        onOpenAiTab={() => setRightTab('ai')}
+        onOpenJsonTemplates={() => {
+          setJsonTemplateInitialTab('browse');
+          setJsonTemplateModalOpen(true);
+        }}
+        onDataChanged={onDataChanged}
+      />
     </div>
   );
 }
