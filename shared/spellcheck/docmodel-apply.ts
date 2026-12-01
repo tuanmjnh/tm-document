@@ -1,62 +1,117 @@
-import type { Block, DocModel, InlineRun } from '@/shared/docmodel/schema';
+import type { Block, DocModel, Inline } from '@/shared/docmodel/schema';
 
-function replaceFirstInRuns(
-  runs: InlineRun[],
+function getInlineArray(container: unknown): Inline[] {
+  if (Array.isArray(container)) return container as Inline[];
+  if (container && typeof container === 'object') {
+    const obj = container as { content?: unknown; runs?: unknown };
+    if (Array.isArray(obj.content)) return obj.content as Inline[];
+    if (Array.isArray(obj.runs)) return obj.runs as Inline[];
+  }
+  return [];
+}
+
+function extractTextFromInlines(inlines: Inline[]): string {
+  if (!Array.isArray(inlines)) return '';
+  return inlines
+    .map((node) => {
+      if (!node || typeof node !== 'object') return '';
+      if (node.type === 'break') return '\n';
+      if (node.type === 'link' && Array.isArray(node.content)) {
+        return extractTextFromInlines(node.content);
+      }
+      return typeof (node as { text?: unknown }).text === 'string'
+        ? (node as { text: string }).text
+        : '';
+    })
+    .join('');
+}
+
+function replaceFirstInInlines(
+  inlines: Inline[],
   original: string,
   replacement: string
-): { runs: InlineRun[]; changed: boolean } {
-  if (!Array.isArray(runs) || runs.length === 0) return { runs: runs || [], changed: false };
-
-  // Fast path: match inside a single run to preserve exact bold/italic/underline formatting
-  for (let i = 0; i < runs.length; i += 1) {
-    const runText = typeof runs[i]?.text === 'string' ? runs[i].text : '';
-    const idx = runText.indexOf(original);
-    if (idx !== -1) {
-      const nextRuns = runs.map((r, rIdx) =>
-        rIdx === i
-          ? {
-              ...r,
-              text: runText.slice(0, idx) + replacement + runText.slice(idx + original.length),
-            }
-          : r
-      );
-      return { runs: nextRuns, changed: true };
-    }
+): { inlines: Inline[]; changed: boolean } {
+  if (!Array.isArray(inlines) || inlines.length === 0) {
+    return { inlines: inlines || [], changed: false };
   }
 
-  // Cross-run fallback: phrase spans across adjacent runs
-  const joined = runs.map((r) => (typeof r?.text === 'string' ? r.text : '')).join('');
-  const crossIdx = joined.indexOf(original);
-  if (crossIdx === -1) return { runs, changed: false };
+  // Fast path: match inside a single text node (or nested link) to preserve marks
+  for (let i = 0; i < inlines.length; i += 1) {
+    const node = inlines[i];
+    if (!node || typeof node !== 'object') continue;
 
-  const targetEnd = crossIdx + original.length;
-  const nextRuns: InlineRun[] = [];
-  let cursor = 0;
-  let inserted = false;
-
-  for (const run of runs) {
-    const runText = typeof run?.text === 'string' ? run.text : '';
-    const runStart = cursor;
-    const runEnd = cursor + runText.length;
-    cursor = runEnd;
-
-    if (runEnd <= crossIdx || runStart >= targetEnd) {
-      nextRuns.push(run);
+    if (node.type === 'link' && Array.isArray(node.content)) {
+      const nested = replaceFirstInInlines(node.content, original, replacement);
+      if (nested.changed) {
+        const next = inlines.map((n, idx) =>
+          idx === i ? { ...node, content: nested.inlines } : n
+        );
+        return { inlines: next, changed: true };
+      }
       continue;
     }
 
-    const prefix = runStart < crossIdx ? runText.slice(0, crossIdx - runStart) : '';
-    const suffix = runEnd > targetEnd ? runText.slice(targetEnd - runStart) : '';
+    const nodeText =
+      typeof (node as { text?: unknown }).text === 'string'
+        ? (node as { text: string }).text
+        : '';
+    const idx = nodeText.indexOf(original);
+    if (idx !== -1) {
+      const next = inlines.map((n, nIdx) =>
+        nIdx === i
+          ? {
+              ...n,
+              text: nodeText.slice(0, idx) + replacement + nodeText.slice(idx + original.length),
+            }
+          : n
+      );
+      return { inlines: next, changed: true };
+    }
+  }
+
+  // Cross-node fallback: phrase spans across adjacent text nodes
+  const joined = inlines
+    .map((n) =>
+      n && typeof n === 'object' && typeof (n as { text?: unknown }).text === 'string'
+        ? (n as { text: string }).text
+        : ''
+    )
+    .join('');
+  const crossIdx = joined.indexOf(original);
+  if (crossIdx === -1) return { inlines, changed: false };
+
+  const targetEnd = crossIdx + original.length;
+  const nextInlines: Inline[] = [];
+  let cursor = 0;
+  let inserted = false;
+
+  for (const node of inlines) {
+    if (!node || typeof node !== 'object' || node.type !== 'text') {
+      nextInlines.push(node);
+      continue;
+    }
+    const nodeText = typeof node.text === 'string' ? node.text : '';
+    const nodeStart = cursor;
+    const nodeEnd = cursor + nodeText.length;
+    cursor = nodeEnd;
+
+    if (nodeEnd <= crossIdx || nodeStart >= targetEnd) {
+      nextInlines.push(node);
+      continue;
+    }
+
+    const prefix = nodeStart < crossIdx ? nodeText.slice(0, crossIdx - nodeStart) : '';
+    const suffix = nodeEnd > targetEnd ? nodeText.slice(targetEnd - nodeStart) : '';
     const middle = !inserted ? replacement : '';
     inserted = true;
     const mergedText = prefix + middle + suffix;
     if (mergedText.length > 0) {
-      nextRuns.push({ ...run, text: mergedText });
+      nextInlines.push({ ...node, text: mergedText });
     }
   }
 
   return {
-    runs: nextRuns.length > 0 ? nextRuns : [{ text: '' }],
+    inlines: nextInlines.length > 0 ? nextInlines : [{ type: 'text', text: '' }],
     changed: true,
   };
 }
@@ -77,17 +132,17 @@ export function extractSpellcheckTextFromDocModel(model: DocModel | null | undef
   for (const block of body) {
     if (!block) continue;
     if (block.type === 'paragraph' || block.type === 'heading') {
-      const line = (block.runs || []).map((r) => r?.text || '').join('');
+      const line = extractTextFromInlines(getInlineArray(block));
       if (line.trim()) chunks.push(line);
     } else if (block.type === 'list') {
       for (const item of block.items || []) {
-        const line = (item || []).map((r) => r?.text || '').join('');
+        const line = extractTextFromInlines(getInlineArray(item));
         if (line.trim()) chunks.push(line);
       }
     } else if (block.type === 'table') {
       for (const row of block.rows || []) {
         const line = (row.cells || [])
-          .map((c) => (c.runs || []).map((r) => r?.text || '').join(''))
+          .map((c) => extractTextFromInlines(getInlineArray(c)))
           .join(' | ');
         if (line.trim()) chunks.push(line);
       }
@@ -124,25 +179,31 @@ export function applySpellReplacementToDocModel(
     const block: Block = body[bIdx];
     if (!block) continue;
     if (block.type === 'paragraph' || block.type === 'heading') {
-      const res = replaceFirstInRuns(block.runs, original, replacement);
+      const res = replaceFirstInInlines(getInlineArray(block), original, replacement);
       if (res.changed) {
-        block.runs = res.runs;
+        block.content = res.inlines;
         return { model: cloned, changed: true };
       }
     } else if (block.type === 'list') {
-      for (let i = 0; i < block.items.length; i += 1) {
-        const res = replaceFirstInRuns(block.items[i], original, replacement);
+      const items = Array.isArray(block.items) ? block.items : [];
+      for (let i = 0; i < items.length; i += 1) {
+        const item = items[i];
+        const res = replaceFirstInInlines(getInlineArray(item), original, replacement);
         if (res.changed) {
-          block.items[i] = res.runs;
+          if (Array.isArray(item)) {
+            (items as unknown[])[i] = res.inlines;
+          } else if (item && typeof item === 'object') {
+            item.content = res.inlines;
+          }
           return { model: cloned, changed: true };
         }
       }
     } else if (block.type === 'table') {
-      for (const row of block.rows) {
-        for (const cell of row.cells) {
-          const res = replaceFirstInRuns(cell.runs, original, replacement);
+      for (const row of block.rows || []) {
+        for (const cell of row.cells || []) {
+          const res = replaceFirstInInlines(getInlineArray(cell), original, replacement);
           if (res.changed) {
-            cell.runs = res.runs;
+            cell.content = res.inlines;
             return { model: cloned, changed: true };
           }
         }

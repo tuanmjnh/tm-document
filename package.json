@@ -9,11 +9,11 @@
     "dev": "next dev --port 3000 --hostname 0.0.0.0",
     "dev:local": "next dev -p 5004",
     "build": "next build",
-    "pages:build": "npx --yes -p @opennextjs/cloudflare@^1.20.19 -p wrangler@^4 opennextjs-cloudflare build",
-    "preview": "npx --yes -p @opennextjs/cloudflare@^1.20.19 -p wrangler@^4 opennextjs-cloudflare preview",
-    "deploy": "npx --yes -p @opennextjs/cloudflare@^1.20.19 -p wrangler@^4 opennextjs-cloudflare deploy",
-    "cf-build": "npx --yes -p @opennextjs/cloudflare@^1.20.19 -p wrangler@^4 opennextjs-cloudflare build",
     "start": "next start",
+    "pages:build": "opennextjs-cloudflare build",
+    "preview": "opennextjs-cloudflare preview",
+    "deploy": "opennextjs-cloudflare deploy",
+    "cf-build": "opennextjs-cloudflare build",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test scripts/auth-navigation.test.mjs",
@@ -56,7 +56,7 @@
     "@types/qrcode": "^1.5.6",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "docx": "^9.16.1",
+    "docx": "^9.16.2",
     "dompurify": "^3.5.0",
     "fast-xml-parser": "^5.12.1",
     "firebase": "^13.4.0",
@@ -78,7 +78,7 @@
     "sonner": "^2.0.8",
     "tailwind-merge": "^3.7.1",
     "tinymce": "^8.11.0",
-    "zod": "^3.25.76"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.5",
