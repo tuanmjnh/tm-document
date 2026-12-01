@@ -562,10 +562,19 @@ export function AiProvidersView({
     try {
       const poolItems = aiProviders
         .filter((x) => x.isActive)
-        .map((provider) => ({ status: 'waiting' as const, provider }));
+        .map((provider) => ({
+          id: provider.id,
+          status: 'waiting' as const,
+          retry: 0,
+          provider,
+        }));
       await runBatchPool(poolItems, {
-        concurrency: 3,
-        process: async (item) => {
+        concurrency: () => 3,
+        pauseMs: () => 0,
+        maxRetry: () => 0,
+        isPaused: () => false,
+        isStopping: () => false,
+        run: async (item) => {
           await onTestAiProvider(item.provider);
         },
       });

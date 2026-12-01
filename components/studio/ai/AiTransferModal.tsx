@@ -223,7 +223,11 @@ export function AiTransferModal({
   };
 
   const handleDownloadExport = () => {
-    downloadFile(serializedExport.content, serializedExport.fileName, serializedExport.mime);
+    const blob = new Blob([serializedExport.content], { type: serializedExport.mime });
+    const url = URL.createObjectURL(blob);
+    void downloadFile(url, serializedExport.fileName).finally(() => {
+      URL.revokeObjectURL(url);
+    });
   };
 
   return (
@@ -231,12 +235,12 @@ export function AiTransferModal({
       open={open}
       onClose={onClose}
       title={isEn ? 'Import / Export AI Connections' : 'Nhập / Xuất cấu hình kết nối AI'}
-      description={
+      subtitle={
         isEn
           ? 'Transfer provider settings via JSON, .env, or CSV (compatible with TM-Hub & FreeLLMAPI).'
           : 'Nhập hoặc xuất danh sách nhà cung cấp AI theo chuẩn JSON, .env hoặc CSV (tương thích TM-Hub & FreeLLMAPI).'
       }
-      size="lg"
+      maxWidthClass="max-w-2xl"
       footer={
         tab === 'import' ? (
           <>

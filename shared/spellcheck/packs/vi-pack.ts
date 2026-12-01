@@ -15,7 +15,7 @@ interface ViRuleEntry {
  * High-precision Vietnamese administrative & general spelling dictionary.
  * Focuses on real, unambiguous mistakes to avoid annoying false positives.
  */
-const VI_PHRASE_RULES: readonly ViRuleEntry[] = [
+const VI_PHRASE_RULES: readonly ViRuleEntry[] = ([
   { wrong: 'chính tã', suggestions: ['chính tả'], category: 'spelling', reason: 'Lỗi dấu thanh phổ biến (tả, không phải tã).', reasonEn: 'Common Vietnamese tone error (chính tả).' },
   { wrong: 'sữ dụng', suggestions: ['sử dụng'], category: 'diacritics', reason: 'Sai dấu hỏi/ngã (sử dụng).', reasonEn: 'Incorrect Vietnamese tone mark (sử dụng).' },
   { wrong: 'bổ xung', suggestions: ['bổ sung'], category: 'spelling', reason: 'Lỗi phụ âm đầu s/x (bổ sung).', reasonEn: 'Initial consonant confusion s/x (bổ sung).' },
@@ -86,7 +86,7 @@ const VI_PHRASE_RULES: readonly ViRuleEntry[] = [
   { wrong: 'đối tát', suggestions: ['đối tác'], category: 'spelling', reason: 'Lỗi âm cuối c/t (đối tác).', reasonEn: 'Final consonant error (đối tác).' },
   { wrong: 'liên hẹ', suggestions: ['liên hệ'], category: 'diacritics', reason: 'Thiếu mũ ê (liên hệ).', reasonEn: 'Missing circumflex (liên hệ).' },
   { wrong: 'đề nghỵ', suggestions: ['đề nghị'], category: 'spelling', reason: 'Sai i/y (đề nghị).', reasonEn: 'i/y confusion (đề nghị).' },
-].filter((r) => r.wrong !== r.suggestions[0]);
+] satisfies readonly ViRuleEntry[]).filter((r) => r.wrong !== r.suggestions[0]);
 
 /**
  * Raw uncomposed Telex typing leftovers commonly left behind when Vietnamese IME glitches.
