@@ -22,6 +22,19 @@ import {
   Moon,
   BookOpen,
   CornerDownLeft,
+  LogIn,
+  LogOut,
+  UserRound,
+  Scale,
+  LayoutPanelLeft,
+  PanelLeftClose,
+  PanelLeftDashed,
+  Maximize2,
+  Minimize2,
+  Pin,
+  Workflow,
+  ScanText,
+  SpellCheck2,
   type LucideIcon,
 } from 'lucide-react';
 import {
@@ -29,7 +42,7 @@ import {
   type StoredDoc,
 } from '@/lib/cache/offline-db';
 import type { DocumentTemplateRecord } from '@/shared/templates/template-engine';
-import type { ThemePreference } from '@/components/studio/QuickSettingsSlideover';
+import type { SidebarMode, ThemePreference } from '@/components/studio/QuickSettingsSlideover';
 import { useI18n } from '@/lib/i18n/I18nProvider';
 
 interface CommandPaletteProps {
@@ -38,6 +51,19 @@ interface CommandPaletteProps {
   docs: StoredDoc[];
   themePref: ThemePreference;
   onChangeTheme: (pref: ThemePreference) => void;
+  sidebarMode?: SidebarMode;
+  onChangeSidebarMode?: (mode: SidebarMode) => void;
+  focusMode?: boolean;
+  onToggleFocusMode?: () => void;
+  authUser?: {
+    displayName?: string | null;
+    email?: string | null;
+  } | null;
+  mongoConnected?: boolean;
+  isOnline?: boolean;
+  signingIn?: boolean;
+  onSignIn?: () => void;
+  onSignOut?: () => void;
   onNavigate: (view: string, opts?: { docId?: string; subTab?: string }) => void;
   onOpenExternalPath: (path: string) => void;
 }
@@ -67,6 +93,16 @@ export function CommandPalette({
   docs,
   themePref,
   onChangeTheme,
+  sidebarMode = 'expanded',
+  onChangeSidebarMode,
+  focusMode = false,
+  onToggleFocusMode,
+  authUser = null,
+  mongoConnected = false,
+  isOnline = true,
+  signingIn = false,
+  onSignIn,
+  onSignOut,
   onNavigate,
   onOpenExternalPath,
 }: CommandPaletteProps) {
@@ -107,7 +143,7 @@ export function CommandPalette({
     };
   }, [open]);
 
-  const allItems = useMemo<PaletteItem[]>(() => {
+  const { allItems, defaultItems } = useMemo(() => {
     const closeAnd = (fn: () => void) => () => {
       onOpenChange(false);
       fn();
@@ -167,7 +203,25 @@ export function CommandPalette({
         subtitle: '/convert',
         keywords: 'convert chuyen doi docx pdf markdown html csv json xml',
         icon: ArrowRightLeft,
-        onSelect: closeAnd(() => onNavigate('convert')),
+        onSelect: closeAnd(() => onNavigate('convert', { subTab: 'convert' })),
+      },
+      {
+        id: 'nav-workflow',
+        group: routeGroup,
+        label: isEn ? 'Batch Workflow Automation Pipeline' : 'Chuỗi tự động hóa xử lý hàng loạt',
+        subtitle: '/convert?tab=workflow',
+        keywords: 'workflow pipeline batch chuoi tu dong hoa hang loat gop pdf zip watermark nd30',
+        icon: Workflow,
+        onSelect: closeAnd(() => onNavigate('convert', { subTab: 'workflow' })),
+      },
+      {
+        id: 'nav-ocr-excel',
+        group: routeGroup,
+        label: isEn ? 'OCR Scan → Editable Excel Table (AI)' : 'OCR Ảnh / PDF Scan → Bảng tính Excel AI',
+        subtitle: '/convert?tab=ocr-excel',
+        keywords: 'ocr scan anh pdf bang excel csv hoa don bang gia trich xuat vision ai',
+        icon: ScanText,
+        onSelect: closeAnd(() => onNavigate('convert', { subTab: 'ocr-excel' })),
       },
       {
         id: 'nav-pdf',
@@ -195,6 +249,15 @@ export function CommandPalette({
         keywords: 'utilities tien ich hash jwt base64 uuid random icon tiptap tinymce',
         icon: Wrench,
         onSelect: closeAnd(() => onNavigate('utilities')),
+      },
+      {
+        id: 'nav-spellcheck',
+        group: routeGroup,
+        label: isEn ? 'Visual Spellcheck & Proofreader (VI / EN)' : 'Soát & Sửa lỗi chính tả trực quan (VI / EN)',
+        subtitle: '/utilities?tab=spellcheck',
+        keywords: 'spellcheck spell grammar chinh ta soat loi sua loi tieng viet tieng anh proofread',
+        icon: SpellCheck2,
+        onSelect: closeAnd(() => onNavigate('utilities', { subTab: 'spellcheck' })),
       },
       {
         id: 'nav-library',
@@ -252,16 +315,105 @@ export function CommandPalette({
       },
     ];
 
+    const accountLegalGroup = isEn ? 'Account & Legal' : 'Tài khoản & Pháp lý';
+    const accountLegalItems: PaletteItem[] = [
+      authUser
+        ? {
+            id: 'acct-status-signed-in',
+            group: accountLegalGroup,
+            label: authUser.displayName || authUser.email || (isEn ? 'Google Account' : 'Tài khoản Google'),
+            subtitle:
+              authUser.email ||
+              (mongoConnected
+                ? isEn
+                  ? 'Cloud synced'
+                  : 'Đã đồng bộ Cloud'
+                : isEn
+                ? 'Signed in'
+                : 'Đã đăng nhập'),
+            keywords: `account tai khoan google dang nhap profile user ${authUser.displayName || ''} ${authUser.email || ''}`,
+            icon: UserRound,
+            onSelect: closeAnd(() => onNavigate('settings', { subTab: 'backup' })),
+          }
+        : {
+            id: 'acct-status-local',
+            group: accountLegalGroup,
+            label: isEn ? 'Local Mode · Storage & Account' : 'Chế độ cục bộ · Sao lưu & Tài khoản',
+            subtitle: 'IndexedDB',
+            keywords: 'local mode che do cuc bo tai khoan account indexeddb sao luu',
+            icon: HardDrive,
+            onSelect: closeAnd(() => onNavigate('settings', { subTab: 'backup' })),
+          },
+      ...(authUser && onSignOut
+        ? [
+            {
+              id: 'acct-sign-out',
+              group: accountLegalGroup,
+              label: isEn ? 'Sign out of Google Account' : 'Đăng xuất tài khoản Google',
+              subtitle: isEn ? 'Account' : 'Tài khoản',
+              keywords: 'sign out logout dang xuat thoat tai khoan google',
+              icon: LogOut,
+              onSelect: closeAnd(() => onSignOut()),
+            } satisfies PaletteItem,
+          ]
+        : !authUser && onSignIn
+        ? [
+            {
+              id: 'acct-sign-in',
+              group: accountLegalGroup,
+              label: signingIn
+                ? isEn
+                  ? 'Signing in with Google...'
+                  : 'Đang đăng nhập Google...'
+                : isEn
+                ? 'Sign in with Google (Cloud Backup)'
+                : 'Đăng nhập Google (Sao lưu đám mây)',
+              subtitle: !isOnline ? (isEn ? 'Offline' : 'Ngoại tuyến') : 'Google',
+              keywords: 'sign in login dang nhap google account cloud backup dong bo',
+              icon: LogIn,
+              onSelect: closeAnd(() => {
+                if (!signingIn && isOnline) onSignIn();
+              }),
+            } satisfies PaletteItem,
+          ]
+        : []),
+      {
+        id: 'nav-privacy',
+        group: accountLegalGroup,
+        label: isEn ? 'Privacy Policy' : 'Chính sách bảo mật',
+        subtitle: '/privacy',
+        keywords: 'privacy bao mat chinh sach quyen rieng tu du lieu phap ly',
+        icon: ShieldCheck,
+        onSelect: closeAnd(() => onOpenExternalPath('/privacy')),
+      },
+      {
+        id: 'nav-terms',
+        group: accountLegalGroup,
+        label: isEn ? 'Terms of Service' : 'Điều khoản sử dụng',
+        subtitle: '/terms',
+        keywords: 'terms dieu khoan su dung quy dinh phap ly legal',
+        icon: Scale,
+        onSelect: closeAnd(() => onOpenExternalPath('/terms')),
+      },
+    ];
+
     const docGroup = isEn ? 'Saved Documents' : 'Văn bản đã lưu';
-    const docItems: PaletteItem[] = docs.slice(0, 12).map((d) => {
+    const docItems: PaletteItem[] = docs.slice(0, 16).map((d) => {
       const docType = d.model?.meta?.docType || 'DocModel';
+      const tagList = (d.tags || []).map((tg) => `#${tg}`).join(' ');
       return {
         id: `doc-${d.id}`,
         group: docGroup,
         label: d.title || (isEn ? 'Untitled Document' : 'Văn bản chưa đặt tên'),
-        subtitle: `${docType} • v${d.version}`,
-        keywords: `doc van ban ${d.title} ${docType}`,
-        icon: FileText,
+        subtitle: [
+          d.pinned ? (isEn ? 'Pinned' : 'Đã ghim') : null,
+          `${docType} • v${d.version}`,
+          tagList || null,
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        keywords: `doc van ban ${d.title} ${docType} ${d.pinned ? 'ghim pin favorite' : ''} ${tagList} ${(d.tags || []).join(' ')}`,
+        icon: d.pinned ? Pin : FileText,
         onSelect: closeAnd(() => onNavigate('editor', { docId: d.id })),
       };
     });
@@ -278,7 +430,70 @@ export function CommandPalette({
     }));
 
     const actionGroup = isEn ? 'Quick Actions' : 'Thao tác nhanh';
+    const sidebarActions: PaletteItem[] = onChangeSidebarMode
+      ? [
+          ...(sidebarMode !== 'expanded'
+            ? [
+                {
+                  id: 'act-sidebar-expanded',
+                  group: actionGroup,
+                  label: isEn ? 'Show Full Sidebar Menu' : 'Mở rộng thanh menu bên (Đầy đủ)',
+                  subtitle: 'Ctrl+\\',
+                  keywords: 'sidebar menu ben mo rong hien thi day du expanded show',
+                  icon: LayoutPanelLeft,
+                  onSelect: closeAnd(() => onChangeSidebarMode('expanded')),
+                } satisfies PaletteItem,
+              ]
+            : []),
+          ...(sidebarMode !== 'rail'
+            ? [
+                {
+                  id: 'act-sidebar-rail',
+                  group: actionGroup,
+                  label: isEn ? 'Collapse Sidebar to Icon Rail' : 'Thu nhỏ thanh menu bên (Chỉ icon)',
+                  subtitle: 'Ctrl+\\',
+                  keywords: 'sidebar menu ben thu nho icon rail collapse compact',
+                  icon: PanelLeftClose,
+                  onSelect: closeAnd(() => onChangeSidebarMode('rail')),
+                } satisfies PaletteItem,
+              ]
+            : []),
+          ...(sidebarMode !== 'hidden'
+            ? [
+                {
+                  id: 'act-sidebar-hidden',
+                  group: actionGroup,
+                  label: isEn ? 'Hide Sidebar Menu Completely' : 'Ẩn hẳn thanh menu bên',
+                  subtitle: 'Ctrl+\\',
+                  keywords: 'sidebar menu ben an han hidden hide focus toan man hinh',
+                  icon: PanelLeftDashed,
+                  onSelect: closeAnd(() => onChangeSidebarMode('hidden')),
+                } satisfies PaletteItem,
+              ]
+            : []),
+        ]
+      : [];
+
     const actions: PaletteItem[] = [
+      ...(onToggleFocusMode
+        ? [
+            {
+              id: 'act-focus-mode',
+              group: actionGroup,
+              label: focusMode
+                ? isEn
+                  ? 'Exit Focus / Zen Mode'
+                  : 'Thoát chế độ Tập trung (Zen Mode)'
+                : isEn
+                ? 'Enter Focus / Zen Mode'
+                : 'Bật chế độ Tập trung (Ẩn thanh menu & header)',
+              subtitle: 'Alt+Z',
+              keywords: 'focus zen mode tap trung toan man hinh an header sidebar fullscreen',
+              icon: focusMode ? Minimize2 : Maximize2,
+              onSelect: closeAnd(() => onToggleFocusMode()),
+            } satisfies PaletteItem,
+          ]
+        : []),
       {
         id: 'act-theme-toggle',
         group: actionGroup,
@@ -295,22 +510,51 @@ export function CommandPalette({
         icon: themePref === 'dark' ? Sun : Moon,
         onSelect: closeAnd(() => onChangeTheme(themePref === 'dark' ? 'light' : 'dark')),
       },
+      ...sidebarActions,
     ];
 
-    return [...routes, ...docItems, ...tplItems, ...actions];
-  }, [docs, templates, isEn, themePref, onChangeTheme, onNavigate, onOpenExternalPath, onOpenChange]);
+    return {
+      allItems: [...routes, ...docItems, ...tplItems, ...actions, ...accountLegalItems],
+      defaultItems: [
+        ...routes,
+        ...actions,
+        ...docItems.slice(0, 6),
+        ...tplItems.slice(0, 6),
+        ...accountLegalItems,
+      ],
+    };
+  }, [
+    docs,
+    templates,
+    isEn,
+    themePref,
+    sidebarMode,
+    focusMode,
+    authUser,
+    mongoConnected,
+    isOnline,
+    signingIn,
+    onChangeTheme,
+    onChangeSidebarMode,
+    onToggleFocusMode,
+    onSignIn,
+    onSignOut,
+    onNavigate,
+    onOpenExternalPath,
+    onOpenChange,
+  ]);
 
   const filteredItems = useMemo(() => {
     const q = normalizeSearch(query);
-    if (!q) return allItems.slice(0, 18);
+    if (!q) return defaultItems;
     const terms = q.split(/\s+/).filter(Boolean);
     return allItems
       .filter((item) => {
         const hay = normalizeSearch(`${item.label} ${item.subtitle || ''} ${item.keywords}`);
         return terms.every((term) => hay.includes(term));
       })
-      .slice(0, 24);
-  }, [allItems, query]);
+      .slice(0, 28);
+  }, [allItems, defaultItems, query]);
 
   const safeIndex = Math.min(selectedIndex, Math.max(0, filteredItems.length - 1));
 

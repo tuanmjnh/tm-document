@@ -22,6 +22,12 @@ import {
   FileJson,
   AlignLeft,
   Layers,
+  Pin,
+  Tag,
+  X,
+  FileDiff,
+  BookmarkPlus,
+  MessageSquareText,
 } from 'lucide-react';
 import {
   createSampleCongVan,
@@ -46,8 +52,11 @@ import {
   saveDoc,
   saveJob,
   saveLibraryFile,
+  toggleDocPin,
+  updateDocTags,
   type StoredDoc,
 } from '@/lib/cache/offline-db';
+import { computeLineDiff } from '@/lib/doc/line-diff';
 import { dispatchSmartNotification } from '@/lib/pwa/notifications';
 import { isLoopbackUrl, type UserAiProvider } from '@/shared/providers/catalog';
 import { getSessionSecret } from '@/lib/providers/session-vault';
@@ -71,6 +80,13 @@ import {
   type VnJsonTemplateModalTab,
 } from '@/components/studio/editor/VnJsonTemplateManagerModal';
 import { EditorFloatingAiMenu } from '@/components/studio/editor/EditorFloatingAiMenu';
+import { DocumentChatPanel } from '@/components/studio/editor/DocumentChatPanel';
+import { VisualSpellcheckPanel } from '@/components/studio/spellcheck/VisualSpellcheckPanel';
+import {
+  applySpellReplacementToDocModel,
+  extractSpellcheckTextFromDocModel,
+} from '@/shared/spellcheck/docmodel-apply';
+import { runLocalSpellcheck } from '@/shared/spellcheck/registry';
 import {
   AUTOSAVE_INTERVAL_MS,
   clearEditorAutoDraft,
@@ -82,7 +98,7 @@ import {
 interface EditorPageOptions extends Record<string, unknown> {
   mode: 'edit' | 'preview';
   bodyEditorMode: 'tiptap' | 'blocks';
-  rightTab: 'compliance' | 'ai' | 'versions';
+  rightTab: 'compliance' | 'spellcheck' | 'ai' | 'versions';
   lastDocId: string;
 }
 
@@ -99,7 +115,12 @@ function validateEditorOptions(raw: Record<string, unknown>): Partial<EditorPage
   if (raw.bodyEditorMode === 'tiptap' || raw.bodyEditorMode === 'blocks') {
     out.bodyEditorMode = raw.bodyEditorMode;
   }
-  if (raw.rightTab === 'compliance' || raw.rightTab === 'ai' || raw.rightTab === 'versions') {
+  if (
+    raw.rightTab === 'compliance' ||
+    raw.rightTab === 'spellcheck' ||
+    raw.rightTab === 'ai' ||
+    raw.rightTab === 'versions'
+  ) {
     out.rightTab = raw.rightTab;
   }
   if (typeof raw.lastDocId === 'string') out.lastDocId = raw.lastDocId;
@@ -147,7 +168,8 @@ export function DocumentEditorView({
   const bodyEditorMode = editorOpts.bodyEditorMode;
   const setBodyEditorMode = (next: 'tiptap' | 'blocks') => setEditorOpt('bodyEditorMode', next);
   const rightTab = editorOpts.rightTab;
-  const setRightTab = (next: 'compliance' | 'ai' | 'versions') => setEditorOpt('rightTab', next);
+  const setRightTab = (next: 'compliance' | 'spellcheck' | 'ai' | 'versions') =>
+    setEditorOpt('rightTab', next);
 
   const [selectedDocId, setSelectedDocIdState] = useState<string>(initialDocId || '');
   const setSelectedDocId = (nextId: string) => {
@@ -164,8 +186,18 @@ export function DocumentEditorView({
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState<string | null>(null);
   const [pendingFixes, setPendingFixes] = useState<{ model: DocModel; applied: AppliedFix[] } | null>(null);
+  const [snapshotNote, setSnapshotNote] = useState('');
+  const [diffVersion, setDiffVersion] = useState<{
+    version: number;
+    savedAt: string;
+    note: string;
+    model: DocModel;
+  } | null>(null);
+  const [tagInput, setTagInput] = useState('');
+  const [tagEditorOpen, setTagEditorOpen] = useState(false);
 
   // AI state
+  const [aiSubTab, setAiSubTab] = useState<'tasks' | 'chat'>('chat');
   const [aiBusy, setAiBusy] = useState<string | null>(null);
   const [aiOutput, setAiOutput] = useState<{
     task: string;
@@ -208,6 +240,16 @@ export function DocumentEditorView({
     if (!activeDoc || !activeProfile) return [];
     return validateDocModel(activeDoc.model, activeProfile);
   }, [activeDoc, activeProfile]);
+
+  const spellcheckPlainText = useMemo(() => {
+    if (!activeDoc) return '';
+    return extractSpellcheckTextFromDocModel(activeDoc.model);
+  }, [activeDoc]);
+
+  const localSpellIssueCount = useMemo(() => {
+    if (!spellcheckPlainText.trim()) return 0;
+    return runLocalSpellcheck(spellcheckPlainText, { languages: 'auto' }).stats.total;
+  }, [spellcheckPlainText]);
 
   useEffect(() => {
     onDataChangedRef.current = onDataChanged;
@@ -381,6 +423,81 @@ export function DocumentEditorView({
           targetView: 'editor',
         });
       }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleTogglePin = async () => {
+    if (!activeDoc) return;
+    const nextPinned = !activeDoc.pinned;
+    setDraftDoc({ ...activeDoc, pinned: nextPinned });
+    const updated = await toggleDocPin(activeDoc.id);
+    if (updated) {
+      await onDataChanged();
+    }
+  };
+
+  const handleAddTag = async (rawTag: string) => {
+    if (!activeDoc) return;
+    const clean = rawTag.trim().replace(/^#+/, '').slice(0, 24);
+    if (!clean) return;
+    const existingTags = activeDoc.tags || [];
+    if (existingTags.some((tg) => tg.toLowerCase() === clean.toLowerCase()) || existingTags.length >= 8) {
+      setTagInput('');
+      return;
+    }
+    const nextTags = [...existingTags, clean];
+    setDraftDoc({ ...activeDoc, tags: nextTags });
+    setTagInput('');
+    await updateDocTags(activeDoc.id, nextTags);
+    await onDataChanged();
+  };
+
+  const handleRemoveTag = async (tagToRemove: string) => {
+    if (!activeDoc) return;
+    const nextTags = (activeDoc.tags || []).filter((tg) => tg !== tagToRemove);
+    setDraftDoc({ ...activeDoc, tags: nextTags });
+    await updateDocTags(activeDoc.id, nextTags);
+    await onDataChanged();
+  };
+
+  const handleSaveManualSnapshot = async () => {
+    if (!activeDoc || saving) return;
+    const note =
+      snapshotNote.trim() ||
+      (isEn ? 'Manual snapshot' : 'Mốc lưu thủ công');
+    setSnapshotNote('');
+    await handleSave(note);
+  };
+
+  const handleSafeRestoreVersion = async (v: {
+    version: number;
+    savedAt: string;
+    note: string;
+    model: DocModel;
+  }) => {
+    if (!activeDoc) return;
+    setSaving(true);
+    try {
+      // Save safety snapshot of current state before restoring
+      await saveDoc(
+        activeDoc,
+        isEn
+          ? `Before restoring v${v.version}`
+          : `Trước khi khôi phục v${v.version}`
+      );
+      const restoredDoc: StoredDoc = {
+        ...activeDoc,
+        model: structuredClone(v.model),
+      };
+      const savedRestored = await saveDoc(
+        restoredDoc,
+        isEn ? `Restored from v${v.version}` : `Khôi phục từ phiên bản ${v.version}`
+      );
+      setDraftDoc(savedRestored);
+      setDiffVersion(null);
+      await onDataChanged();
     } finally {
       setSaving(false);
     }
@@ -836,10 +953,41 @@ export function DocumentEditorView({
           >
             {docs.map((d) => (
               <option key={d.id} value={d.id}>
+                {d.pinned ? '★ ' : ''}
                 {d.title}
               </option>
             ))}
           </AppSelect>
+
+          <button
+            type="button"
+            onClick={handleTogglePin}
+            aria-label={
+              activeDoc.pinned
+                ? isEn
+                  ? 'Unpin document'
+                  : 'Bỏ ghim văn bản'
+                : isEn
+                ? 'Pin document'
+                : 'Ghim văn bản lên đầu'
+            }
+            title={
+              activeDoc.pinned
+                ? isEn
+                  ? 'Pinned — click to unpin'
+                  : 'Đã ghim — bấm để bỏ ghim'
+                : isEn
+                ? 'Pin document to top'
+                : 'Ghim văn bản lên đầu'
+            }
+            className={`btn-glass h-8 w-8 p-0 shrink-0 ${
+              activeDoc.pinned
+                ? 'border-blue-500/40 bg-blue-500/12 text-blue-600 dark:text-blue-400'
+                : ''
+            }`}
+          >
+            <Pin className="h-3.5 w-3.5" />
+          </button>
 
           <button
             type="button"
@@ -1039,6 +1187,98 @@ export function DocumentEditorView({
               />
             </div>
           </div>
+        </div>
+
+        {/* Compact Document Tags Bar */}
+        <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-slate-200/70 dark:border-white/[0.06] pt-2.5">
+          <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400 mr-0.5">
+            <Tag className="h-3 w-3" />
+            <span>{isEn ? 'Tags:' : 'Thẻ:'}</span>
+          </span>
+
+          {(activeDoc.tags || []).map((tg) => (
+            <span
+              key={tg}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-200/80 dark:border-white/[0.08] bg-slate-100/70 dark:bg-slate-800/70 px-2 py-0.5 text-[11px] text-slate-700 dark:text-slate-200"
+            >
+              <span>#{tg}</span>
+              <button
+                type="button"
+                onClick={() => handleRemoveTag(tg)}
+                aria-label={isEn ? `Remove tag ${tg}` : `Xóa thẻ ${tg}`}
+                className="text-slate-400 hover:text-red-500 transition-colors"
+              >
+                <X className="h-2.5 w-2.5" />
+              </button>
+            </span>
+          ))}
+
+          {tagEditorOpen ? (
+            <div className="inline-flex flex-wrap items-center gap-1.5">
+              <TextInput
+                value={tagInput}
+                onChange={(e) => setTagInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAddTag(tagInput);
+                  } else if (e.key === 'Escape') {
+                    setTagEditorOpen(false);
+                    setTagInput('');
+                  }
+                }}
+                maxLength={24}
+                placeholder={isEn ? 'Tag name + Enter' : 'Tên thẻ + Enter'}
+                containerClassName="w-36"
+                className="h-7 text-[11px]"
+              />
+              <button
+                type="button"
+                onClick={() => handleAddTag(tagInput)}
+                className="btn-glass h-7 px-2 text-[11px]"
+              >
+                {isEn ? 'Add' : 'Thêm'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setTagEditorOpen(false);
+                  setTagInput('');
+                }}
+                className="btn-glass-ghost h-7 w-7 p-0"
+                aria-label={t.common.close}
+              >
+                <X className="h-3 w-3" />
+              </button>
+              {(isEn
+                ? ['Urgent', 'Internal', 'Contract', 'Report']
+                : ['Khẩn', 'Nội bộ', 'Hợp đồng', 'Công văn', 'Báo cáo']
+              )
+                .filter((s) => !(activeDoc.tags || []).some((tg) => tg.toLowerCase() === s.toLowerCase()))
+                .slice(0, 4)
+                .map((suggestion) => (
+                  <button
+                    key={suggestion}
+                    type="button"
+                    onClick={() => handleAddTag(suggestion)}
+                    className="rounded-md border border-dashed border-slate-300/80 dark:border-slate-700 px-1.5 py-0.5 text-[10px] font-normal text-slate-500 hover:border-blue-400 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 transition-colors"
+                  >
+                    + {suggestion}
+                  </button>
+                ))}
+            </div>
+          ) : (
+            (activeDoc.tags || []).length < 8 && (
+              <button
+                type="button"
+                onClick={() => setTagEditorOpen(true)}
+                className="inline-flex h-6 items-center gap-1 rounded-md border border-dashed border-slate-300/80 dark:border-slate-700 px-2 text-[11px] font-normal text-slate-500 hover:border-blue-400 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 transition-colors"
+              >
+                <Plus className="h-2.5 w-2.5" />
+                <span>{isEn ? 'Add tag' : 'Gắn thẻ'}</span>
+              </button>
+            )
+          )}
         </div>
       </div>
 
@@ -1788,10 +2028,14 @@ export function DocumentEditorView({
         <div className="xl:col-span-4 space-y-4">
           <div className="glass-surface rounded-2xl overflow-hidden">
             {/* Panel tabs */}
-            <div className="flex border-b border-slate-200/80 dark:border-slate-800/80">
+            <div className="flex overflow-x-auto border-b border-slate-200/80 dark:border-slate-800/80">
               {(
                 [
                   { id: 'compliance', label: `${t.editor.tabCompliance} (${violations.length})` },
+                  {
+                    id: 'spellcheck',
+                    label: `${isEn ? 'Spell' : 'Chính tả'} (${localSpellIssueCount})`,
+                  },
                   { id: 'ai', label: t.editor.tabAi },
                   { id: 'versions', label: t.editor.tabVersions },
                 ] as const
@@ -1800,7 +2044,7 @@ export function DocumentEditorView({
                   key={tabItem.id}
                   type="button"
                   onClick={() => setRightTab(tabItem.id)}
-                  className={`flex-1 py-3 text-xs font-normal border-b-2 transition-colors whitespace-nowrap ${
+                  className={`flex-1 px-2 py-3 text-xs font-normal border-b-2 transition-colors whitespace-nowrap ${
                     rightTab === tabItem.id
                       ? 'border-blue-600 text-blue-600 dark:text-blue-400'
                       : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -1901,6 +2145,36 @@ export function DocumentEditorView({
               </div>
             )}
 
+            {rightTab === 'spellcheck' && (
+              <VisualSpellcheckPanel
+                mode="document"
+                text={spellcheckPlainText}
+                aiProviders={aiProviders}
+                selectedProviderId={selectedProviderId}
+                selectedModel={selectedModel}
+                isOnline={isOnline}
+                onDataChanged={onDataChanged}
+                onApplySingleFix={(issue, replacement) => {
+                  updateModel((m) => applySpellReplacementToDocModel(m, issue.original, replacement).model);
+                }}
+                onApplyAllFixes={(issues) => {
+                  updateModel((m) => {
+                    let current = m;
+                    for (const issue of issues) {
+                      if (!issue.suggestions[0]) continue;
+                      const res = applySpellReplacementToDocModel(
+                        current,
+                        issue.original,
+                        issue.suggestions[0]
+                      );
+                      if (res.changed) current = res.model;
+                    }
+                    return current;
+                  });
+                }}
+              />
+            )}
+
             {rightTab === 'ai' && (
               <div className="p-4 space-y-4">
                 <div className="space-y-1.5">
@@ -1919,7 +2193,67 @@ export function DocumentEditorView({
                   />
                 </div>
 
-                <div className="rounded-xl bg-slate-100/80 dark:bg-slate-800/70 p-3 text-xs text-slate-600 dark:text-slate-300 space-y-1">
+                {/* Sub-tab switcher: Chat with Document vs Quick Tasks & Presets */}
+                <div className="grid grid-cols-2 gap-1 rounded-md bg-slate-200/70 dark:bg-slate-800/80 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setAiSubTab('chat')}
+                    className={`inline-flex h-7 items-center justify-center gap-1.5 rounded-md text-xs font-normal transition-colors ${
+                      aiSubTab === 'chat'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    <MessageSquareText className="h-3.5 w-3.5" />
+                    <span>{isEn ? 'Chat with Doc' : 'Hỏi đáp tài liệu'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAiSubTab('tasks')}
+                    className={`inline-flex h-7 items-center justify-center gap-1.5 rounded-md text-xs font-normal transition-colors ${
+                      aiSubTab === 'tasks'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>{isEn ? 'Tasks & Presets' : 'Tác vụ & Presets'}</span>
+                  </button>
+                </div>
+
+                {aiSubTab === 'chat' ? (
+                  <DocumentChatPanel
+                    key={activeDoc.id}
+                    docTitle={activeDoc.title}
+                    getDocText={() => docModelToPlainText(activeDoc.model)}
+                    aiProviders={aiProviders}
+                    selectedProviderId={selectedProviderId}
+                    selectedModel={selectedModel}
+                    isOnline={isOnline}
+                    onAppendText={(text) => {
+                      const lines = text
+                        .split(/\n{2,}/)
+                        .map((s) => s.trim())
+                        .filter(Boolean);
+                      if (lines.length === 0) return;
+                      updateModel((m) => {
+                        m.body.push(
+                          ...lines.map(
+                            (line): Block => ({
+                              type: 'paragraph',
+                              content: [{ type: 'text', text: line }],
+                              style: { align: 'justify', firstLineIndentMm: 10, lineSpacing: 1.3 },
+                            })
+                          )
+                        );
+                        return m;
+                      });
+                    }}
+                    onDataChanged={onDataChanged}
+                  />
+                ) : (
+                  <>
+                <div className="rounded-md bg-slate-100/80 dark:bg-slate-800/70 p-3 text-xs text-slate-600 dark:text-slate-300 space-y-1">
                   <p className="font-medium text-slate-900 dark:text-slate-100">
                     {t.editor.aiPrincipleTitle}
                   </p>
@@ -2091,41 +2425,90 @@ export function DocumentEditorView({
                     applyLabel="Thay nội dung"
                   />
                 </div>
+                  </>
+                )}
               </div>
             )}
 
             {rightTab === 'versions' && (
-              <div className="p-4 space-y-2.5 max-h-[520px] overflow-y-auto">
+              <div className="p-4 space-y-3 max-h-[540px] overflow-y-auto">
+                {/* Manual Snapshot Form */}
+                <div className="rounded-md border border-slate-200/80 dark:border-white/[0.08] bg-slate-50/70 dark:bg-slate-950/40 p-2.5 space-y-2">
+                  <p className="text-[11px] font-medium text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                    <BookmarkPlus className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                    <span>{isEn ? 'Create named snapshot' : 'Chụp mốc phiên bản thủ công'}</span>
+                  </p>
+                  <div className="flex items-center gap-1.5">
+                    <TextInput
+                      value={snapshotNote}
+                      onChange={(e) => setSnapshotNote(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleSaveManualSnapshot();
+                        }
+                      }}
+                      maxLength={80}
+                      placeholder={
+                        isEn
+                          ? 'e.g. Before legal review...'
+                          : 'VD: Bản gửi lãnh đạo duyệt...'
+                      }
+                      containerClassName="flex-1 min-w-0"
+                    />
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={handleSaveManualSnapshot}
+                      className="btn-glass-primary h-8 px-2.5 shrink-0 disabled:opacity-50"
+                    >
+                      <BookmarkPlus className="h-3.5 w-3.5" />
+                      <span>{isEn ? 'Save' : 'Lưu mốc'}</span>
+                    </button>
+                  </div>
+                </div>
+
                 {(activeDoc.versions || []).length === 0 ? (
                   <p className="text-xs text-slate-500 dark:text-slate-400 text-center py-6">
                     {t.editor.noVersions}
                   </p>
                 ) : (
-                  (activeDoc.versions || []).map((v) => (
-                    <div
-                      key={v.version}
-                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-white/50 dark:bg-slate-950/40 p-3"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                          {t.dashboard.version} {v.version} · {v.note}
-                        </p>
-                        <p className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400">
-                          {new Date(v.savedAt).toLocaleString(dateLocale)}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setDraftDoc({ ...activeDoc, model: structuredClone(v.model) })
-                        }
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1 text-xs font-normal text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                  <div className="space-y-2">
+                    {(activeDoc.versions || []).map((v) => (
+                      <div
+                        key={`${v.version}-${v.savedAt}`}
+                        className="flex flex-col gap-2 rounded-md border border-slate-200/80 dark:border-white/[0.08] bg-white/50 dark:bg-slate-950/40 p-3"
                       >
-                        <History className="h-3 w-3" />
-                        <span>{t.common.restore}</span>
-                      </button>
-                    </div>
-                  ))
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate">
+                            {t.dashboard.version} {v.version} · {v.note}
+                          </p>
+                          <p className="mt-0.5 text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400">
+                            {new Date(v.savedAt).toLocaleString(dateLocale)}
+                          </p>
+                        </div>
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setDiffVersion(v)}
+                            className="btn-glass h-7 px-2.5 shrink-0"
+                          >
+                            <FileDiff className="h-3 w-3" />
+                            <span>{isEn ? 'Compare' : 'So sánh'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={() => handleSafeRestoreVersion(v)}
+                            className="btn-glass h-7 px-2.5 shrink-0 disabled:opacity-50"
+                          >
+                            <History className="h-3 w-3" />
+                            <span>{t.common.restore}</span>
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 )}
               </div>
             )}
@@ -2181,6 +2564,122 @@ export function DocumentEditorView({
             ))}
           </div>
         )}
+      </Modal>
+
+      {/* Version Line-by-Line Diff Modal */}
+      <Modal
+        open={diffVersion !== null}
+        onClose={() => setDiffVersion(null)}
+        title={
+          diffVersion
+            ? isEn
+              ? `Compare Version ${diffVersion.version} vs Current`
+              : `So sánh Phiên bản ${diffVersion.version} với bản hiện tại`
+            : ''
+        }
+        subtitle={
+          diffVersion
+            ? `${diffVersion.note} · ${new Date(diffVersion.savedAt).toLocaleString(dateLocale)}`
+            : undefined
+        }
+        maxWidthClass="max-w-3xl"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setDiffVersion(null)}
+              className="btn-glass h-8 px-3"
+            >
+              {t.common.close}
+            </button>
+            {diffVersion && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => handleSafeRestoreVersion(diffVersion)}
+                className="btn-glass-primary h-8 px-3 disabled:opacity-50"
+              >
+                <History className="h-3.5 w-3.5" />
+                <span>
+                  {isEn
+                    ? `Restore Version ${diffVersion.version}`
+                    : `Khôi phục Phiên bản ${diffVersion.version}`}
+                </span>
+              </button>
+            )}
+          </>
+        }
+      >
+        {diffVersion &&
+          (() => {
+            const diff = computeLineDiff(
+              docModelToPlainText(diffVersion.model),
+              docModelToPlainText(activeDoc.model)
+            );
+            return (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <div className="flex items-center gap-2 font-mono-tabular">
+                    <span className="rounded-md bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 text-emerald-700 dark:text-emerald-300">
+                      +{diff.addedCount} {isEn ? 'added' : 'dòng mới ở bản hiện tại'}
+                    </span>
+                    <span className="rounded-md bg-red-500/10 border border-red-500/20 px-2 py-0.5 text-red-700 dark:text-red-300">
+                      -{diff.removedCount} {isEn ? 'removed' : 'dòng có ở bản cũ'}
+                    </span>
+                  </div>
+                  <span className="text-slate-500 dark:text-slate-400">
+                    {isEn
+                      ? 'Auto-snapshots current draft before restoring.'
+                      : 'Tự động lưu bản dự phòng trước khi khôi phục.'}
+                  </span>
+                </div>
+
+                {diff.addedCount === 0 && diff.removedCount === 0 ? (
+                  <div className="rounded-md border border-slate-200/80 dark:border-white/[0.08] bg-slate-50/70 dark:bg-slate-950/40 p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                    {isEn
+                      ? 'No text differences between this snapshot and the current document.'
+                      : 'Nội dung văn bản giữa phiên bản này và bản hiện tại hoàn toàn giống nhau.'}
+                  </div>
+                ) : (
+                  <div className="max-h-[420px] overflow-y-auto rounded-md border border-slate-200/80 dark:border-white/[0.08] bg-white/80 dark:bg-slate-950/70 font-mono-tabular text-[11px] leading-relaxed">
+                    {diff.items.map((line, idx) => (
+                      <div
+                        key={idx}
+                        className={`flex items-start gap-2 px-2.5 py-0.5 border-b border-slate-100/70 dark:border-white/[0.03] last:border-b-0 ${
+                          line.type === 'add'
+                            ? 'bg-emerald-500/10 text-emerald-900 dark:text-emerald-200'
+                            : line.type === 'remove'
+                            ? 'bg-red-500/10 text-red-900 dark:text-red-200'
+                            : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        <span className="w-7 shrink-0 select-none text-right text-[10px] opacity-60">
+                          {line.oldLine ?? ''}
+                        </span>
+                        <span className="w-7 shrink-0 select-none text-right text-[10px] opacity-60">
+                          {line.newLine ?? ''}
+                        </span>
+                        <span className="w-3 shrink-0 select-none font-medium">
+                          {line.type === 'add' ? '+' : line.type === 'remove' ? '-' : ' '}
+                        </span>
+                        <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">
+                          {line.text || ' '}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {diff.truncated && (
+                  <p className="text-[11px] text-amber-600 dark:text-amber-400">
+                    {isEn
+                      ? 'Showing first 300 lines for instant comparison.'
+                      : 'Hiển thị 300 dòng đầu tiên để đảm bảo tốc độ so sánh tức thì.'}
+                  </p>
+                )}
+              </div>
+            );
+          })()}
       </Modal>
 
       {/* Decree 30/2020 JSON Template Manager Modal (IndexedDB) */}

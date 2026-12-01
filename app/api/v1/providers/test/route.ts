@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { assertSafeRemoteAiEndpoint } from '@tuanmjnh/tm-ai-client';
+import { assertSafeEndpointUrl } from '@tuanmjnh/tm-storage';
+import { createS3CompatibleStorageAdapter } from '@tuanmjnh/tm-storage/s3';
+import { parseUploadThingToken } from '@tuanmjnh/tm-storage/uploadthing';
 import {
   DEFAULT_GEMINI_MODEL,
   generateContentWithRetry,
@@ -47,42 +51,37 @@ function isSupportedGeminiChatModel(modelId: string): boolean {
   );
 }
 
-function validatePublicHttpsUrl(rawUrl: string): { ok: true; url: URL } | { ok: false; reason: string } {
+function validatePublicHttpsUrl(
+  rawUrl: string,
+  kind: 'ai' | 'storage' = 'storage'
+): { ok: true; url: URL } | { ok: false; reason: string } {
   let parsed: URL;
   try {
-    parsed = new URL(rawUrl);
-  } catch {
+    parsed =
+      kind === 'ai'
+        ? assertSafeRemoteAiEndpoint(rawUrl, { trustClass: 'public' })
+        : assertSafeEndpointUrl(rawUrl, { allowPrivate: false });
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'storage.ssrf_blocked' || code === 'ai.local-mode-blocked') {
+      return {
+        ok: false,
+        reason: 'Địa chỉ mạng nội bộ không được phép gọi từ máy chủ.',
+      };
+    }
     return { ok: false, reason: 'Địa chỉ URL endpoint không hợp lệ.' };
   }
 
   if (parsed.protocol !== 'https:') {
     return {
       ok: false,
-      reason: 'Máy chủ chỉ chấp nhận kết nối HTTPS công khai. Endpoint nội bộ (http://127.0.0.1) sẽ được kiểm tra trực tiếp từ trình duyệt.',
+      reason:
+        'Máy chủ chỉ chấp nhận kết nối HTTPS công khai. Endpoint nội bộ (http://127.0.0.1) sẽ được kiểm tra trực tiếp từ trình duyệt.',
     };
   }
 
   const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  const blockedPatterns = [
-    /^localhost$/,
-    /^127\./,
-    /^10\./,
-    /^192\.168\./,
-    /^169\.254\./,
-    /^0\./,
-    /^::1$/,
-    /^::$/,
-    /^::ffff:/,
-    /^fc00:/,
-    /^fd[0-9a-f]{2}:/,
-    /^fe80:/,
-    /^172\.(1[6-9]|2\d|3[0-1])\./,
-    /\.local$/,
-    /\.internal$/,
-    /^\d+$/,
-  ];
-
-  if (blockedPatterns.some((rx) => rx.test(host)) || !host.includes('.')) {
+  if (!host.includes('.') || host.endsWith('.internal') || /^\d+$/.test(host)) {
     return {
       ok: false,
       reason: 'Địa chỉ mạng nội bộ không được phép gọi từ máy chủ.',
@@ -490,15 +489,13 @@ export async function POST(req: NextRequest) {
         let appId = '';
         if (!rawToken.startsWith('sk_')) {
           try {
+            const tokenInfo = parseUploadThingToken(rawToken);
+            appId = tokenInfo.appId || '';
             const decoded = JSON.parse(Buffer.from(rawToken, 'base64').toString('utf8')) as {
               apiKey?: string;
-              appId?: string;
             };
             if (typeof decoded.apiKey === 'string' && decoded.apiKey.trim()) {
               apiKey = decoded.apiKey.trim();
-            }
-            if (typeof decoded.appId === 'string' && decoded.appId.trim()) {
-              appId = decoded.appId.trim();
             }
           } catch {
             return NextResponse.json({
@@ -638,7 +635,7 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      // 2G. S3-compatible providers (Cloudflare R2, Amazon S3, Backblaze B2, Filebase, Storj, S3-Compatible)
+      // 2G. S3-compatible providers via @tuanmjnh/tm-storage/s3 (Cloudflare R2, Amazon S3, Backblaze B2, Filebase, Storj, S3-Compatible)
       const fallbackAwsUrl =
         driver === 'aws_s3' && payload.region
           ? `https://s3.${payload.region.trim().replace(/[^a-z0-9-]/gi, '')}.amazonaws.com`
@@ -650,16 +647,59 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
-      const checkedS3 = validatePublicHttpsUrl(rawS3Endpoint);
+      const checkedS3 = validatePublicHttpsUrl(rawS3Endpoint, 'storage');
       if (!checkedS3.ok) {
         return NextResponse.json(
           { ok: false, error: { code: 'INVALID_URL', message: checkedS3.reason } },
           { status: 400 }
         );
       }
-      const hasS3Keys = Boolean(
-        (creds.accessKeyId && creds.secretAccessKey) || payload.apiKey
-      );
+      const accessKeyId = (creds.accessKeyId || '').trim();
+      const secretAccessKey = (creds.secretAccessKey || '').trim();
+      const bucketName = (payload.bucket || creds.bucket || '').trim();
+      const accountLabel = bucketName
+        ? `${checkedS3.url.host}/${bucketName}`
+        : checkedS3.url.host;
+
+      if (accessKeyId && secretAccessKey && bucketName) {
+        const s3Adapter = createS3CompatibleStorageAdapter({
+          id: driver || 's3',
+          endpoint: checkedS3.url.origin,
+          region: (payload.region || creds.region || 'auto').trim() || 'auto',
+          bucket: bucketName,
+          accessKeyId,
+          secretAccessKey,
+          pathStyle: driver !== 'aws_s3',
+          allowPrivateEndpoint: false,
+          timeoutMs: 12_000,
+        });
+        const diag = s3Adapter.testConnection
+          ? await s3Adapter.testConnection({ signal: controller.signal })
+          : await s3Adapter.healthCheck?.({ signal: controller.signal });
+        const latencyMs = diag?.latencyMs ?? Date.now() - startedAt;
+        const mappedStatus =
+          diag?.status === 'healthy' || diag?.status === 'reachable'
+            ? 'healthy'
+            : diag?.status === 'auth_failed'
+            ? 'auth_error'
+            : 'error';
+        return NextResponse.json({
+          ok: true,
+          data: {
+            status: mappedStatus,
+            message:
+              mappedStatus === 'healthy'
+                ? `Xác thực SigV4 tới bucket "${bucketName}" thành công (${latencyMs} ms).`
+                : mappedStatus === 'auth_error'
+                ? `Xác thực S3/R2 thất bại (${diag?.message || 'kiểm tra Access Key / Secret Key / quyền bucket'}).`
+                : diag?.message || `Không thể truy cập bucket "${bucketName}".`,
+            accountLabel,
+            latencyMs,
+          },
+        });
+      }
+
+      const hasS3Keys = Boolean((accessKeyId && secretAccessKey) || payload.apiKey);
       const resp = await fetch(checkedS3.url.origin, {
         method: 'HEAD',
         redirect: 'manual',
@@ -674,11 +714,9 @@ export async function POST(req: NextRequest) {
           message: !reachable
             ? `Máy chủ S3 báo lỗi HTTP ${resp.status}.`
             : hasS3Keys
-            ? `Endpoint S3 phản hồi bình thường (HTTP ${resp.status}, ${latencyMs} ms) · Đã cấu hình khóa truy cập cục bộ.`
+            ? `Endpoint S3 phản hồi bình thường (HTTP ${resp.status}, ${latencyMs} ms) · Nhập thêm tên Bucket để xác thực SigV4 đầy đủ.`
             : `Endpoint S3 có thể truy cập (${latencyMs} ms) nhưng chưa nhập Access Key / Secret Key.`,
-          accountLabel: payload.bucket
-            ? `${checkedS3.url.host}/${payload.bucket}`
-            : checkedS3.url.host,
+          accountLabel,
           latencyMs,
         },
       });
@@ -707,7 +745,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const checked = validatePublicHttpsUrl(payload.baseUrl);
+  const checked = validatePublicHttpsUrl(payload.baseUrl, 'ai');
   if (!checked.ok) {
     return NextResponse.json(
       { ok: false, error: { code: 'INVALID_URL', message: checked.reason } },

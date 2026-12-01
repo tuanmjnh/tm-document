@@ -4,6 +4,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  ArrowUpDown,
   Check,
   CheckCircle2,
   Cpu,
@@ -20,6 +21,7 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react';
+import { runBatchPool } from '@tuanmjnh/tm-core';
 import {
   AI_PROVIDER_DEFINITIONS,
   TM_AI_PROVIDERS,
@@ -44,6 +46,7 @@ import { BentoCard, BasePage, CompactButton, PageHeader } from '@/components/ui/
 import { TextInput } from '@/components/ui/FormControls';
 import { ConfirmModal, DropdownActions, Modal, Slideover } from '@/components/ui/Overlays';
 import { AiPresetsManager } from '@/components/ai/AiPresetsManager';
+import { AiTransferModal } from '@/components/studio/ai/AiTransferModal';
 
 interface AiProvidersViewProps {
   aiProviders: UserAiProvider[];
@@ -127,6 +130,7 @@ export function AiProvidersView({
   } | null>(null);
 
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
+  const [transferModalOpen, setTransferModalOpen] = useState(false);
 
   const filteredAiProviders = useMemo(() => {
     const q = aiQuery.trim().toLowerCase();
@@ -556,9 +560,15 @@ export function AiProvidersView({
   const handleRunAllAiTests = async () => {
     setTestingAllAi(true);
     try {
-      for (const p of aiProviders.filter((x) => x.isActive)) {
-        await onTestAiProvider(p);
-      }
+      const poolItems = aiProviders
+        .filter((x) => x.isActive)
+        .map((provider) => ({ status: 'waiting' as const, provider }));
+      await runBatchPool(poolItems, {
+        concurrency: 3,
+        process: async (item) => {
+          await onTestAiProvider(item.provider);
+        },
+      });
       setStatusBanner(t.shell.testedAllAiBanner);
     } finally {
       setTestingAllAi(false);
@@ -580,6 +590,15 @@ export function AiProvidersView({
           subtitle={t.aiPage.subtitle}
           actions={
             <div className="flex flex-wrap items-center gap-2">
+              <CompactButton
+                type="button"
+                variant="secondary"
+                size="md"
+                onClick={() => setTransferModalOpen(true)}
+              >
+                <ArrowUpDown className="h-3.5 w-3.5" />
+                <span>{locale === 'en' ? 'Import / Export' : 'Nhập / Xuất'}</span>
+              </CompactButton>
               <CompactButton
                 type="button"
                 variant="secondary"
@@ -611,6 +630,15 @@ export function AiProvidersView({
             <p className="text-xs text-slate-500 dark:text-slate-400">{t.aiPage.subtitle}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <CompactButton
+              type="button"
+              variant="secondary"
+              size="md"
+              onClick={() => setTransferModalOpen(true)}
+            >
+              <ArrowUpDown className="h-3.5 w-3.5" />
+              <span>{locale === 'en' ? 'Import / Export' : 'Nhập / Xuất'}</span>
+            </CompactButton>
             <CompactButton
               type="button"
               variant="secondary"
@@ -732,21 +760,21 @@ export function AiProvidersView({
           return (
             <div
               key={provider.id}
-              className={`glass-surface rounded-lg p-4 flex flex-col justify-between gap-3 transition-opacity ${
+              className={`glass-surface rounded-lg p-4 min-w-0 flex flex-col gap-3 transition-opacity ${
                 provider.isActive ? '' : 'opacity-60'
               }`}
             >
-              <div className="space-y-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
+              <div className="space-y-3 min-w-0">
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
                     <ProviderBadge
                       kind="ai"
                       providerKey={provider.definitionKey}
                       display="icon"
                       size="md"
                     />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 min-w-0">
                         <h3 className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
                           {provider.name}
                         </h3>
@@ -762,74 +790,76 @@ export function AiProvidersView({
                     </div>
                   </div>
 
-                  <DropdownActions
-                    label={`${t.common.actions} ${provider.name}`}
-                    items={[
-                      {
-                        id: 'models',
-                        label: t.aiPage.manageModelsBtn,
-                        icon: ListFilter,
-                        onClick: () => openModelsModalForProvider(provider),
-                      },
-                      {
-                        id: 'test',
-                        label: t.settings.testQuotaAction,
-                        icon: RefreshCw,
-                        disabled: isTesting,
-                        onClick: () => handleRunSingleAiTest(provider),
-                      },
-                      {
-                        id: 'default',
-                        label: t.common.setDefault,
-                        icon: Star,
-                        disabled: provider.isDefault,
-                        onClick: async () => {
-                          await setDefaultAiProvider(provider.id);
-                          await onDataChanged();
+                  <div className="shrink-0">
+                    <DropdownActions
+                      label={`${t.common.actions} ${provider.name}`}
+                      items={[
+                        {
+                          id: 'models',
+                          label: t.aiPage.manageModelsBtn,
+                          icon: ListFilter,
+                          onClick: () => openModelsModalForProvider(provider),
                         },
-                      },
-                      {
-                        id: 'edit',
-                        label: t.settings.editConfigAction,
-                        icon: Pencil,
-                        onClick: () => openEditAiDrawer(provider),
-                      },
-                      {
-                        id: 'toggle',
-                        label: provider.isActive
-                          ? t.settings.disableProvider
-                          : t.settings.enableProvider,
-                        icon: Power,
-                        onClick: async () => {
-                          await saveAiProvider({ ...provider, isActive: !provider.isActive });
-                          await onDataChanged();
+                        {
+                          id: 'test',
+                          label: t.settings.testQuotaAction,
+                          icon: RefreshCw,
+                          disabled: isTesting,
+                          onClick: () => handleRunSingleAiTest(provider),
                         },
-                      },
-                      {
-                        id: 'delete',
-                        label: t.settings.deleteProvider,
-                        icon: Trash2,
-                        danger: true,
-                        disabled: aiProviders.length <= 1,
-                        onClick: () => setDeleteTarget({ id: provider.id, name: provider.name }),
-                      },
-                    ]}
-                  />
+                        {
+                          id: 'default',
+                          label: t.common.setDefault,
+                          icon: Star,
+                          disabled: provider.isDefault,
+                          onClick: async () => {
+                            await setDefaultAiProvider(provider.id);
+                            await onDataChanged();
+                          },
+                        },
+                        {
+                          id: 'edit',
+                          label: t.settings.editConfigAction,
+                          icon: Pencil,
+                          onClick: () => openEditAiDrawer(provider),
+                        },
+                        {
+                          id: 'toggle',
+                          label: provider.isActive
+                            ? t.settings.disableProvider
+                            : t.settings.enableProvider,
+                          icon: Power,
+                          onClick: async () => {
+                            await saveAiProvider({ ...provider, isActive: !provider.isActive });
+                            await onDataChanged();
+                          },
+                        },
+                        {
+                          id: 'delete',
+                          label: t.settings.deleteProvider,
+                          icon: Trash2,
+                          danger: true,
+                          disabled: aiProviders.length <= 1,
+                          onClick: () => setDeleteTarget({ id: provider.id, name: provider.name }),
+                        },
+                      ]}
+                    />
+                  </div>
                 </div>
 
-                <div className="flex flex-col gap-1.5 text-xs text-slate-600 dark:text-slate-400">
-                  <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-col gap-1.5 text-xs text-slate-600 dark:text-slate-400 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
                     <button
                       type="button"
                       onClick={() => openModelsModalForProvider(provider)}
-                      className="btn-glass h-7 px-2 font-mono-tabular text-[11px] max-w-full"
+                      className="btn-glass h-7 px-2 font-mono-tabular text-[11px] max-w-full min-w-0"
                       title={t.aiPage.manageModelsBtn}
                     >
                       <ListFilter className="h-3 w-3 text-blue-600 dark:text-blue-400 shrink-0" />
-                      <span className="truncate max-w-[160px] sm:max-w-[180px] text-slate-800 dark:text-slate-200">
+                      <span className="truncate min-w-0 text-slate-800 dark:text-slate-200">
                         {provider.selectedModel}
                       </span>
-                      <span className="text-slate-400">·</span>
+                      <span className="text-slate-400 shrink-0">·</span>
                       <span className="shrink-0">
                         {provider.models.length} {t.settings.modelsUnit}
                       </span>
@@ -854,7 +884,7 @@ export function AiProvidersView({
                   </div>
                 </div>
 
-                <div className="flex items-start gap-2 rounded-xl bg-slate-100/80 dark:bg-slate-800/70 px-3 py-2.5 text-xs">
+                <div className="flex items-start gap-2 rounded-md bg-slate-100/80 dark:bg-slate-800/70 px-3 py-2.5 text-xs">
                   {isTesting ? (
                     <Loader2 className="h-4 w-4 animate-spin text-blue-600 shrink-0 mt-0.5" />
                   ) : provider.health.status === 'healthy' ? (
@@ -868,7 +898,7 @@ export function AiProvidersView({
                     <Activity className="h-4 w-4 text-slate-400 shrink-0 mt-0.5" />
                   )}
                   <div className="min-w-0 flex-1">
-                    <p className={`font-medium ${health.textClass}`}>
+                    <p className={`font-medium break-words ${health.textClass}`}>
                       {health.label}
                       {provider.health.latencyMs ? ` · ${provider.health.latencyMs} ms` : ''}
                       {provider.health.quotaRemaining
@@ -876,48 +906,12 @@ export function AiProvidersView({
                         : ''}
                     </p>
                     {provider.health.message && (
-                      <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">
+                      <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300 break-words">
                         {provider.health.message}
                       </p>
                     )}
                   </div>
                 </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 dark:border-slate-800/80 pt-3">
-                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                  <CompactButton
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => openEditAiDrawer(provider)}
-                  >
-                    {t.settings.configModelsBtn}
-                  </CompactButton>
-                  <CompactButton
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => openModelsModalForProvider(provider)}
-                    className="hidden sm:inline-flex"
-                  >
-                    <ListFilter className="h-3.5 w-3.5" />
-                    <span>
-                      {provider.models.length} {t.settings.modelsUnit}
-                    </span>
-                  </CompactButton>
-                </div>
-                <CompactButton
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  disabled={isTesting}
-                  onClick={() => handleRunSingleAiTest(provider)}
-                  className="shrink-0"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${isTesting ? 'animate-spin' : ''}`} />
-                  <span>{t.settings.testBtn}</span>
-                </CompactButton>
               </div>
             </div>
           );
@@ -1304,6 +1298,16 @@ export function AiProvidersView({
           </div>
         )}
       </Modal>
+
+      <AiTransferModal
+        open={transferModalOpen}
+        onClose={() => setTransferModalOpen(false)}
+        aiProviders={aiProviders}
+        onImported={async (msg) => {
+          await onDataChanged();
+          setStatusBanner(msg);
+        }}
+      />
 
       <ConfirmModal
         open={Boolean(deleteTarget)}

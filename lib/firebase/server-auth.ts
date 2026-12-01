@@ -1,6 +1,4 @@
 import crypto from 'node:crypto';
-import { cert, getApps, initializeApp, type App } from 'firebase-admin/app';
-import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
 import type { NextRequest } from 'next/server';
 
 const ADMIN_APP_NAME = 'tm-document-auth-verifier';
@@ -45,35 +43,48 @@ function normalizePrivateKey(raw: string): string {
   return unquoted.replace(/\\n/g, '\n');
 }
 
-function getFirebaseAdminApp(projectId: string): App | null {
+async function verifyWithFirebaseAdminFallback(
+  token: string,
+  projectId: string
+): Promise<VerifiedFirebaseUser | null> {
   if (!projectId) return null;
+  const [{ cert, getApps, initializeApp }, { getAuth }] = await Promise.all([
+    import('firebase-admin/app'),
+    import('firebase-admin/auth'),
+  ]);
 
   const appName = `${ADMIN_APP_NAME}-${projectId}`;
-  const existing = getApps().find((a) => a.name === appName);
-  if (existing) return existing;
+  let adminApp = getApps().find((a) => a.name === appName);
+  if (!adminApp) {
+    const clientEmail = process.env.FIREBASE_CLIENT_EMAIL?.trim();
+    const privateKey = process.env.FIREBASE_PRIVATE_KEY?.trim();
 
-  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL?.trim();
-  const privateKey = process.env.FIREBASE_PRIVATE_KEY?.trim();
-
-  if (clientEmail && privateKey) {
-    try {
-      return initializeApp(
-        {
-          credential: cert({
+    if (clientEmail && privateKey) {
+      try {
+        adminApp = initializeApp(
+          {
+            credential: cert({
+              projectId,
+              clientEmail,
+              privateKey: normalizePrivateKey(privateKey),
+            }),
             projectId,
-            clientEmail,
-            privateKey: normalizePrivateKey(privateKey),
-          }),
-          projectId,
-        },
-        appName
-      );
-    } catch {
-      // Fall through to projectId-only initialization (verifyIdToken uses Google public keys)
+          },
+          appName
+        );
+      } catch {
+        // Fall through to projectId-only initialization
+      }
+    }
+
+    if (!adminApp) {
+      adminApp = initializeApp({ projectId }, appName);
     }
   }
 
-  return initializeApp({ projectId }, appName);
+  const decoded = await getAuth(adminApp).verifyIdToken(token);
+  if (!decoded.uid) return null;
+  return buildVerifiedUserFromClaims(decoded.uid, decoded as unknown as Record<string, unknown>);
 }
 
 export interface VerifiedFirebaseUser {
@@ -249,14 +260,11 @@ export async function verifyFirebaseBearerToken(
     console.warn(`[auth] Direct Google cert verification failed (${reason}); trying firebase-admin fallback.`);
   }
 
-  // Fallback: firebase-admin SDK verifier
+  // Fallback: lazy-loaded firebase-admin SDK verifier (Node.js runtimes)
   for (const projectId of allowedProjectIds) {
     try {
-      const adminApp = getFirebaseAdminApp(projectId);
-      if (!adminApp) continue;
-      const decoded: DecodedIdToken = await getAuth(adminApp).verifyIdToken(token);
-      if (!decoded.uid) continue;
-      return buildVerifiedUserFromClaims(decoded.uid, decoded as unknown as Record<string, unknown>);
+      const verified = await verifyWithFirebaseAdminFallback(token, projectId);
+      if (verified) return verified;
     } catch (err) {
       const code = (err as { code?: string })?.code || 'VERIFY_FAILED';
       console.warn(`[auth] firebase-admin verifyIdToken failed for ${projectId}: ${code}`);

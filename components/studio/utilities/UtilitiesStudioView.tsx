@@ -2,7 +2,7 @@
 
 import { useMemo } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Dices, FilePenLine, KeyRound, Shapes, Type } from 'lucide-react';
+import { Dices, FilePenLine, KeyRound, Shapes, SpellCheck2, Type } from 'lucide-react';
 import { useI18n } from '@/lib/i18n/I18nProvider';
 import { BasePage, PageHeader } from '@/components/ui/BasePage';
 import type { UserAiProvider } from '@/shared/providers/catalog';
@@ -11,8 +11,9 @@ import { UtilitiesEncodePanel } from './UtilitiesEncodePanel';
 import { UtilitiesRandomPanel } from './UtilitiesRandomPanel';
 import { UtilitiesIconsPanel } from './UtilitiesIconsPanel';
 import { UtilitiesEditorPanel } from './UtilitiesEditorPanel';
+import { VisualSpellcheckPanel } from '@/components/studio/spellcheck/VisualSpellcheckPanel';
 
-export type UtilityTabId = 'text' | 'encode' | 'random' | 'icons' | 'editor';
+export type UtilityTabId = 'text' | 'spellcheck' | 'encode' | 'random' | 'icons' | 'editor';
 
 export function UtilitiesStudioView({
   activeTab,
@@ -31,17 +32,19 @@ export function UtilitiesStudioView({
   isOnline?: boolean;
   onDataChanged?: () => Promise<void>;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isEn = locale === 'en';
 
   const tabs: Array<{ id: UtilityTabId; label: string; icon: typeof Type }> = useMemo(
     () => [
       { id: 'text', label: t.utilities.tabText, icon: Type },
+      { id: 'spellcheck', label: isEn ? 'Spellcheck (VI/EN)' : 'Soát chính tả', icon: SpellCheck2 },
       { id: 'encode', label: t.utilities.tabEncode, icon: KeyRound },
       { id: 'random', label: t.utilities.tabRandom, icon: Dices },
       { id: 'icons', label: t.utilities.tabIcons, icon: Shapes },
       { id: 'editor', label: t.utilities.tabEditor, icon: FilePenLine },
     ],
-    [t]
+    [t, isEn]
   );
 
   return (
@@ -85,6 +88,16 @@ export function UtilitiesStudioView({
         >
           {activeTab === 'text' && (
             <UtilitiesTextPanel
+              aiProviders={aiProviders}
+              selectedProviderId={selectedProviderId}
+              selectedModel={selectedModel}
+              isOnline={isOnline}
+              onDataChanged={onDataChanged}
+            />
+          )}
+          {activeTab === 'spellcheck' && (
+            <VisualSpellcheckPanel
+              mode="standalone"
               aiProviders={aiProviders}
               selectedProviderId={selectedProviderId}
               selectedModel={selectedModel}

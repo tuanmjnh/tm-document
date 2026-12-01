@@ -11,6 +11,8 @@ import {
   FileCode2,
   Trash2,
   Archive,
+  Workflow,
+  ScanText,
 } from 'lucide-react';
 import {
   DOC_OUTPUT_FORMATS,
@@ -39,6 +41,10 @@ import {
   BatchProgressPanel,
   type BatchProgressState,
 } from '@/components/ui/BatchProgressPanel';
+import { BatchWorkflowPipelinePanel } from '@/components/studio/converter/BatchWorkflowPipelinePanel';
+import { OcrToExcelPanel } from '@/components/studio/converter/OcrToExcelPanel';
+
+export type ConverterSubTab = 'convert' | 'workflow' | 'ocr-excel';
 
 interface ConverterPageOptions extends Record<string, unknown> {
   pasteFormat: FormatId;
@@ -71,6 +77,8 @@ interface ConverterStudioViewProps {
   selectedProviderId?: string;
   selectedModel?: string;
   isOnline?: boolean;
+  activeSubTab?: ConverterSubTab;
+  onChangeSubTab?: (tab: ConverterSubTab) => void;
   onDataChanged: () => Promise<void>;
 }
 
@@ -96,10 +104,18 @@ export function ConverterStudioView({
   selectedProviderId,
   selectedModel,
   isOnline = true,
+  activeSubTab,
+  onChangeSubTab,
   onDataChanged,
 }: ConverterStudioViewProps) {
   const { t, locale } = useI18n();
   const isEn = locale === 'en';
+  const [localSubTab, setLocalSubTab] = useState<ConverterSubTab>('convert');
+  const currentSubTab: ConverterSubTab = activeSubTab || localSubTab;
+  const handleSubTabChange = (next: ConverterSubTab) => {
+    setLocalSubTab(next);
+    onChangeSubTab?.(next);
+  };
   const { options: convOpts, setOption: setConvOpt } = usePageOptions<ConverterPageOptions>(
     'convert',
     {
@@ -338,15 +354,91 @@ export function ConverterStudioView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-sm sm:text-base font-medium text-slate-900 dark:text-slate-100">
-          {t.converter.title}
-        </h1>
-        <p className="text-xs text-slate-500 dark:text-slate-400">
-          {t.converter.subtitle}
-        </p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div className="flex flex-col gap-1">
+          <h1 className="text-sm sm:text-base font-medium text-slate-900 dark:text-slate-100">
+            {currentSubTab === 'workflow'
+              ? isEn
+                ? 'Batch Workflow Automation Pipeline'
+                : 'Chuỗi tự động hóa xử lý tài liệu hàng loạt'
+              : currentSubTab === 'ocr-excel'
+              ? isEn
+                ? 'OCR Scan → Editable Excel Table'
+                : 'OCR Ảnh / PDF Scan → Bảng tính Excel AI'
+              : t.converter.title}
+          </h1>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {currentSubTab === 'workflow'
+              ? isEn
+                ? 'Chain Decree 30/2020 auto-fix, PDF merge/ZIP bundle, page numbering, and watermark stamping in one click.'
+                : 'Kéo thả nhiều tệp hỗn hợp (PDF, Word, MD, Ảnh) để chuẩn hóa NĐ 30/2020, gộp PDF/ZIP, đánh số trang & đóng dấu hàng loạt.'
+              : currentSubTab === 'ocr-excel'
+              ? isEn
+                ? 'Extract tables from scanned receipts, price lists, or PDFs using Vision AI, edit inline, and export real .xlsx / .csv.'
+                : 'Nhận diện bảng biểu từ ảnh chụp hóa đơn, bảng giá hoặc PDF scan bằng AI Vision, chỉnh sửa trực tiếp và xuất tệp .xlsx / .csv.'
+              : t.converter.subtitle}
+          </p>
+        </div>
+
+        <div className="inline-flex flex-wrap items-center gap-0.5 self-start rounded-lg bg-slate-200/70 dark:bg-slate-800/80 p-0.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => handleSubTabChange('convert')}
+            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 h-7 text-xs font-normal transition-colors ${
+              currentSubTab === 'convert'
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
+          >
+            <ArrowRightLeft className="h-3.5 w-3.5" />
+            <span>{isEn ? 'Converter' : 'Chuyển đổi'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleSubTabChange('workflow')}
+            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 h-7 text-xs font-normal transition-colors ${
+              currentSubTab === 'workflow'
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
+          >
+            <Workflow className="h-3.5 w-3.5" />
+            <span>{isEn ? 'Batch Workflow' : 'Chuỗi tự động'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleSubTabChange('ocr-excel')}
+            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 h-7 text-xs font-normal transition-colors ${
+              currentSubTab === 'ocr-excel'
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
+          >
+            <ScanText className="h-3.5 w-3.5" />
+            <span>{isEn ? 'OCR → Excel' : 'OCR → Excel'}</span>
+          </button>
+        </div>
       </div>
 
+      {currentSubTab === 'workflow' && (
+        <BatchWorkflowPipelinePanel
+          profiles={profiles}
+          onDataChanged={onDataChanged}
+        />
+      )}
+
+      {currentSubTab === 'ocr-excel' && (
+        <OcrToExcelPanel
+          aiProviders={aiProviders}
+          selectedProviderId={selectedProviderId}
+          selectedModel={selectedModel}
+          isOnline={isOnline}
+          onDataChanged={onDataChanged}
+        />
+      )}
+
+      {currentSubTab === 'convert' && (
+        <>
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <div className="lg:col-span-7 glass-surface rounded-2xl p-5 space-y-4">
           <label
@@ -739,6 +831,8 @@ export function ConverterStudioView({
         }}
         applyLabel={isEn ? 'Load into Converter Input' : 'Nạp vào khung Chuyển đổi'}
       />
+        </>
+      )}
     </div>
   );
 }

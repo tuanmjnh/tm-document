@@ -11,6 +11,7 @@ import {
   TableCell,
   TableRow,
   TextRun,
+  UnderlineType,
   WidthType,
 } from 'docx';
 
@@ -48,6 +49,8 @@ export interface DocumentTemplateRecord {
   contentBase64: string;
   /** Optional editable source text for in-app Word templates */
   sourceText?: string;
+  /** Optional rich Tiptap HTML source for in-app Word templates */
+  sourceHtml?: string;
   /** Optional editable sheets for in-app Excel templates */
   sourceSheets?: SpreadsheetTemplateSheet[];
   variables: TemplateVariable[];
@@ -592,6 +595,367 @@ export async function buildDocxFromTextTemplate(
               bottom: 1134, // 20mm
               left: 1701, // 30mm (NĐ 30/2020)
               right: 850, // 15mm (NĐ 30/2020)
+            },
+          },
+        },
+        children,
+      },
+    ],
+  });
+
+  const blob = await Packer.toBlob(doc);
+  const ab = await blob.arrayBuffer();
+  return new Uint8Array(ab);
+}
+
+function escapeHtmlBasic(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+/**
+ * Converts plain/markdown in-app Word template text (# Title, ## Heading, > Quote, | Table |)
+ * into clean Tiptap-compatible HTML so legacy text templates open seamlessly in Tiptap.
+ */
+export function wordSourceTextToHtml(bodyText: string): string {
+  const lines = (bodyText || '').replace(/\r\n/g, '\n').split('\n');
+  const htmlParts: string[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const raw = lines[i];
+    const trimmed = raw.trim();
+
+    if (!trimmed) {
+      i += 1;
+      continue;
+    }
+
+    if (trimmed.startsWith('|') && trimmed.endsWith('|')) {
+      const tableLines: string[] = [];
+      while (i < lines.length && lines[i].trim().startsWith('|') && lines[i].trim().endsWith('|')) {
+        tableLines.push(lines[i].trim());
+        i += 1;
+      }
+      const parsedRows = tableLines
+        .filter((l) => !/^\|[\s\-:|]+\|$/.test(l))
+        .map((l) =>
+          l
+            .slice(1, -1)
+            .split('|')
+            .map((cell) => cell.trim())
+        );
+      if (parsedRows.length > 0) {
+        const rowsHtml = parsedRows
+          .map((cells, rIdx) => {
+            const tag = rIdx === 0 ? 'th' : 'td';
+            const cellsHtml = cells
+              .map((c) => `<${tag}><p>${escapeHtmlBasic(c)}</p></${tag}>`)
+              .join('');
+            return `<tr>${cellsHtml}</tr>`;
+          })
+          .join('');
+        htmlParts.push(`<table><tbody>${rowsHtml}</tbody></table>`);
+      }
+      continue;
+    }
+
+    if (trimmed.startsWith('# ')) {
+      htmlParts.push(`<h1 style="text-align: center">${escapeHtmlBasic(trimmed.slice(2).trim())}</h1>`);
+      i += 1;
+      continue;
+    }
+    if (trimmed.startsWith('## ')) {
+      htmlParts.push(`<h2>${escapeHtmlBasic(trimmed.slice(3).trim())}</h2>`);
+      i += 1;
+      continue;
+    }
+    if (trimmed.startsWith('### ')) {
+      htmlParts.push(`<h3>${escapeHtmlBasic(trimmed.slice(4).trim())}</h3>`);
+      i += 1;
+      continue;
+    }
+    if (trimmed.startsWith('> ')) {
+      htmlParts.push(
+        `<p style="text-align: center"><em>${escapeHtmlBasic(trimmed.slice(2).trim())}</em></p>`
+      );
+      i += 1;
+      continue;
+    }
+
+    const colonIdx = raw.indexOf(':');
+    const isFieldLine =
+      colonIdx > 0 && colonIdx < 38 && !trimmed.startsWith('-') && !trimmed.startsWith('•');
+    if (isFieldLine) {
+      const prefix = escapeHtmlBasic(raw.slice(0, colonIdx + 1));
+      const rest = escapeHtmlBasic(raw.slice(colonIdx + 1));
+      htmlParts.push(`<p><strong>${prefix}</strong>${rest}</p>`);
+    } else {
+      htmlParts.push(`<p>${escapeHtmlBasic(raw)}</p>`);
+    }
+    i += 1;
+  }
+
+  return htmlParts.join('') || '<p></p>';
+}
+
+/**
+ * Extracts readable plain text from Tiptap HTML (useful for placeholder detection & fallback).
+ */
+export function htmlToPlainTemplateText(html: string): string {
+  if (!html) return '';
+  if (typeof DOMParser !== 'undefined') {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const lines: string[] = [];
+    const walk = (el: Element) => {
+      const tag = el.tagName.toLowerCase();
+      if (tag === 'table') {
+        const rows = Array.from(el.querySelectorAll('tr'));
+        for (const tr of rows) {
+          const cells = Array.from(tr.children).map((c) => (c.textContent || '').trim());
+          lines.push(`| ${cells.join(' | ')} |`);
+        }
+        return;
+      }
+      if (tag === 'h1') {
+        lines.push(`# ${(el.textContent || '').trim()}`);
+        return;
+      }
+      if (tag === 'h2') {
+        lines.push(`## ${(el.textContent || '').trim()}`);
+        return;
+      }
+      if (tag === 'h3') {
+        lines.push(`### ${(el.textContent || '').trim()}`);
+        return;
+      }
+      if (tag === 'ul' || tag === 'ol') {
+        const items = Array.from(el.children);
+        items.forEach((li, idx) => {
+          const prefix = tag === 'ol' ? `${idx + 1}. ` : '- ';
+          lines.push(`${prefix}${(li.textContent || '').trim()}`);
+        });
+        return;
+      }
+      if (tag === 'p' || tag === 'blockquote' || tag === 'div') {
+        lines.push((el.textContent || '').trim());
+        return;
+      }
+      Array.from(el.children).forEach(walk);
+    };
+    Array.from(doc.body.children).forEach(walk);
+    return lines.join('\n').trim();
+  }
+  return html
+    .replace(/<\/(p|div|h1|h2|h3|li|tr)>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .trim();
+}
+
+function resolveDocxAlignment(el: Element): (typeof AlignmentType)[keyof typeof AlignmentType] | undefined {
+  const style = (el.getAttribute('style') || '').toLowerCase();
+  if (style.includes('text-align: center') || style.includes('text-align:center')) {
+    return AlignmentType.CENTER;
+  }
+  if (style.includes('text-align: right') || style.includes('text-align:right')) {
+    return AlignmentType.RIGHT;
+  }
+  if (style.includes('text-align: justify') || style.includes('text-align:justify')) {
+    return AlignmentType.JUSTIFIED;
+  }
+  return undefined;
+}
+
+function collectTextRunsFromNode(
+  node: Node,
+  style: { bold?: boolean; italics?: boolean; underline?: boolean; size?: number; color?: string }
+): TextRun[] {
+  const runs: TextRun[] = [];
+  if (node.nodeType === Node.TEXT_NODE) {
+    const val = node.textContent || '';
+    if (val) {
+      runs.push(
+        new TextRun({
+          text: val,
+          bold: style.bold,
+          italics: style.italics,
+          underline: style.underline ? { type: UnderlineType.SINGLE } : undefined,
+          font: 'Times New Roman',
+          size: style.size ?? 26,
+          color: style.color,
+        })
+      );
+    }
+    return runs;
+  }
+  if (node.nodeType !== Node.ELEMENT_NODE) return runs;
+
+  const el = node as Element;
+  const tag = el.tagName.toLowerCase();
+  if (tag === 'br') {
+    runs.push(new TextRun({ break: 1 }));
+    return runs;
+  }
+
+  const nextStyle = {
+    ...style,
+    bold: style.bold || tag === 'strong' || tag === 'b',
+    italics: style.italics || tag === 'em' || tag === 'i',
+    underline: style.underline || tag === 'u',
+  };
+
+  for (const child of Array.from(el.childNodes)) {
+    runs.push(...collectTextRunsFromNode(child, nextStyle));
+  }
+  return runs;
+}
+
+/**
+ * Builds a real, cleanly formatted Word (.docx) binary from Tiptap HTML while preserving
+ * bold/italic/underline, headings, alignment, lists, tables, and `{{variable}}` placeholders.
+ */
+export async function buildDocxFromHtmlTemplate(
+  title: string,
+  html: string
+): Promise<Uint8Array> {
+  if (typeof DOMParser === 'undefined') {
+    return buildDocxFromTextTemplate(title, htmlToPlainTemplateText(html));
+  }
+
+  const parsed = new DOMParser().parseFromString(html || '<p></p>', 'text/html');
+  const children: Array<Paragraph | Table> = [];
+
+  const processElement = (el: Element) => {
+    const tag = el.tagName.toLowerCase();
+
+    if (tag === 'h1' || tag === 'h2' || tag === 'h3') {
+      const size = tag === 'h1' ? 30 : tag === 'h2' ? 26 : 24;
+      const heading =
+        tag === 'h1'
+          ? HeadingLevel.HEADING_1
+          : tag === 'h2'
+          ? HeadingLevel.HEADING_2
+          : HeadingLevel.HEADING_3;
+      const runs = collectTextRunsFromNode(el, { bold: true, size, color: '0F172A' });
+      children.push(
+        new Paragraph({
+          heading,
+          alignment: resolveDocxAlignment(el) ?? (tag === 'h1' ? AlignmentType.CENTER : undefined),
+          spacing: { before: tag === 'h1' ? 120 : 160, after: 100 },
+          children: runs.length > 0 ? runs : [new TextRun({ text: '' })],
+        })
+      );
+      return;
+    }
+
+    if (tag === 'p' || tag === 'blockquote') {
+      const runs = collectTextRunsFromNode(el, {
+        italics: tag === 'blockquote',
+        size: 26,
+      });
+      children.push(
+        new Paragraph({
+          alignment: resolveDocxAlignment(el),
+          spacing: { after: 100, line: 276 },
+          children: runs.length > 0 ? runs : [new TextRun({ text: '' })],
+        })
+      );
+      return;
+    }
+
+    if (tag === 'ul' || tag === 'ol') {
+      const items = Array.from(el.children).filter((c) => c.tagName.toLowerCase() === 'li');
+      items.forEach((li, idx) => {
+        const prefix = tag === 'ol' ? `${idx + 1}. ` : '• ';
+        const runs = collectTextRunsFromNode(li, { size: 26 });
+        children.push(
+          new Paragraph({
+            alignment: resolveDocxAlignment(li),
+            indent: { left: 360 },
+            spacing: { after: 80, line: 276 },
+            children: [
+              new TextRun({ text: prefix, font: 'Times New Roman', size: 26 }),
+              ...runs,
+            ],
+          })
+        );
+      });
+      return;
+    }
+
+    if (tag === 'table') {
+      const trNodes = Array.from(el.querySelectorAll('tr'));
+      if (trNodes.length === 0) return;
+      const colCount = Math.max(
+        1,
+        ...trNodes.map((tr) => Array.from(tr.children).filter((c) => c.tagName === 'TD' || c.tagName === 'TH').length)
+      );
+      const tableRows = trNodes.map((tr, rIdx) => {
+        const cellNodes = Array.from(tr.children).filter(
+          (c) => c.tagName === 'TD' || c.tagName === 'TH'
+        );
+        const isHeaderRow = rIdx === 0 && cellNodes.some((c) => c.tagName === 'TH');
+        const normalizedCells = Array.from({ length: colCount }, (_, cIdx) => cellNodes[cIdx]);
+
+        return new TableRow({
+          tableHeader: isHeaderRow,
+          children: normalizedCells.map((cellEl) => {
+            const isTh = cellEl?.tagName === 'TH';
+            const runs = cellEl
+              ? collectTextRunsFromNode(cellEl, { bold: isTh, size: 24 })
+              : [new TextRun({ text: '', font: 'Times New Roman', size: 24 })];
+            return new TableCell({
+              width: { size: Math.floor(100 / colCount), type: WidthType.PERCENTAGE },
+              shading: isTh ? { fill: 'F1F5F9' } : undefined,
+              borders: {
+                top: { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' },
+                bottom: { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' },
+                left: { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' },
+                right: { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' },
+              },
+              children: [
+                new Paragraph({
+                  spacing: { before: 60, after: 60 },
+                  children: runs.length > 0 ? runs : [new TextRun({ text: '' })],
+                }),
+              ],
+            });
+          }),
+        });
+      });
+
+      children.push(
+        new Table({
+          width: { size: 100, type: WidthType.PERCENTAGE },
+          rows: tableRows,
+        })
+      );
+      children.push(new Paragraph({ text: '', spacing: { after: 100 } }));
+      return;
+    }
+
+    Array.from(el.children).forEach(processElement);
+  };
+
+  Array.from(parsed.body.children).forEach(processElement);
+  if (children.length === 0) {
+    children.push(new Paragraph({ text: '' }));
+  }
+
+  const doc = new Document({
+    title,
+    creator: 'TM Document',
+    sections: [
+      {
+        properties: {
+          page: {
+            margin: {
+              top: 1134,
+              bottom: 1134,
+              left: 1701,
+              right: 850,
             },
           },
         },

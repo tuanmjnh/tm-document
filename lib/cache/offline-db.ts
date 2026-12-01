@@ -31,6 +31,8 @@ export interface StoredDoc {
   model: DocModel;
   version: number;
   updatedAt: string;
+  pinned?: boolean;
+  tags?: string[];
   versions?: Array<{ version: number; savedAt: string; note: string; model: DocModel }>;
 }
 
@@ -280,7 +282,11 @@ export async function listDocs(): Promise<StoredDoc[]> {
   cacheMisses++;
   const db = await getDb();
   const items = await db.getAll('docs');
-  items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  items.sort((a, b) => {
+    const pinDiff = (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
+    if (pinDiff !== 0) return pinDiff;
+    return b.updatedAt.localeCompare(a.updatedAt);
+  });
   memoryCache.set('docs:all', { data: items, ts: Date.now() });
   return items;
 }
@@ -301,9 +307,48 @@ export async function saveDoc(doc: StoredDoc, snapshotNote?: string): Promise<St
   }
   const updated: StoredDoc = {
     ...doc,
+    pinned: doc.pinned ?? existing?.pinned ?? false,
+    tags: doc.tags ?? existing?.tags ?? [],
     version: nextVersion,
     updatedAt: now,
-    versions: versions.slice(0, 15),
+    versions: versions.slice(0, 20),
+  };
+  await db.put('docs', updated);
+  invalidateMemoryCache('docs:');
+  return updated;
+}
+
+export async function toggleDocPin(id: string): Promise<StoredDoc | null> {
+  const db = await getDb();
+  const existing = await db.get('docs', id);
+  if (!existing) return null;
+  const updated: StoredDoc = {
+    ...existing,
+    pinned: !existing.pinned,
+  };
+  await db.put('docs', updated);
+  invalidateMemoryCache('docs:');
+  return updated;
+}
+
+export async function updateDocTags(id: string, rawTags: string[]): Promise<StoredDoc | null> {
+  const db = await getDb();
+  const existing = await db.get('docs', id);
+  if (!existing) return null;
+  const normalized: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of rawTags) {
+    const clean = raw.trim().replace(/^#+/, '').slice(0, 24);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    normalized.push(clean);
+    if (normalized.length >= 8) break;
+  }
+  const updated: StoredDoc = {
+    ...existing,
+    tags: normalized,
   };
   await db.put('docs', updated);
   invalidateMemoryCache('docs:');
@@ -513,6 +558,162 @@ export async function getCacheStorageStats(): Promise<{ cacheCount: number; entr
   } catch {
     return { cacheCount: 0, entries: 0 };
   }
+}
+
+export interface DetailedStorageBreakdown {
+  docs: { count: number; totalVersions: number; trimmableVersions: number; bytes: number };
+  activeFiles: { count: number; bytes: number };
+  trashedFiles: { count: number; bytes: number };
+  jobs: { count: number; oldCount: number; bytes: number };
+  notifications: { count: number; readCount: number; bytes: number };
+  templatesAndConfig: { kvCount: number; profileCount: number; bytes: number };
+  totalIndexedDbBytes: number;
+}
+
+function estimateJsonBytes(value: unknown): number {
+  try {
+    const str = JSON.stringify(value);
+    if (!str) return 0;
+    return typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(str).length : str.length * 2;
+  } catch {
+    return 0;
+  }
+}
+
+export async function getDetailedStorageBreakdown(): Promise<DetailedStorageBreakdown> {
+  if (typeof window === 'undefined') {
+    return {
+      docs: { count: 0, totalVersions: 0, trimmableVersions: 0, bytes: 0 },
+      activeFiles: { count: 0, bytes: 0 },
+      trashedFiles: { count: 0, bytes: 0 },
+      jobs: { count: 0, oldCount: 0, bytes: 0 },
+      notifications: { count: 0, readCount: 0, bytes: 0 },
+      templatesAndConfig: { kvCount: 0, profileCount: 0, bytes: 0 },
+      totalIndexedDbBytes: 0,
+    };
+  }
+  const db = await getDb();
+  const [docs, files, jobs, profiles, notifications, kv] = await Promise.all([
+    db.getAll('docs'),
+    db.getAll('files'),
+    db.getAll('jobs'),
+    db.getAll('profiles'),
+    db.getAll('notifications'),
+    db.getAll('kv'),
+  ]);
+
+  let totalVersions = 0;
+  let trimmableVersions = 0;
+  let docsBytes = 0;
+  for (const d of docs) {
+    const vLen = d.versions?.length || 0;
+    totalVersions += vLen;
+    if (vLen > 5) trimmableVersions += vLen - 5;
+    docsBytes += estimateJsonBytes(d);
+  }
+
+  let activeFileCount = 0;
+  let activeFileBytes = 0;
+  let trashedFileCount = 0;
+  let trashedFileBytes = 0;
+  for (const f of files) {
+    const sz = f.blob?.size || f.size || 0;
+    if (f.deletedAt) {
+      trashedFileCount++;
+      trashedFileBytes += sz;
+    } else {
+      activeFileCount++;
+      activeFileBytes += sz;
+    }
+  }
+
+  const jobsBytes = estimateJsonBytes(jobs);
+  const oldJobsCount = Math.max(0, jobs.length - 20);
+
+  const readNotifCount = notifications.filter((n) => n.read).length;
+  const notifsBytes = estimateJsonBytes(notifications);
+
+  const templatesConfigBytes = estimateJsonBytes(kv) + estimateJsonBytes(profiles);
+
+  return {
+    docs: { count: docs.length, totalVersions, trimmableVersions, bytes: docsBytes },
+    activeFiles: { count: activeFileCount, bytes: activeFileBytes },
+    trashedFiles: { count: trashedFileCount, bytes: trashedFileBytes },
+    jobs: { count: jobs.length, oldCount: oldJobsCount, bytes: jobsBytes },
+    notifications: { count: notifications.length, readCount: readNotifCount, bytes: notifsBytes },
+    templatesAndConfig: {
+      kvCount: kv.length,
+      profileCount: profiles.length,
+      bytes: templatesConfigBytes,
+    },
+    totalIndexedDbBytes:
+      docsBytes + activeFileBytes + trashedFileBytes + jobsBytes + notifsBytes + templatesConfigBytes,
+  };
+}
+
+export async function purgeTrashedLibraryFiles(): Promise<{
+  removedCount: number;
+  freedBytes: number;
+}> {
+  const db = await getDb();
+  const all = await db.getAll('files');
+  const trashed = all.filter((f) => Boolean(f.deletedAt));
+  let freedBytes = 0;
+  for (const f of trashed) {
+    freedBytes += f.blob?.size || f.size || 0;
+    await db.delete('files', f.id);
+  }
+  return { removedCount: trashed.length, freedBytes };
+}
+
+export async function pruneOldJobs(
+  keepLatest = 20
+): Promise<{ removedCount: number; freedBytes: number }> {
+  const db = await getDb();
+  const all = await db.getAll('jobs');
+  all.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const toDelete = all.slice(keepLatest);
+  let freedBytes = 0;
+  for (const j of toDelete) {
+    freedBytes += estimateJsonBytes(j);
+    await db.delete('jobs', j.id);
+  }
+  return { removedCount: toDelete.length, freedBytes };
+}
+
+export async function clearReadNotifications(): Promise<{ removedCount: number }> {
+  const db = await getDb();
+  const all = await db.getAll('notifications');
+  const readItems = all.filter((n) => n.read);
+  for (const n of readItems) {
+    await db.delete('notifications', n.id);
+  }
+  return { removedCount: readItems.length };
+}
+
+export async function trimDocVersionHistories(
+  keepLatest = 5
+): Promise<{ trimmedVersions: number; freedBytes: number }> {
+  const db = await getDb();
+  const docs = await db.getAll('docs');
+  let trimmedVersions = 0;
+  let freedBytes = 0;
+  for (const d of docs) {
+    const versions = d.versions || [];
+    if (versions.length > keepLatest) {
+      const removed = versions.slice(keepLatest);
+      trimmedVersions += removed.length;
+      freedBytes += estimateJsonBytes(removed);
+      await db.put('docs', {
+        ...d,
+        versions: versions.slice(0, keepLatest),
+      });
+    }
+  }
+  if (trimmedVersions > 0) {
+    invalidateMemoryCache('docs:');
+  }
+  return { trimmedVersions, freedBytes };
 }
 
 export async function clearAllBrowserCaches(): Promise<{

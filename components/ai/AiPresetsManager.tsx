@@ -199,32 +199,7 @@ export function AiPresetsManager() {
           : 'Quản lý tập trung các cấu hình prompt, định dạng đầu ra, mẫu tham khảo và danh mục dùng chung cho toàn bộ công cụ (tương thích tệp JSON từ tm-tools).'
       }
       actions={
-        <div className="flex flex-wrap items-center gap-1.5">
-          <CompactButton
-            variant="secondary"
-            onClick={() => importInputRef.current?.click()}
-            className="hidden sm:inline-flex"
-          >
-            <Upload className="h-3.5 w-3.5" />
-            <span>{isEn ? 'Import JSON' : 'Nhập JSON'}</span>
-          </CompactButton>
-          <CompactButton
-            variant="secondary"
-            onClick={handleExportAll}
-            disabled={presets.length === 0}
-            className="hidden sm:inline-flex"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>{isEn ? 'Export all' : 'Xuất tất cả'}</span>
-          </CompactButton>
-          <CompactButton
-            variant="ghost"
-            onClick={() => setResetConfirmOpen(true)}
-            className="hidden sm:inline-flex"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span>{isEn ? 'Reset defaults' : 'Khôi phục mẫu'}</span>
-          </CompactButton>
+        <div className="flex items-center gap-1.5 shrink-0">
           <CompactButton
             variant="primary"
             onClick={() => {
@@ -235,32 +210,30 @@ export function AiPresetsManager() {
             <Plus className="h-3.5 w-3.5" />
             <span>{isEn ? 'New preset' : 'Tạo preset'}</span>
           </CompactButton>
-          <div className="sm:hidden">
-            <DropdownActions
-              label={isEn ? 'Preset actions' : 'Thao tác preset'}
-              items={[
-                {
-                  id: 'import-json',
-                  label: isEn ? 'Import JSON' : 'Nhập JSON',
-                  icon: Upload,
-                  onClick: () => importInputRef.current?.click(),
-                },
-                {
-                  id: 'export-all',
-                  label: isEn ? 'Export all' : 'Xuất tất cả',
-                  icon: Download,
-                  disabled: presets.length === 0,
-                  onClick: handleExportAll,
-                },
-                {
-                  id: 'reset-defaults',
-                  label: isEn ? 'Reset defaults' : 'Khôi phục mẫu',
-                  icon: RotateCcw,
-                  onClick: () => setResetConfirmOpen(true),
-                },
-              ]}
-            />
-          </div>
+          <DropdownActions
+            label={isEn ? 'Preset actions' : 'Thao tác preset'}
+            items={[
+              {
+                id: 'import-json',
+                label: isEn ? 'Import JSON' : 'Nhập JSON',
+                icon: Upload,
+                onClick: () => importInputRef.current?.click(),
+              },
+              {
+                id: 'export-all',
+                label: isEn ? 'Export all' : 'Xuất tất cả',
+                icon: Download,
+                disabled: presets.length === 0,
+                onClick: handleExportAll,
+              },
+              {
+                id: 'reset-defaults',
+                label: isEn ? 'Reset defaults' : 'Khôi phục mẫu',
+                icon: RotateCcw,
+                onClick: () => setResetConfirmOpen(true),
+              },
+            ]}
+          />
           <input
             ref={importInputRef}
             type="file"
@@ -400,16 +373,6 @@ export function AiPresetsManager() {
                     ? 'No sample'
                     : 'Không có mẫu'}
                 </span>
-                <CompactButton
-                  variant="ghost"
-                  onClick={() => {
-                    setEditing(preset);
-                    setModalOpen(true);
-                  }}
-                >
-                  <Pencil className="h-3 w-3" />
-                  <span>{isEn ? 'Edit' : 'Chỉnh sửa'}</span>
-                </CompactButton>
               </div>
             </div>
           ))}

@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { AnimatePresence, motion } from 'motion/react';
@@ -35,6 +36,8 @@ import {
   PanelLeftClose,
   PanelLeftDashed,
   Scale,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import {
   ensureSeededData,
@@ -47,6 +50,7 @@ import {
   listStorageProviders,
   saveAiProvider,
   saveStorageProvider,
+  toggleDocPin,
   type JobRecord,
   type LibraryFileRecord,
   type StoredDoc,
@@ -68,7 +72,7 @@ import { PWASplashScreen } from '@/components/pwa/PWASplashScreen';
 import { PWAInstallButton } from '@/components/pwa/PWAInstallButton';
 import { NotificationCenter } from '@/components/pwa/NotificationCenter';
 import { ModelSelector } from '@/components/ai/ModelSelector';
-import { DropdownActions, Slideover } from '@/components/ui/Overlays';
+import { DropdownActions, HoverPopover, Popover, Slideover } from '@/components/ui/Overlays';
 import {
   QuickSettingsSlideover,
   type ProviderDisplayMode,
@@ -76,25 +80,67 @@ import {
   type ThemePreference,
 } from '@/components/studio/QuickSettingsSlideover';
 import { DashboardView } from '@/components/studio/DashboardView';
-import { DocumentEditorView } from '@/components/studio/DocumentEditorView';
-import { ConverterStudioView } from '@/components/studio/ConverterStudioView';
-import { PdfToolsView } from '@/components/studio/PdfToolsView';
-import { ImageStudioView } from '@/components/studio/ImageStudioView';
-import { LibraryActivityView } from '@/components/studio/LibraryActivityView';
-import { ProfilesView } from '@/components/studio/ProfilesView';
-import { TemplatesView } from '@/components/studio/TemplatesView';
-import { CompareView } from '@/components/studio/CompareView';
-import { ExcelToolsView } from '@/components/studio/ExcelToolsView';
 import { CommandPalette } from '@/components/studio/CommandPalette';
-import { SettingsPwaView, type SettingsTab } from '@/components/studio/SettingsPwaView';
-import {
-  UtilitiesStudioView,
-  type UtilityTabId,
-} from '@/components/studio/utilities/UtilitiesStudioView';
+import type { SettingsTab } from '@/components/studio/SettingsPwaView';
+import type { UtilityTabId } from '@/components/studio/utilities/UtilitiesStudioView';
 import { readPageOptions, writePageOptions } from '@/lib/storage/page-options';
 import { useFirebaseAuth } from '@/components/auth/FirebaseAuthProvider';
 import { scheduleIdleOfflineWarmup } from '@/lib/pwa/offline-manager';
 import { runAutoCloudBackupIfNeeded } from '@/lib/backup/auto-cloud-backup';
+
+function StudioViewFallback() {
+  return (
+    <div className="glass-surface rounded-md p-6 text-xs text-slate-500 dark:text-slate-400">
+      Đang tải phân hệ...
+    </div>
+  );
+}
+
+const DocumentEditorView = dynamic(
+  () => import('@/components/studio/DocumentEditorView').then((m) => m.DocumentEditorView),
+  { ssr: false, loading: StudioViewFallback }
+);
+const ConverterStudioView = dynamic(
+  () => import('@/components/studio/ConverterStudioView').then((m) => m.ConverterStudioView),
+  { ssr: false, loading: StudioViewFallback }
+);
+const PdfToolsView = dynamic(
+  () => import('@/components/studio/PdfToolsView').then((m) => m.PdfToolsView),
+  { ssr: false, loading: StudioViewFallback }
+);
+const ImageStudioView = dynamic(
+  () => import('@/components/studio/ImageStudioView').then((m) => m.ImageStudioView),
+  { ssr: false, loading: StudioViewFallback }
+);
+const LibraryActivityView = dynamic(
+  () => import('@/components/studio/LibraryActivityView').then((m) => m.LibraryActivityView),
+  { ssr: false, loading: StudioViewFallback }
+);
+const ProfilesView = dynamic(
+  () => import('@/components/studio/ProfilesView').then((m) => m.ProfilesView),
+  { ssr: false, loading: StudioViewFallback }
+);
+const TemplatesView = dynamic(
+  () => import('@/components/studio/TemplatesView').then((m) => m.TemplatesView),
+  { ssr: false, loading: StudioViewFallback }
+);
+const CompareView = dynamic(
+  () => import('@/components/studio/CompareView').then((m) => m.CompareView),
+  { ssr: false, loading: StudioViewFallback }
+);
+const ExcelToolsView = dynamic(
+  () => import('@/components/studio/ExcelToolsView').then((m) => m.ExcelToolsView),
+  { ssr: false, loading: StudioViewFallback }
+);
+const SettingsPwaView = dynamic(
+  () => import('@/components/studio/SettingsPwaView').then((m) => m.SettingsPwaView),
+  { ssr: false, loading: StudioViewFallback }
+);
+const UtilitiesStudioView = dynamic(
+  () =>
+    import('@/components/studio/utilities/UtilitiesStudioView').then((m) => m.UtilitiesStudioView),
+  { ssr: false, loading: StudioViewFallback }
+);
 
 export type ViewId =
   | 'dashboard'
@@ -166,6 +212,8 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
   const [themePref, setThemePref] = useState<ThemePreference>('system');
   const [badgeMode, setBadgeMode] = useState<ProviderDisplayMode>('both');
   const [sidebarMode, setSidebarMode] = useState<SidebarMode>('expanded');
+  const [railAccountMenuOpen, setRailAccountMenuOpen] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
 
   const queryDocId = searchParams.get('docId') || undefined;
   const querySubTab = searchParams.get('tab') || undefined;
@@ -183,7 +231,8 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
   );
 
   const [utilitiesTab, setUtilitiesTab] = useState<UtilityTabId>(
-    querySubTab === 'encode' ||
+    querySubTab === 'spellcheck' ||
+      querySubTab === 'encode' ||
       querySubTab === 'random' ||
       querySubTab === 'icons' ||
       querySubTab === 'editor'
@@ -195,12 +244,24 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
     !isOnline || offlineViewOverride !== null
       ? utilitiesTab
       : querySubTab === 'text' ||
+        querySubTab === 'spellcheck' ||
         querySubTab === 'encode' ||
         querySubTab === 'random' ||
         querySubTab === 'icons' ||
         querySubTab === 'editor'
       ? querySubTab
       : utilitiesTab;
+
+  const [convertSubTab, setConvertSubTab] = useState<'convert' | 'workflow' | 'ocr-excel'>(
+    querySubTab === 'workflow' || querySubTab === 'ocr-excel' ? querySubTab : 'convert'
+  );
+
+  const resolvedConvertSubTab: 'convert' | 'workflow' | 'ocr-excel' =
+    !isOnline || offlineViewOverride !== null
+      ? convertSubTab
+      : querySubTab === 'convert' || querySubTab === 'workflow' || querySubTab === 'ocr-excel'
+      ? querySubTab
+      : convertSubTab;
 
   const resolvedSettingsSubTab: SettingsTab =
     activeView === 'ai'
@@ -382,18 +443,70 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
   }, []);
 
   const handleChangeSidebarMode = useCallback((mode: SidebarMode) => {
+    setRailAccountMenuOpen(false);
     setSidebarMode(mode);
     localStorage.setItem('tm_doc_sidebar_mode', mode);
   }, []);
 
   // Cycle: expanded -> rail -> hidden -> expanded
   const cycleSidebarMode = useCallback(() => {
+    setRailAccountMenuOpen(false);
     setSidebarMode((prev) => {
       const next: SidebarMode = prev === 'expanded' ? 'rail' : prev === 'rail' ? 'hidden' : 'expanded';
       localStorage.setItem('tm_doc_sidebar_mode', next);
       return next;
     });
   }, []);
+
+  const handleToggleFocusMode = useCallback(() => {
+    setRailAccountMenuOpen(false);
+    setFocusMode((prev) => !prev);
+  }, []);
+
+  const handleTogglePinDoc = useCallback(
+    async (docId: string) => {
+      const updated = await toggleDocPin(docId);
+      if (updated) {
+        await loadWorkspaceData();
+      }
+    },
+    [loadWorkspaceData]
+  );
+
+  // Global keyboard shortcuts: Ctrl+\ (toggle sidebar), Alt+Z (Focus/Zen Mode), Esc (exit Focus Mode)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key === '\\') {
+        e.preventDefault();
+        if (focusMode) {
+          setFocusMode(false);
+        } else {
+          cycleSidebarMode();
+        }
+        return;
+      }
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        setRailAccountMenuOpen(false);
+        setFocusMode((prev) => !prev);
+        return;
+      }
+      if (
+        e.key === 'Escape' &&
+        focusMode &&
+        !commandPaletteOpen &&
+        !quickSettingsOpen &&
+        !mobileMoreOpen
+      ) {
+        const hasOpenDialog = document.querySelector('[role="dialog"]');
+        if (!hasOpenDialog) {
+          setFocusMode(false);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [focusMode, commandPaletteOpen, quickSettingsOpen, mobileMoreOpen, cycleSidebarMode]);
 
   // Initialize theme, badge mode, Service Worker (with instant update check), and IndexedDB data
   useEffect(() => {
@@ -413,7 +526,6 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
     const savedSidebar = localStorage.getItem('tm_doc_sidebar_mode');
     const resolvedSidebar: SidebarMode =
       savedSidebar === 'rail' || savedSidebar === 'hidden' ? savedSidebar : 'expanded';
-    setSidebarMode(resolvedSidebar);
 
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker
@@ -494,6 +606,7 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
         if (!active) return;
         setThemePref(resolvedTheme);
         setBadgeMode(resolvedBadge);
+        setSidebarMode(resolvedSidebar);
         if (
           !hasInitialQueryTab &&
           (savedShellOpts.utilitiesTab === 'text' ||
@@ -612,6 +725,7 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
       if (
         target === 'utilities' &&
         (opts?.subTab === 'text' ||
+          opts?.subTab === 'spellcheck' ||
           opts?.subTab === 'encode' ||
           opts?.subTab === 'random' ||
           opts?.subTab === 'icons' ||
@@ -620,9 +734,25 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
         setUtilitiesTab(opts.subTab);
       }
 
+      if (
+        target === 'convert' &&
+        (opts?.subTab === 'convert' || opts?.subTab === 'workflow' || opts?.subTab === 'ocr-excel')
+      ) {
+        setConvertSubTab(opts.subTab);
+      } else if (target === 'convert' && !opts?.subTab) {
+        setConvertSubTab('convert');
+      }
+
       const nextParams = new URLSearchParams();
       if (target === 'editor' && opts?.docId) nextParams.set('docId', opts.docId);
-      if ((target === 'library' || target === 'settings' || target === 'utilities') && opts?.subTab) {
+      if (
+        (target === 'library' ||
+          target === 'settings' ||
+          target === 'utilities' ||
+          target === 'convert') &&
+        opts?.subTab &&
+        !(target === 'convert' && opts.subTab === 'convert')
+      ) {
         nextParams.set('tab', opts.subTab);
       }
       const qs = nextParams.toString();
@@ -683,7 +813,7 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
       </AnimatePresence>
 
       {/* Desktop Linear Glass Sidebar (240px / 80px icon rail, independent scroll) */}
-      {sidebarMode !== 'hidden' && (
+      {!focusMode && sidebarMode !== 'hidden' && (
       <aside
         className={`hidden lg:flex lg:shrink-0 lg:flex-col h-full min-h-0 glass-bar border-r z-30 transition-[width] duration-200 ${
           sidebarMode === 'rail' ? 'lg:w-20' : 'lg:w-60'
@@ -691,38 +821,40 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
       >
         <div
           className={`flex h-12 shrink-0 items-center border-b border-slate-200/70 dark:border-white/[0.06] ${
-            sidebarMode === 'rail' ? 'gap-2 px-2.5' : 'gap-2.5 px-4'
+            sidebarMode === 'rail' ? 'justify-center px-2' : 'gap-2.5 px-4'
           }`}
         >
-          <img
-            src="/icon.svg"
-            alt="TM Document"
-            className="h-6 w-6 rounded-md shrink-0"
-            referrerPolicy="no-referrer"
-          />
-          {sidebarMode !== 'rail' && (
-            <div className="min-w-0 flex-1 leading-tight">
-              <span className="block text-xs sm:text-sm font-medium tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
-                TM Document
-              </span>
-              <span className="block font-mono-tabular text-[10px] text-slate-400 dark:text-slate-500">
-                v{pkg.version}
-              </span>
-            </div>
-          )}
-          <button
-            type="button"
-            onClick={cycleSidebarMode}
-            className="btn-glass h-7 w-7 p-0 shrink-0"
-            aria-label={sidebarMode === 'rail' ? t.nav.sidebarHideShort : t.nav.sidebarRailShort}
-            title={sidebarMode === 'rail' ? t.nav.sidebarHideShort : t.nav.sidebarRailShort}
+          <HoverPopover
+            enabled={sidebarMode === 'rail'}
+            label="TM Document"
+            description={`v${pkg.version}`}
           >
-            {sidebarMode === 'rail' ? (
-              <PanelLeftDashed className="h-3.5 w-3.5" />
-            ) : (
-              <PanelLeftClose className="h-3.5 w-3.5" />
-            )}
-          </button>
+            <button
+              type="button"
+              onClick={() => navigate('dashboard')}
+              aria-label="TM Document"
+              className={`flex items-center text-left rounded-md hover:opacity-90 transition-opacity ${
+                sidebarMode === 'rail' ? 'h-8 w-8 justify-center' : 'gap-2.5 min-w-0 flex-1'
+              }`}
+            >
+              <img
+                src="/icon.svg"
+                alt="TM Document"
+                className="h-6 w-6 rounded-md shrink-0"
+                referrerPolicy="no-referrer"
+              />
+              {sidebarMode !== 'rail' && (
+                <div className="min-w-0 flex-1 leading-tight">
+                  <span className="block text-xs sm:text-sm font-medium tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                    TM Document
+                  </span>
+                  <span className="block font-mono-tabular text-[10px] text-slate-400 dark:text-slate-500">
+                    v{pkg.version}
+                  </span>
+                </div>
+              )}
+            </button>
+          </HoverPopover>
         </div>
 
         <nav
@@ -736,104 +868,72 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
             const active =
               activeView === item.id || (item.id === 'settings' && activeView === 'ai');
             return (
-              <button
+              <HoverPopover
                 key={item.id}
-                type="button"
-                onClick={() => navigate(item.id)}
-                aria-label={item.label}
-                title={item.label}
-                className={`flex w-full items-center rounded-md border text-xs font-normal transition-colors ${
-                  sidebarMode === 'rail'
-                    ? 'h-8 justify-center'
-                    : 'gap-2.5 px-2.5 py-1.5 whitespace-nowrap'
-                } ${
-                  active
-                    ? 'bg-blue-600/12 dark:bg-blue-500/18 text-blue-700 dark:text-blue-300 border-blue-500/20'
-                    : 'text-slate-600 dark:text-slate-400 border-transparent hover:bg-slate-200/50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100'
-                }`}
+                enabled={sidebarMode === 'rail'}
+                label={item.label}
+                fullWidth
               >
-                <Icon className="h-3.5 w-3.5 shrink-0" />
-                {sidebarMode !== 'rail' && <span className="truncate">{item.label}</span>}
-              </button>
+                <button
+                  type="button"
+                  onClick={() => navigate(item.id)}
+                  aria-label={item.label}
+                  title={sidebarMode === 'rail' ? undefined : item.label}
+                  className={`flex w-full items-center rounded-md border text-xs font-normal transition-colors ${
+                    sidebarMode === 'rail'
+                      ? 'h-8 justify-center'
+                      : 'gap-2.5 px-2.5 py-1.5 whitespace-nowrap'
+                  } ${
+                    active
+                      ? 'bg-blue-600/12 dark:bg-blue-500/18 text-blue-700 dark:text-blue-300 border-blue-500/20'
+                      : 'text-slate-600 dark:text-slate-400 border-transparent hover:bg-slate-200/50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  {sidebarMode !== 'rail' && <span className="truncate">{item.label}</span>}
+                </button>
+              </HoverPopover>
             );
           })}
 
           <div className="pt-2 mt-2 border-t border-slate-200/60 dark:border-white/[0.06]">
-            <Link
-              href="/guide"
-              aria-label={t.nav.guide}
-              title={t.nav.guide}
-              className={`flex w-full items-center rounded-md border text-xs font-normal text-slate-600 dark:text-slate-400 border-transparent hover:bg-slate-200/50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100 transition-colors ${
-                sidebarMode === 'rail'
-                  ? 'h-8 justify-center'
-                  : 'gap-2.5 px-2.5 py-1.5 whitespace-nowrap'
-              }`}
-            >
-              <BookOpen className="h-3.5 w-3.5 shrink-0" />
-              {sidebarMode !== 'rail' && <span className="truncate">{t.nav.guide}</span>}
-            </Link>
+            <HoverPopover enabled={sidebarMode === 'rail'} label={t.nav.guide} fullWidth>
+              <Link
+                href="/guide"
+                aria-label={t.nav.guide}
+                title={sidebarMode === 'rail' ? undefined : t.nav.guide}
+                className={`flex w-full items-center rounded-md border text-xs font-normal text-slate-600 dark:text-slate-400 border-transparent hover:bg-slate-200/50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100 transition-colors ${
+                  sidebarMode === 'rail'
+                    ? 'h-8 justify-center'
+                    : 'gap-2.5 px-2.5 py-1.5 whitespace-nowrap'
+                }`}
+              >
+                <BookOpen className="h-3.5 w-3.5 shrink-0" />
+                {sidebarMode !== 'rail' && <span className="truncate">{t.nav.guide}</span>}
+              </Link>
+            </HoverPopover>
           </div>
         </nav>
 
-        <div className="shrink-0 border-t border-slate-200/70 dark:border-white/[0.06] p-3 space-y-2.5">
+        <div
+          className={`shrink-0 border-t border-slate-200/70 dark:border-white/[0.06] ${
+            sidebarMode === 'rail' ? 'p-2 space-y-2' : 'p-3 space-y-2.5'
+          }`}
+        >
           {/* Unified Account & Local-First Status Card */}
-          <div
-            className={`glass-surface flex rounded-md p-2 ${
-              sidebarMode === 'rail' ? 'flex-col items-center gap-2' : 'items-center gap-2'
-            }`}
-          >
-            <button
-              type="button"
-              onClick={() => navigate('settings', { subTab: 'backup' })}
-              className={`flex items-center min-w-0 text-left rounded-md hover:opacity-90 transition-opacity ${
-                sidebarMode === 'rail' ? 'w-full justify-center' : 'flex-1 gap-2.5'
-              }`}
-              aria-label={t.auth.openAccount}
-              title={
-                authUser
-                  ? authUser.email || authUser.displayName || t.auth.account
-                  : isEn
-                  ? 'Local-first storage & backup settings'
-                  : 'Mở cài đặt Sao lưu & Tài khoản'
-              }
-            >
-              {authUser ? (
-                <span className="relative shrink-0">
-                  {authUser.photoURL ? (
-                    <img
-                      src={authUser.photoURL}
-                      alt=""
-                      referrerPolicy="no-referrer"
-                      className="h-7 w-7 rounded-md object-cover shrink-0"
-                    />
-                  ) : (
-                    <span className="flex h-7 w-7 items-center justify-center rounded-md bg-blue-500/12 text-blue-600 dark:text-blue-400">
-                      <UserRound className="h-3.5 w-3.5" aria-hidden="true" />
-                    </span>
-                  )}
-                  {mongoStatus.mongoConnected && (
-                    <span
-                      className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-900"
-                      aria-hidden="true"
-                    />
-                  )}
-                </span>
-              ) : (
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-blue-500/10 text-blue-600 dark:text-blue-400">
-                  <HardDrive className="h-3.5 w-3.5" aria-hidden="true" />
-                </span>
-              )}
-
-              <div className="min-w-0 flex-1">
-                <p className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate leading-tight">
-                  {authUser
+          {sidebarMode === 'rail' ? (
+            <div className="glass-surface flex items-center justify-center rounded-md p-1.5">
+              <HoverPopover
+                enabled={!railAccountMenuOpen}
+                label={
+                  authUser
                     ? authUser.displayName || authUser.email || t.auth.account
                     : isEn
                     ? 'Local Mode'
-                    : 'Chế độ cục bộ'}
-                </p>
-                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 truncate leading-tight">
-                  {authUser
+                    : 'Chế độ cục bộ'
+                }
+                description={
+                  authUser
                     ? authUser.email ||
                       (mongoStatus.mongoConnected
                         ? isEn
@@ -844,70 +944,299 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
                         : 'Tài khoản Google')
                     : isEn
                     ? 'Backup & Sign in'
-                    : 'Sao lưu & Đăng nhập'}
-                </p>
-              </div>
-            </button>
-
-            {authUser ? (
-              <DropdownActions
-                label={t.auth.openAccount}
-                items={[
-                  {
-                    id: 'backup-account',
-                    label: isEn ? 'Backup & Account' : 'Sao lưu & Tài khoản',
-                    icon: Archive,
-                    onClick: () => navigate('settings', { subTab: 'backup' }),
-                  },
-                  {
-                    id: 'sign-out',
-                    label: isEn ? 'Sign out' : 'Đăng xuất',
-                    icon: LogOut,
-                    danger: true,
-                    onClick: () => {
-                      signOut().catch(() => undefined);
-                    },
-                  },
-                ]}
-              />
-            ) : (
-              <button
-                type="button"
-                disabled={signingIn || !isOnline}
-                onClick={() => {
-                  signInWithGoogle().catch(() => undefined);
-                }}
-                className="btn-glass h-7 w-7 p-0 shrink-0 disabled:opacity-45"
-                aria-label={isEn ? 'Sign in with Google' : 'Đăng nhập Google'}
-                title={
-                  isEn
-                    ? 'Sign in with Google for Cloud Backup'
-                    : 'Đăng nhập Google để sao lưu đám mây'
+                    : 'Sao lưu & Đăng nhập'
                 }
               >
-                <LogIn className="h-3.5 w-3.5" />
+                <Popover
+                  open={railAccountMenuOpen}
+                  onOpenChange={setRailAccountMenuOpen}
+                  side="right"
+                  align="end"
+                  sideOffset={10}
+                  widthClass="w-60"
+                  className="p-1.5"
+                  trigger={
+                    <button
+                      type="button"
+                      className="flex h-8 w-8 items-center justify-center rounded-md hover:bg-slate-200/50 dark:hover:bg-slate-800/60 transition-colors"
+                      aria-label={t.auth.openAccount}
+                    >
+                      {authUser ? (
+                        <span className="relative shrink-0">
+                          {authUser.photoURL ? (
+                            <img
+                              src={authUser.photoURL}
+                              alt=""
+                              referrerPolicy="no-referrer"
+                              className="h-7 w-7 rounded-md object-cover shrink-0"
+                            />
+                          ) : (
+                            <span className="flex h-7 w-7 items-center justify-center rounded-md bg-blue-500/12 text-blue-600 dark:text-blue-400">
+                              <UserRound className="h-3.5 w-3.5" aria-hidden="true" />
+                            </span>
+                          )}
+                          {mongoStatus.mongoConnected && (
+                            <span
+                              className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-900"
+                              aria-hidden="true"
+                            />
+                          )}
+                        </span>
+                      ) : (
+                        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-blue-500/10 text-blue-600 dark:text-blue-400">
+                          <HardDrive className="h-3.5 w-3.5" aria-hidden="true" />
+                        </span>
+                      )}
+                    </button>
+                  }
+                >
+                  {(close) => (
+                    <div className="space-y-1">
+                      {/* Account Summary Header */}
+                      <div className="flex items-center gap-2.5 rounded-md px-2 py-2">
+                        {authUser ? (
+                          <span className="relative shrink-0">
+                            {authUser.photoURL ? (
+                              <img
+                                src={authUser.photoURL}
+                                alt=""
+                                referrerPolicy="no-referrer"
+                                className="h-8 w-8 rounded-md object-cover shrink-0"
+                              />
+                            ) : (
+                              <span className="flex h-8 w-8 items-center justify-center rounded-md bg-blue-500/12 text-blue-600 dark:text-blue-400">
+                                <UserRound className="h-4 w-4" aria-hidden="true" />
+                              </span>
+                            )}
+                            {mongoStatus.mongoConnected && (
+                              <span
+                                className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-900"
+                                aria-hidden="true"
+                              />
+                            )}
+                          </span>
+                        ) : (
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-blue-500/10 text-blue-600 dark:text-blue-400">
+                            <HardDrive className="h-4 w-4" aria-hidden="true" />
+                          </span>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate leading-tight">
+                            {authUser
+                              ? authUser.displayName || authUser.email || t.auth.account
+                              : isEn
+                              ? 'Local Mode'
+                              : 'Chế độ cục bộ'}
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 truncate leading-tight">
+                            {authUser
+                              ? authUser.email ||
+                                (isEn ? 'Google account' : 'Tài khoản Google')
+                              : isEn
+                              ? 'Local-first storage'
+                              : 'Lưu trữ cục bộ trên máy'}
+                          </p>
+                          {authUser && (
+                            <p
+                              className={`mt-0.5 text-[10px] truncate leading-tight ${
+                                mongoStatus.mongoConnected
+                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  : 'text-slate-400 dark:text-slate-500'
+                              }`}
+                            >
+                              {mongoStatus.mongoConnected
+                                ? isEn
+                                  ? 'Cloud synced'
+                                  : 'Đã đồng bộ Cloud'
+                                : isEn
+                                ? 'Google account'
+                                : 'Tài khoản Google'}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="border-t border-slate-200/70 dark:border-white/[0.06]" />
+
+                      {/* Menu Actions */}
+                      <div className="space-y-0.5 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            close();
+                            navigate('settings', { subTab: 'backup' });
+                          }}
+                          className="flex h-7 w-full items-center gap-2 rounded-md px-2.5 text-xs font-normal text-slate-700 hover:bg-slate-100/90 hover:text-slate-900 dark:text-slate-200 dark:hover:bg-slate-800/90 dark:hover:text-white transition-colors"
+                        >
+                          <Archive className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate">
+                            {isEn ? 'Backup & Account' : 'Sao lưu & Tài khoản'}
+                          </span>
+                        </button>
+
+                        {authUser ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              close();
+                              signOut().catch(() => undefined);
+                            }}
+                            className="flex h-7 w-full items-center gap-2 rounded-md px-2.5 text-xs font-normal text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40 transition-colors"
+                          >
+                            <LogOut className="h-3.5 w-3.5 shrink-0" />
+                            <span className="truncate">{isEn ? 'Sign out' : 'Đăng xuất'}</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={signingIn || !isOnline}
+                            onClick={() => {
+                              close();
+                              signInWithGoogle().catch(() => undefined);
+                            }}
+                            className="flex h-7 w-full items-center gap-2 rounded-md px-2.5 text-xs font-normal text-blue-600 hover:bg-blue-50/90 dark:text-blue-400 dark:hover:bg-blue-950/40 disabled:opacity-45 transition-colors"
+                          >
+                            <LogIn className="h-3.5 w-3.5 shrink-0" />
+                            <span className="truncate">
+                              {isEn ? 'Sign in with Google' : 'Đăng nhập Google'}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </Popover>
+              </HoverPopover>
+            </div>
+          ) : (
+            <div className="glass-surface flex items-center gap-2 rounded-md p-2">
+              <button
+                type="button"
+                onClick={() => navigate('settings', { subTab: 'backup' })}
+                className="flex flex-1 items-center gap-2.5 min-w-0 text-left rounded-md hover:opacity-90 transition-opacity"
+                aria-label={t.auth.openAccount}
+                title={
+                  authUser
+                    ? authUser.email || authUser.displayName || t.auth.account
+                    : isEn
+                    ? 'Local-first storage & backup settings'
+                    : 'Mở cài đặt Sao lưu & Tài khoản'
+                }
+              >
+                {authUser ? (
+                  <span className="relative shrink-0">
+                    {authUser.photoURL ? (
+                      <img
+                        src={authUser.photoURL}
+                        alt=""
+                        referrerPolicy="no-referrer"
+                        className="h-7 w-7 rounded-md object-cover shrink-0"
+                      />
+                    ) : (
+                      <span className="flex h-7 w-7 items-center justify-center rounded-md bg-blue-500/12 text-blue-600 dark:text-blue-400">
+                        <UserRound className="h-3.5 w-3.5" aria-hidden="true" />
+                      </span>
+                    )}
+                    {mongoStatus.mongoConnected && (
+                      <span
+                        className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-900"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </span>
+                ) : (
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-blue-500/10 text-blue-600 dark:text-blue-400">
+                    <HardDrive className="h-3.5 w-3.5" aria-hidden="true" />
+                  </span>
+                )}
+
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate leading-tight">
+                    {authUser
+                      ? authUser.displayName || authUser.email || t.auth.account
+                      : isEn
+                      ? 'Local Mode'
+                      : 'Chế độ cục bộ'}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 truncate leading-tight">
+                    {authUser
+                      ? authUser.email ||
+                        (mongoStatus.mongoConnected
+                          ? isEn
+                            ? 'Cloud synced'
+                            : 'Đã đồng bộ Cloud'
+                          : isEn
+                          ? 'Google account'
+                          : 'Tài khoản Google')
+                      : isEn
+                      ? 'Backup & Sign in'
+                      : 'Sao lưu & Đăng nhập'}
+                  </p>
+                </div>
               </button>
-            )}
-          </div>
+
+              {authUser ? (
+                <DropdownActions
+                  label={t.auth.openAccount}
+                  items={[
+                    {
+                      id: 'backup-account',
+                      label: isEn ? 'Backup & Account' : 'Sao lưu & Tài khoản',
+                      icon: Archive,
+                      onClick: () => navigate('settings', { subTab: 'backup' }),
+                    },
+                    {
+                      id: 'sign-out',
+                      label: isEn ? 'Sign out' : 'Đăng xuất',
+                      icon: LogOut,
+                      danger: true,
+                      onClick: () => {
+                        signOut().catch(() => undefined);
+                      },
+                    },
+                  ]}
+                />
+              ) : (
+                <button
+                  type="button"
+                  disabled={signingIn || !isOnline}
+                  onClick={() => {
+                    signInWithGoogle().catch(() => undefined);
+                  }}
+                  className="btn-glass h-7 w-7 p-0 shrink-0 disabled:opacity-45"
+                  aria-label={isEn ? 'Sign in with Google' : 'Đăng nhập Google'}
+                  title={
+                    isEn
+                      ? 'Sign in with Google for Cloud Backup'
+                      : 'Đăng nhập Google để sao lưu đám mây'
+                  }
+                >
+                  <LogIn className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          )}
 
           {sidebarMode === 'rail' ? (
-            <div className="flex flex-col items-center gap-1.5 text-slate-400 dark:text-slate-500">
-              <Link
-                href="/privacy"
-                aria-label={t.nav.privacyShort}
-                title={t.nav.privacyShort}
-                className="btn-glass h-7 w-7 p-0"
-              >
-                <ShieldCheck className="h-3.5 w-3.5" />
-              </Link>
-              <Link
-                href="/terms"
-                aria-label={t.nav.termsShort}
-                title={t.nav.termsShort}
-                className="btn-glass h-7 w-7 p-0"
-              >
-                <Scale className="h-3.5 w-3.5" />
-              </Link>
+            <div className="flex items-center justify-center gap-1.5 text-slate-400 dark:text-slate-500">
+              <HoverPopover enabled side="top" label={isEn ? 'Privacy Policy' : 'Chính sách bảo mật'}>
+                <Link
+                  href="/privacy"
+                  aria-label={t.nav.privacyShort}
+                  className="btn-glass h-6 w-6 p-0"
+                >
+                  <ShieldCheck className="h-3 w-3" />
+                </Link>
+              </HoverPopover>
+              <HoverPopover enabled side="top" label={isEn ? 'Terms of Service' : 'Điều khoản sử dụng'}>
+                <Link
+                  href="/terms"
+                  aria-label={t.nav.termsShort}
+                  className="btn-glass h-6 w-6 p-0"
+                >
+                  <Scale className="h-3 w-3" />
+                </Link>
+              </HoverPopover>
             </div>
           ) : (
             <>
@@ -930,8 +1259,27 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
       )}
 
       {/* Main Content Shell (independent scroll & min-h-0) */}
-      <div className="flex flex-1 flex-col min-w-0 min-h-0 h-full">
+      <div className="relative flex flex-1 flex-col min-w-0 min-h-0 h-full">
+        {/* Minimal floating exit control in Focus / Zen Mode */}
+        {focusMode && (
+          <div className="fixed top-3 right-3 z-40">
+            <button
+              type="button"
+              onClick={() => setFocusMode(false)}
+              className="btn-glass h-8 px-2.5 shadow-lg backdrop-blur-md"
+              aria-label={isEn ? 'Exit Focus Mode' : 'Thoát chế độ tập trung'}
+            >
+              <Minimize2 className="h-3.5 w-3.5" />
+              <span>{isEn ? 'Exit Focus' : 'Thoát tập trung'}</span>
+              <span className="hidden sm:inline font-mono-tabular text-[10px] text-slate-400">
+                Esc
+              </span>
+            </button>
+          </div>
+        )}
+
         {/* Compact Linear Glass Header */}
+        {!focusMode && (
         <header className="shrink-0 z-20 flex h-12 items-center justify-between gap-2 border-b glass-bar px-3 sm:px-5">
           <div className="flex items-center gap-2 min-w-0">
             <button
@@ -948,6 +1296,41 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
                 referrerPolicy="no-referrer"
               />
             </button>
+            <div className="hidden lg:inline-flex shrink-0">
+              <HoverPopover
+                enabled
+                side="bottom"
+                label={
+                  sidebarMode === 'expanded'
+                    ? t.nav.sidebarRailShort
+                    : sidebarMode === 'rail'
+                    ? t.nav.sidebarHideShort
+                    : t.nav.sidebarShowShort
+                }
+                description="Ctrl+\"
+              >
+                <button
+                  type="button"
+                  onClick={cycleSidebarMode}
+                  className="btn-glass h-8 w-8 p-0 shrink-0"
+                  aria-label={
+                    sidebarMode === 'expanded'
+                      ? t.nav.sidebarRailShort
+                      : sidebarMode === 'rail'
+                      ? t.nav.sidebarHideShort
+                      : t.nav.sidebarShowShort
+                  }
+                >
+                  {sidebarMode === 'expanded' ? (
+                    <PanelLeftClose className="h-3.5 w-3.5" />
+                  ) : sidebarMode === 'rail' ? (
+                    <PanelLeftDashed className="h-3.5 w-3.5" />
+                  ) : (
+                    <PanelLeft className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </HoverPopover>
+            </div>
             <div className="hidden sm:flex items-center gap-2 text-xs sm:text-sm min-w-0">
               <button
                 type="button"
@@ -961,17 +1344,6 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
                 {currentNavLabel}
               </span>
             </div>
-            {sidebarMode === 'hidden' && (
-              <button
-                type="button"
-                onClick={() => handleChangeSidebarMode('expanded')}
-                className="btn-glass hidden lg:flex h-8 w-8 p-0 shrink-0"
-                aria-label={t.nav.sidebarShowShort}
-                title={t.nav.sidebarShowShort}
-              >
-                <PanelLeft className="h-3.5 w-3.5" />
-              </button>
-            )}
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
@@ -1030,6 +1402,25 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
             {/* 3. Notification icon */}
             <NotificationCenter onNavigate={(v) => navigate(v)} />
 
+            {/* 3.5 Focus / Zen Mode toggle (Desktop) */}
+            <div className="hidden lg:inline-flex shrink-0">
+              <HoverPopover
+                enabled
+                side="bottom"
+                label={isEn ? 'Focus / Zen Mode' : 'Chế độ tập trung'}
+                description="Alt+Z"
+              >
+                <button
+                  type="button"
+                  onClick={handleToggleFocusMode}
+                  className="btn-glass h-8 w-8 p-0 shrink-0"
+                  aria-label={isEn ? 'Focus / Zen Mode' : 'Chế độ tập trung'}
+                >
+                  <Maximize2 className="h-3.5 w-3.5" />
+                </button>
+              </HoverPopover>
+            </div>
+
             {/* 4. Quick System Settings icon */}
             <button
               type="button"
@@ -1042,6 +1433,7 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
             </button>
           </div>
         </header>
+        )}
 
         {/* Non-intrusive offline connectivity bar */}
         {!isOnline && (
@@ -1090,6 +1482,7 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
                   onSelectModel={handleSelectModel}
                   onTestAiProvider={handleTestAiProvider}
                   onNavigate={navigate}
+                  onTogglePinDoc={handleTogglePinDoc}
                 />
               )}
               {activeView === 'editor' && (
@@ -1130,6 +1523,8 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
                   selectedProviderId={effectiveProviderId}
                   selectedModel={effectiveModel}
                   isOnline={isOnline}
+                  activeSubTab={resolvedConvertSubTab}
+                  onChangeSubTab={(tab) => navigate('convert', { subTab: tab })}
                   onDataChanged={loadWorkspaceData}
                 />
               )}
@@ -1214,6 +1609,7 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
       </div>
 
       {/* Mobile AI-Studio-style Thumb-Zone Bottom Tab Bar (<lg) */}
+      {!focusMode && (
       <nav
         aria-label={t.nav.mobileNavigation}
         className="fixed bottom-0 inset-x-0 z-30 lg:hidden glass-bar border-t pb-safe"
@@ -1254,6 +1650,7 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
           </button>
         </div>
       </nav>
+      )}
 
       {/* Mobile Bottom Sheet for Secondary Tools & Quick Model Selector */}
       <Slideover
@@ -1481,6 +1878,20 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
         docs={docs}
         themePref={themePref}
         onChangeTheme={handleChangeTheme}
+        sidebarMode={sidebarMode}
+        onChangeSidebarMode={handleChangeSidebarMode}
+        focusMode={focusMode}
+        onToggleFocusMode={handleToggleFocusMode}
+        authUser={authUser}
+        mongoConnected={mongoStatus.mongoConnected}
+        isOnline={isOnline}
+        signingIn={signingIn}
+        onSignIn={() => {
+          signInWithGoogle().catch(() => undefined);
+        }}
+        onSignOut={() => {
+          signOut().catch(() => undefined);
+        }}
         onNavigate={navigate}
         onOpenExternalPath={(path) => router.push(path)}
       />

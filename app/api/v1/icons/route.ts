@@ -59,15 +59,21 @@ let lucideCacheMap: Map<string, IconCatalogItem> | null = null;
 async function loadLucideCatalog(): Promise<{
   list: IconCatalogItem[];
   byId: Map<string, IconCatalogItem>;
+  unavailableOnDisk?: boolean;
 }> {
   if (lucideCache && lucideCacheMap) {
     return { list: lucideCache, byId: lucideCacheMap };
   }
 
   const iconsDir = path.join(process.cwd(), 'node_modules', 'lucide-react', 'dist', 'esm', 'icons');
-  const files = (await fs.readdir(iconsDir)).filter(
-    (file) => file.endsWith('.js') && file !== 'index.js'
-  );
+  let files: string[];
+  try {
+    files = (await fs.readdir(iconsDir)).filter(
+      (file) => file.endsWith('.js') && file !== 'index.js'
+    );
+  } catch {
+    return { list: [], byId: new Map(), unavailableOnDisk: true };
+  }
 
   const items: IconCatalogItem[] = [];
   const byId = new Map<string, IconCatalogItem>();
@@ -117,6 +123,68 @@ async function loadLucideCatalog(): Promise<{
   lucideCache = items;
   lucideCacheMap = byId;
   return { list: items, byId };
+}
+
+let remoteLucideNamesCache: string[] | null = null;
+const remoteLucideSvgCache = new Map<string, IconCatalogItem>();
+
+async function fetchRemoteLucideNames(): Promise<string[]> {
+  if (remoteLucideNamesCache) return remoteLucideNamesCache;
+  const res = await fetch('https://api.iconify.design/collection?prefix=lucide', {
+    signal: AbortSignal.timeout(8000),
+    next: { revalidate: 86400 },
+  });
+  if (!res.ok) throw new Error(`Iconify Lucide HTTP ${res.status}`);
+  const data = (await res.json()) as {
+    uncategorized?: string[];
+    categories?: Record<string, string[]>;
+  };
+  const set = new Set<string>();
+  for (const name of data.uncategorized || []) set.add(name);
+  for (const arr of Object.values(data.categories || {})) {
+    for (const name of arr) set.add(name);
+  }
+  remoteLucideNamesCache = Array.from(set).sort((a, b) => a.localeCompare(b));
+  return remoteLucideNamesCache;
+}
+
+async function hydrateRemoteLucide(names: string[]): Promise<IconCatalogItem[]> {
+  const missing = names.filter((n) => !remoteLucideSvgCache.has(n));
+  if (missing.length > 0) {
+    for (let i = 0; i < missing.length; i += 60) {
+      const batch = missing.slice(i, i + 60);
+      const url = `https://api.iconify.design/lucide.json?icons=${encodeURIComponent(batch.join(','))}`;
+      const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+      if (!res.ok) continue;
+      const data = (await res.json()) as {
+        width?: number;
+        height?: number;
+        icons?: Record<string, { body: string; width?: number; height?: number }>;
+      };
+      const defaultW = data.width ?? 24;
+      const defaultH = data.height ?? 24;
+      for (const name of batch) {
+        const iconData = data.icons?.[name];
+        if (!iconData) continue;
+        const w = iconData.width ?? defaultW;
+        const h = iconData.height ?? defaultH;
+        const nodes = parseIconifySvgBody(iconData.body);
+        if (nodes.length === 0) continue;
+        remoteLucideSvgCache.set(name, {
+          id: `i-lucide-${name}`,
+          name,
+          pascal: toPascalCaseName(name),
+          collection: 'lucide',
+          viewBox: `0 0 ${w} ${h}`,
+          filled: false,
+          nodes,
+        });
+      }
+    }
+  }
+  return names
+    .map((n) => remoteLucideSvgCache.get(n))
+    .filter((item): item is IconCatalogItem => Boolean(item));
 }
 
 let simpleIconsNamesCache: string[] | null = null;
@@ -214,16 +282,27 @@ export async function GET(req: NextRequest) {
         .filter(Boolean)
         .slice(0, 120);
 
-      const { byId } = await loadLucideCatalog();
+      const { byId, unavailableOnDisk } = await loadLucideCatalog();
       const result: IconCatalogItem[] = [];
+      const remoteLucideNames: string[] = [];
       const simpleNames: string[] = [];
 
       for (const id of requestedIds) {
         if (id.startsWith('i-lucide-')) {
           const found = byId.get(id);
           if (found) result.push(found);
+          else if (unavailableOnDisk) remoteLucideNames.push(id.slice('i-lucide-'.length));
         } else if (id.startsWith('i-simple-icons-')) {
           simpleNames.push(id.slice('i-simple-icons-'.length));
+        }
+      }
+
+      if (remoteLucideNames.length > 0) {
+        try {
+          const hydrated = await hydrateRemoteLucide(remoteLucideNames);
+          result.push(...hydrated);
+        } catch {
+          // Offline or Iconify unreachable
         }
       }
 
@@ -278,7 +357,23 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const { list } = await loadLucideCatalog();
+    const { list, unavailableOnDisk } = await loadLucideCatalog();
+    if (unavailableOnDisk) {
+      const allNames = await fetchRemoteLucideNames();
+      const filtered = search
+        ? allNames.filter((n) => n.toLowerCase().includes(search))
+        : allNames;
+      const pageNames = filtered.slice(cursorNum, cursorNum + limit);
+      const icons = await hydrateRemoteLucide(pageNames);
+      const nextOffset = cursorNum + pageNames.length;
+      return NextResponse.json({
+        icons,
+        total: filtered.length,
+        nextCursor: nextOffset < filtered.length ? String(nextOffset) : '',
+        hasMore: nextOffset < filtered.length,
+      });
+    }
+
     const filtered = search
       ? list.filter(
           (item) =>

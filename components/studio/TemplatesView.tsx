@@ -30,18 +30,21 @@ import {
   MAX_TEMPLATE_FILE_BYTES,
   TEMPLATE_CATEGORIES,
   base64ToUint8Array,
+  buildDocxFromHtmlTemplate,
   buildDocxFromTextTemplate,
   buildXlsxFromSheets,
   extractPlaceholderKeysFromText,
   fillDocxTemplate,
   fillXlsxTemplate,
   generateBatchTemplateZip,
+  htmlToPlainTemplateText,
   inspectDocxTemplate,
   inspectXlsxTemplate,
   mergeVariablesWithDetected,
   parseDelimitedBatchText,
   sanitizeFileNamePart,
   uint8ArrayToBase64,
+  wordSourceTextToHtml,
   type DocumentTemplateRecord,
   type SpreadsheetTemplateSheet,
   type TemplateCategory,
@@ -84,6 +87,7 @@ import { BasePage, BentoCard, CompactButton, PageHeader } from '@/components/ui/
 import { TextArea, TextInput } from '@/components/ui/FormControls';
 import { AppSelect } from '@/components/ui/select';
 import { ConfirmModal, DropdownActions, Modal } from '@/components/ui/Overlays';
+import { TemplateWordTiptapEditor } from '@/components/studio/templates/TemplateWordTiptapEditor';
 
 interface TemplatesViewProps {
   aiProviders?: UserAiProvider[];
@@ -242,6 +246,9 @@ export function TemplatesView({
   const [editDescription, setEditDescription] = useState('');
   const [editVariables, setEditVariables] = useState<TemplateVariable[]>([]);
   const [editWordSource, setEditWordSource] = useState('');
+  const [editWordHtml, setEditWordHtml] = useState('');
+  const [editWordEditorMode, setEditWordEditorMode] = useState<'tiptap' | 'text'>('tiptap');
+  const [editWordResetKey, setEditWordResetKey] = useState(0);
   const [editExcelSheetName, setEditExcelSheetName] = useState('Sheet1');
   const [editExcelTsv, setEditExcelTsv] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
@@ -262,6 +269,9 @@ export function TemplatesView({
   } | null>(null);
   const [uploadParsing, setUploadParsing] = useState(false);
   const [newWordText, setNewWordText] = useState(DEFAULT_NEW_WORD_TEXT);
+  const [newWordHtml, setNewWordHtml] = useState(() => wordSourceTextToHtml(DEFAULT_NEW_WORD_TEXT));
+  const [newWordEditorMode, setNewWordEditorMode] = useState<'tiptap' | 'text'>('tiptap');
+  const [newWordResetKey, setNewWordResetKey] = useState(0);
   const [newExcelSheetName, setNewExcelSheetName] = useState('Bang_Mau');
   const [newExcelTsv, setNewExcelTsv] = useState(DEFAULT_NEW_EXCEL_TSV);
   const [creatingTemplate, setCreatingTemplate] = useState(false);
@@ -370,6 +380,12 @@ export function TemplatesView({
       setEditDescription(selectedTemplate.description);
       setEditVariables(selectedTemplate.variables.map((v) => ({ ...v })));
       setEditWordSource(selectedTemplate.sourceText || '');
+      setEditWordHtml(
+        selectedTemplate.sourceHtml ||
+          (selectedTemplate.sourceText ? wordSourceTextToHtml(selectedTemplate.sourceText) : '')
+      );
+      setEditWordEditorMode('tiptap');
+      setEditWordResetKey((k) => k + 1);
       setEditExcelSheetName(selectedTemplate.sourceSheets?.[0]?.name || 'Sheet1');
       setEditExcelTsv(sheetsToTsvText(selectedTemplate.sourceSheets));
       setActiveSheetIdx(0);
@@ -642,16 +658,35 @@ export function TemplatesView({
       let nextSize = selectedTemplate.sizeBytes;
       let nextVariables = editVariables;
       let nextSourceText = selectedTemplate.sourceText;
+      let nextSourceHtml = selectedTemplate.sourceHtml;
       let nextSourceSheets = selectedTemplate.sourceSheets;
 
       // If this template has editable in-app source, rebuild binary cleanly
-      if (selectedTemplate.kind === 'docx' && editWordSource.trim()) {
-        const bytes = await buildDocxFromTextTemplate(editName.trim(), editWordSource);
-        nextBase64 = uint8ArrayToBase64(bytes);
-        nextSize = bytes.byteLength;
-        nextSourceText = editWordSource;
-        const detected = extractPlaceholderKeysFromText(editWordSource);
-        nextVariables = mergeVariablesWithDetected(detected, editVariables);
+      if (
+        selectedTemplate.kind === 'docx' &&
+        (selectedTemplate.sourceHtml !== undefined ||
+          selectedTemplate.sourceText !== undefined ||
+          editWordHtml.trim() ||
+          editWordSource.trim())
+      ) {
+        if (editWordEditorMode === 'tiptap' && editWordHtml.trim()) {
+          const bytes = await buildDocxFromHtmlTemplate(editName.trim(), editWordHtml);
+          const plain = htmlToPlainTemplateText(editWordHtml);
+          nextBase64 = uint8ArrayToBase64(bytes);
+          nextSize = bytes.byteLength;
+          nextSourceHtml = editWordHtml;
+          nextSourceText = plain;
+          const detected = extractPlaceholderKeysFromText(plain);
+          nextVariables = mergeVariablesWithDetected(detected, editVariables);
+        } else if (editWordSource.trim()) {
+          const bytes = await buildDocxFromTextTemplate(editName.trim(), editWordSource);
+          nextBase64 = uint8ArrayToBase64(bytes);
+          nextSize = bytes.byteLength;
+          nextSourceText = editWordSource;
+          nextSourceHtml = wordSourceTextToHtml(editWordSource);
+          const detected = extractPlaceholderKeysFromText(editWordSource);
+          nextVariables = mergeVariablesWithDetected(detected, editVariables);
+        }
       } else if (selectedTemplate.kind === 'xlsx' && editExcelTsv.trim()) {
         const rows = tsvOrCsvToRows(editExcelTsv);
         const sheets: SpreadsheetTemplateSheet[] = [
@@ -673,6 +708,7 @@ export function TemplatesView({
         contentBase64: nextBase64,
         sizeBytes: nextSize,
         sourceText: nextSourceText,
+        sourceHtml: nextSourceHtml,
         sourceSheets: nextSourceSheets,
         variables: nextVariables,
       };
@@ -733,6 +769,7 @@ export function TemplatesView({
         sizeBytes: bytes.byteLength,
         contentBase64: uint8ArrayToBase64(bytes),
         sourceText: undefined,
+        sourceHtml: undefined,
         sourceSheets: undefined,
         variables: mergeVariablesWithDetected(detectedKeys, editVariables),
       };
@@ -818,6 +855,9 @@ export function TemplatesView({
     setNewDescription('');
     setUploadFileMeta(null);
     setNewWordText(DEFAULT_NEW_WORD_TEXT);
+    setNewWordHtml(wordSourceTextToHtml(DEFAULT_NEW_WORD_TEXT));
+    setNewWordEditorMode('tiptap');
+    setNewWordResetKey((k) => k + 1);
     setNewExcelSheetName('Bang_Mau');
     setNewExcelTsv(DEFAULT_NEW_EXCEL_TSV);
     setCreateOpen(true);
@@ -921,8 +961,13 @@ export function TemplatesView({
           updatedAt: now,
         };
       } else if (createMode === 'word') {
-        const bytes = await buildDocxFromTextTemplate(newName.trim(), newWordText);
-        const detected = extractPlaceholderKeysFromText(newWordText);
+        const useTiptap = newWordEditorMode === 'tiptap' && newWordHtml.trim().length > 0;
+        const finalHtml = useTiptap ? newWordHtml : wordSourceTextToHtml(newWordText);
+        const bytes = useTiptap
+          ? await buildDocxFromHtmlTemplate(newName.trim(), finalHtml)
+          : await buildDocxFromTextTemplate(newName.trim(), newWordText);
+        const finalPlain = useTiptap ? htmlToPlainTemplateText(finalHtml) : newWordText;
+        const detected = extractPlaceholderKeysFromText(finalPlain);
         record = {
           id,
           name: newName.trim(),
@@ -934,7 +979,8 @@ export function TemplatesView({
           fileName: `${sanitizeFileNamePart(newName.trim()) || 'mau-word'}.docx`,
           sizeBytes: bytes.byteLength,
           contentBase64: uint8ArrayToBase64(bytes),
-          sourceText: newWordText,
+          sourceText: finalPlain,
+          sourceHtml: finalHtml,
           variables: mergeVariablesWithDetected(detected),
           isSystem: false,
           usageCount: 0,
@@ -1190,7 +1236,10 @@ export function TemplatesView({
         name: editName,
         category: editCategory,
         description: editDescription,
-        wordSource: editWordSource,
+        wordSource:
+          editWordEditorMode === 'tiptap' && editWordHtml
+            ? htmlToPlainTemplateText(editWordHtml)
+            : editWordSource,
         excelSheetName: editExcelSheetName,
         excelTsv: editExcelTsv,
       },
@@ -1205,6 +1254,8 @@ export function TemplatesView({
     editCategory,
     editDescription,
     editWordSource,
+    editWordHtml,
+    editWordEditorMode,
     editExcelSheetName,
     editExcelTsv,
   ]);
@@ -1243,6 +1294,8 @@ export function TemplatesView({
       setEditCategory(recoverableDraft.editState.category);
       setEditDescription(recoverableDraft.editState.description);
       setEditWordSource(recoverableDraft.editState.wordSource);
+      setEditWordHtml(wordSourceTextToHtml(recoverableDraft.editState.wordSource || ''));
+      setEditWordResetKey((k) => k + 1);
       setEditExcelSheetName(recoverableDraft.editState.excelSheetName);
       setEditExcelTsv(recoverableDraft.editState.excelTsv);
     }
@@ -2210,19 +2263,74 @@ export function TemplatesView({
                     </div>
 
                     {/* In-App Source Editor (for templates created in-app) */}
-                    {selectedTemplate.kind === 'docx' && selectedTemplate.sourceText !== undefined && (
-                      <TextArea
-                        label={
-                          isEn
-                            ? 'Editable Word Template Content (use # Heading, | Table |, {{variable}})'
-                            : 'Nội dung mẫu Word trực tiếp (hỗ trợ # Tiêu đề, | Bảng |, {{ten_bien}})'
-                        }
-                        value={editWordSource}
-                        onChange={(e) => setEditWordSource(e.target.value)}
-                        rows={9}
-                        maxLength={20000}
-                      />
-                    )}
+                    {selectedTemplate.kind === 'docx' &&
+                      (selectedTemplate.sourceHtml !== undefined ||
+                        selectedTemplate.sourceText !== undefined) && (
+                        <div className="space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                              {isEn ? 'Word Template Content' : 'Soạn thảo nội dung mẫu Word'}
+                            </span>
+                            <div className="inline-flex items-center rounded-md border border-slate-200/80 dark:border-white/[0.08] bg-slate-100/70 dark:bg-slate-900/60 p-0.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (editWordEditorMode !== 'tiptap') {
+                                    setEditWordHtml(wordSourceTextToHtml(editWordSource));
+                                    setEditWordResetKey((k) => k + 1);
+                                    setEditWordEditorMode('tiptap');
+                                  }
+                                }}
+                                className={`h-6 px-2.5 rounded text-[11px] font-normal transition-colors ${
+                                  editWordEditorMode === 'tiptap'
+                                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
+                                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                                }`}
+                              >
+                                {isEn ? 'Tiptap Visual' : 'Trình soạn Tiptap'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (editWordEditorMode !== 'text') {
+                                    setEditWordSource(htmlToPlainTemplateText(editWordHtml));
+                                    setEditWordEditorMode('text');
+                                  }
+                                }}
+                                className={`h-6 px-2.5 rounded text-[11px] font-normal transition-colors ${
+                                  editWordEditorMode === 'text'
+                                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
+                                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                                }`}
+                              >
+                                {isEn ? 'Plain Text' : 'Văn bản thuần'}
+                              </button>
+                            </div>
+                          </div>
+
+                          {editWordEditorMode === 'tiptap' ? (
+                            <TemplateWordTiptapEditor
+                              editorKey={`${selectedTemplate.id}-${editWordResetKey}`}
+                              value={editWordHtml}
+                              onChange={setEditWordHtml}
+                              quickTokens={quickWordTokens}
+                              minHeightClass="min-h-[260px] max-h-[440px]"
+                            />
+                          ) : (
+                            <TextArea
+                              label={
+                                isEn
+                                  ? 'Editable Word Template Content (use # Heading, | Table |, {{variable}})'
+                                  : 'Nội dung mẫu Word trực tiếp (hỗ trợ # Tiêu đề, | Bảng |, {{ten_bien}})'
+                              }
+                              value={editWordSource}
+                              onChange={(e) => setEditWordSource(e.target.value)}
+                              rows={9}
+                              maxLength={20000}
+                            />
+                          )}
+                        </div>
+                      )}
 
                     {selectedTemplate.kind === 'xlsx' && selectedTemplate.sourceSheets !== undefined && (
                       <div className="space-y-2.5">
@@ -2342,7 +2450,7 @@ export function TemplatesView({
             ? 'Upload an existing .docx/.xlsx file or create a reusable template directly in the app.'
             : 'Tải lên tệp Word/Excel có sẵn hoặc soạn mẫu mới kèm biến {{ten_bien}} ngay trong ứng dụng.'
         }
-        maxWidthClass="max-w-2xl"
+        maxWidthClass={createMode === 'word' ? 'max-w-3xl' : 'max-w-2xl'}
         footer={
           <div className="flex items-center justify-end gap-2">
             <CompactButton
@@ -2508,32 +2616,85 @@ export function TemplatesView({
           {/* Mode B: Create Word (.docx) directly */}
           {createMode === 'word' && (
             <div className="space-y-2.5">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {isEn ? 'Insert variable:' : 'Chèn nhanh biến:'}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  {isEn ? 'Word Template Editor' : 'Soạn thảo nội dung mẫu Word'}
                 </span>
-                {quickWordTokens.map((tok) => (
+                <div className="inline-flex items-center rounded-md border border-slate-200/80 dark:border-white/[0.08] bg-slate-100/70 dark:bg-slate-900/60 p-0.5">
                   <button
-                    key={tok}
                     type="button"
-                    onClick={() => setNewWordText((prev) => `${prev} ${tok}`)}
-                    className="btn-glass h-6 px-2 font-mono text-[10px]"
+                    onClick={() => {
+                      if (newWordEditorMode !== 'tiptap') {
+                        setNewWordHtml(wordSourceTextToHtml(newWordText));
+                        setNewWordResetKey((k) => k + 1);
+                        setNewWordEditorMode('tiptap');
+                      }
+                    }}
+                    className={`h-6 px-2.5 rounded text-[11px] font-normal transition-colors ${
+                      newWordEditorMode === 'tiptap'
+                        ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                    }`}
                   >
-                    {tok}
+                    {isEn ? 'Tiptap Visual' : 'Trình soạn Tiptap'}
                   </button>
-                ))}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (newWordEditorMode !== 'text') {
+                        setNewWordText(htmlToPlainTemplateText(newWordHtml));
+                        setNewWordEditorMode('text');
+                      }
+                    }}
+                    className={`h-6 px-2.5 rounded text-[11px] font-normal transition-colors ${
+                      newWordEditorMode === 'text'
+                        ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {isEn ? 'Plain Text' : 'Văn bản thuần'}
+                  </button>
+                </div>
               </div>
-              <TextArea
-                label={
-                  isEn
-                    ? 'Word Content (# Title, ## Heading, | Table |, {{variable}})'
-                    : 'Nội dung mẫu Word (# Tiêu đề, ## Mục lớn, | Bảng |, {{ten_bien}})'
-                }
-                value={newWordText}
-                onChange={(e) => setNewWordText(e.target.value)}
-                rows={10}
-                maxLength={20000}
-              />
+
+              {newWordEditorMode === 'tiptap' ? (
+                <TemplateWordTiptapEditor
+                  editorKey={`create-word-${newWordResetKey}`}
+                  value={newWordHtml}
+                  onChange={setNewWordHtml}
+                  quickTokens={quickWordTokens}
+                  minHeightClass="min-h-[250px] max-h-[380px]"
+                />
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {isEn ? 'Insert variable:' : 'Chèn nhanh biến:'}
+                    </span>
+                    {quickWordTokens.map((tok) => (
+                      <button
+                        key={tok}
+                        type="button"
+                        onClick={() => setNewWordText((prev) => `${prev} ${tok}`)}
+                        className="btn-glass h-6 px-2 font-mono text-[10px]"
+                      >
+                        {tok}
+                      </button>
+                    ))}
+                  </div>
+                  <TextArea
+                    label={
+                      isEn
+                        ? 'Word Content (# Title, ## Heading, | Table |, {{variable}})'
+                        : 'Nội dung mẫu Word (# Tiêu đề, ## Mục lớn, | Bảng |, {{ten_bien}})'
+                    }
+                    value={newWordText}
+                    onChange={(e) => setNewWordText(e.target.value)}
+                    rows={10}
+                    maxLength={20000}
+                  />
+                </>
+              )}
             </div>
           )}
 

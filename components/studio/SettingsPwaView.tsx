@@ -17,6 +17,9 @@ import {
   Wifi,
   WifiOff,
   Database,
+  History,
+  BellOff,
+  Sparkles,
 } from 'lucide-react';
 import { PWAInstallButton } from '@/components/pwa/PWAInstallButton';
 import {
@@ -27,11 +30,17 @@ import {
 import {
   clearAllBrowserCaches,
   clearIndexedDbOnly,
+  clearReadNotifications,
   getCacheStorageStats,
+  getDetailedStorageBreakdown,
   getIndexedDbStoreCounts,
   getMemoryCacheMetrics,
   getStorageQuotaEstimate,
+  pruneOldJobs,
+  purgeTrashedLibraryFiles,
+  trimDocVersionHistories,
   wipeAllLocalData,
+  type DetailedStorageBreakdown,
   type IndexedDbStoreCounts,
   type NotificationSettings,
 } from '@/lib/cache/offline-db';
@@ -121,14 +130,23 @@ export function SettingsPwaView({
   const [offlineReadiness, setOfflineReadiness] = useState<OfflineReadinessStatus | null>(null);
   const [warmingOffline, setWarmingOffline] = useState(false);
   const [warmProgress, setWarmProgress] = useState<OfflineWarmProgress | null>(null);
+  const [storageBreakdown, setStorageBreakdown] = useState<DetailedStorageBreakdown | null>(null);
+  const [cleaningAction, setCleaningAction] = useState<string | null>(null);
+
+  const formatBytes = (bytes: number): string => {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  };
 
   const refreshDiagnostics = async () => {
-    const [est, notif, counts, cacheStats, readiness] = await Promise.all([
+    const [est, notif, counts, cacheStats, readiness, breakdown] = await Promise.all([
       getStorageQuotaEstimate(),
       getNotificationSettings(),
       getIndexedDbStoreCounts(),
       getCacheStorageStats(),
       getOfflineReadiness(),
+      getDetailedStorageBreakdown(),
     ]);
     setMemStats(getMemoryCacheMetrics());
     setQuota(est);
@@ -139,6 +157,7 @@ export function SettingsPwaView({
     setNotifSettings(notif);
     setOfflineReadiness(readiness);
     setSwActive(readiness.swActive);
+    setStorageBreakdown(breakdown);
   };
 
   const handleWarmOfflineCache = async () => {
@@ -203,6 +222,48 @@ export function SettingsPwaView({
     setClearIdbModalOpen(false);
     setStatusBanner(t.quickSettings.indexedDbClearedMsg);
     await refreshDiagnostics();
+  };
+
+  const runSmartCleanup = async (
+    actionKey: 'trash' | 'jobs' | 'notifs' | 'versions'
+  ) => {
+    if (cleaningAction) return;
+    setCleaningAction(actionKey);
+    try {
+      if (actionKey === 'trash') {
+        const res = await purgeTrashedLibraryFiles();
+        setStatusBanner(
+          isEn
+            ? `Permanently purged ${res.removedCount} trashed file(s) (${formatBytes(res.freedBytes)} freed).`
+            : `Đã dọn vĩnh viễn ${res.removedCount} tệp trong thùng rác (giải phóng ${formatBytes(res.freedBytes)}).`
+        );
+      } else if (actionKey === 'jobs') {
+        const res = await pruneOldJobs(20);
+        setStatusBanner(
+          isEn
+            ? `Pruned ${res.removedCount} old job log(s), keeping the latest 20.`
+            : `Đã gọn ${res.removedCount} nhật ký tác vụ cũ, giữ lại 20 tác vụ gần nhất.`
+        );
+      } else if (actionKey === 'notifs') {
+        const res = await clearReadNotifications();
+        setStatusBanner(
+          isEn
+            ? `Cleared ${res.removedCount} read notification(s).`
+            : `Đã xóa ${res.removedCount} thông báo đã đọc.`
+        );
+      } else if (actionKey === 'versions') {
+        const res = await trimDocVersionHistories(5);
+        setStatusBanner(
+          isEn
+            ? `Trimmed ${res.trimmedVersions} old version snapshot(s) (${formatBytes(res.freedBytes)} freed), keeping latest 5 per doc.`
+            : `Đã xén gọn ${res.trimmedVersions} bản lịch sử cũ (giải phóng ${formatBytes(res.freedBytes)}), giữ 5 mốc mới nhất mỗi văn bản.`
+        );
+      }
+      await onDataChanged();
+      await refreshDiagnostics();
+    } finally {
+      setCleaningAction(null);
+    }
   };
 
   const usedMb = (quota.usedBytes / (1024 * 1024)).toFixed(2);
@@ -595,6 +656,222 @@ export function SettingsPwaView({
                 .replace('{jobs}', String(idbCounts.jobs))
                 .replace('{notifs}', String(idbCounts.notifications))}
             </div>
+
+            {/* Detailed Local Storage Quota Breakdown & 1-Click Safe Cleanup */}
+            {storageBreakdown && (
+              <div className="rounded-lg border border-slate-200/80 dark:border-white/[0.08] bg-white/50 dark:bg-slate-950/40 p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Sparkles className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                    <h3 className="text-xs font-medium text-slate-900 dark:text-slate-100">
+                      {isEn
+                        ? 'Local Storage Breakdown & Safe Cleanup'
+                        : 'Phân bổ dung lượng cục bộ & Dọn dẹp an toàn'}
+                    </h3>
+                  </div>
+                  <span className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400">
+                    IndexedDB: {formatBytes(storageBreakdown.totalIndexedDbBytes)}
+                  </span>
+                </div>
+
+                {/* Stacked Proportional Bar */}
+                {storageBreakdown.totalIndexedDbBytes > 0 && (
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200/80 dark:bg-slate-800 flex">
+                    {(
+                      [
+                        {
+                          key: 'docs',
+                          bytes: storageBreakdown.docs.bytes,
+                          color: 'bg-blue-500',
+                        },
+                        {
+                          key: 'activeFiles',
+                          bytes: storageBreakdown.activeFiles.bytes,
+                          color: 'bg-indigo-500',
+                        },
+                        {
+                          key: 'trashedFiles',
+                          bytes: storageBreakdown.trashedFiles.bytes,
+                          color: 'bg-amber-500',
+                        },
+                        {
+                          key: 'templates',
+                          bytes: storageBreakdown.templatesAndConfig.bytes,
+                          color: 'bg-emerald-500',
+                        },
+                        {
+                          key: 'logs',
+                          bytes:
+                            storageBreakdown.jobs.bytes + storageBreakdown.notifications.bytes,
+                          color: 'bg-slate-400 dark:bg-slate-500',
+                        },
+                      ] as const
+                    ).map((seg) => {
+                      const pct =
+                        storageBreakdown.totalIndexedDbBytes > 0
+                          ? (seg.bytes / storageBreakdown.totalIndexedDbBytes) * 100
+                          : 0;
+                      if (pct <= 0) return null;
+                      return (
+                        <div
+                          key={seg.key}
+                          className={`h-full ${seg.color}`}
+                          style={{ width: `${Math.max(pct, 1.5)}%` }}
+                        />
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Category Metrics Grid */}
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 text-[11px]">
+                  <div className="rounded-md border border-slate-200/70 dark:border-white/[0.06] bg-white/70 dark:bg-slate-900/50 p-2">
+                    <div className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
+                      <span className="h-2 w-2 rounded-full bg-blue-500 shrink-0" />
+                      <span className="truncate">{isEn ? 'Documents' : 'Văn bản & Lịch sử'}</span>
+                    </div>
+                    <p className="mt-1 font-mono-tabular font-medium text-slate-900 dark:text-slate-100">
+                      {formatBytes(storageBreakdown.docs.bytes)}
+                    </p>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                      {storageBreakdown.docs.count} {isEn ? 'docs' : 'văn bản'} ·{' '}
+                      {storageBreakdown.docs.totalVersions} {isEn ? 'snapshots' : 'mốc'}
+                    </p>
+                  </div>
+
+                  <div className="rounded-md border border-slate-200/70 dark:border-white/[0.06] bg-white/70 dark:bg-slate-900/50 p-2">
+                    <div className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
+                      <span className="h-2 w-2 rounded-full bg-indigo-500 shrink-0" />
+                      <span className="truncate">{isEn ? 'Library Files' : 'Tệp Thư viện'}</span>
+                    </div>
+                    <p className="mt-1 font-mono-tabular font-medium text-slate-900 dark:text-slate-100">
+                      {formatBytes(storageBreakdown.activeFiles.bytes)}
+                    </p>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                      {storageBreakdown.activeFiles.count} {isEn ? 'active files' : 'tệp đang dùng'}
+                    </p>
+                  </div>
+
+                  <div className="rounded-md border border-slate-200/70 dark:border-white/[0.06] bg-white/70 dark:bg-slate-900/50 p-2">
+                    <div className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
+                      <span className="h-2 w-2 rounded-full bg-amber-500 shrink-0" />
+                      <span className="truncate">{isEn ? 'File Trash' : 'Thùng rác tệp'}</span>
+                    </div>
+                    <p className="mt-1 font-mono-tabular font-medium text-slate-900 dark:text-slate-100">
+                      {formatBytes(storageBreakdown.trashedFiles.bytes)}
+                    </p>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                      {storageBreakdown.trashedFiles.count} {isEn ? 'deleted files' : 'tệp chờ xóa'}
+                    </p>
+                  </div>
+
+                  <div className="rounded-md border border-slate-200/70 dark:border-white/[0.06] bg-white/70 dark:bg-slate-900/50 p-2">
+                    <div className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
+                      <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0" />
+                      <span className="truncate">{isEn ? 'Templates & Config' : 'Mẫu & Cấu hình'}</span>
+                    </div>
+                    <p className="mt-1 font-mono-tabular font-medium text-slate-900 dark:text-slate-100">
+                      {formatBytes(storageBreakdown.templatesAndConfig.bytes)}
+                    </p>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                      {storageBreakdown.templatesAndConfig.kvCount} KV ·{' '}
+                      {storageBreakdown.templatesAndConfig.profileCount}{' '}
+                      {isEn ? 'profiles' : 'quy chuẩn'}
+                    </p>
+                  </div>
+
+                  <div className="rounded-md border border-slate-200/70 dark:border-white/[0.06] bg-white/70 dark:bg-slate-900/50 p-2">
+                    <div className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
+                      <span className="h-2 w-2 rounded-full bg-slate-400 shrink-0" />
+                      <span className="truncate">{isEn ? 'Activity Jobs' : 'Nhật ký tác vụ'}</span>
+                    </div>
+                    <p className="mt-1 font-mono-tabular font-medium text-slate-900 dark:text-slate-100">
+                      {formatBytes(storageBreakdown.jobs.bytes)}
+                    </p>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                      {storageBreakdown.jobs.count} {isEn ? 'total' : 'tổng'} ({storageBreakdown.jobs.oldCount}{' '}
+                      {isEn ? 'old' : 'cũ'})
+                    </p>
+                  </div>
+
+                  <div className="rounded-md border border-slate-200/70 dark:border-white/[0.06] bg-white/70 dark:bg-slate-900/50 p-2">
+                    <div className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
+                      <span className="h-2 w-2 rounded-full bg-slate-400 shrink-0" />
+                      <span className="truncate">{isEn ? 'Notifications' : 'Thông báo'}</span>
+                    </div>
+                    <p className="mt-1 font-mono-tabular font-medium text-slate-900 dark:text-slate-100">
+                      {formatBytes(storageBreakdown.notifications.bytes)}
+                    </p>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                      {storageBreakdown.notifications.readCount} {isEn ? 'read' : 'đã đọc'} /{' '}
+                      {storageBreakdown.notifications.count}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Safe 1-Click Cleanup Buttons */}
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={
+                      cleaningAction !== null || storageBreakdown.trashedFiles.count === 0
+                    }
+                    onClick={() => runSmartCleanup('trash')}
+                    className="btn-glass h-7 px-2.5 text-[11px] disabled:opacity-45"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    <span>
+                      {isEn
+                        ? `Empty Trash (${storageBreakdown.trashedFiles.count})`
+                        : `Dọn thùng rác (${storageBreakdown.trashedFiles.count})`}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={cleaningAction !== null || storageBreakdown.jobs.oldCount === 0}
+                    onClick={() => runSmartCleanup('jobs')}
+                    className="btn-glass h-7 px-2.5 text-[11px] disabled:opacity-45"
+                  >
+                    <History className="h-3 w-3" />
+                    <span>
+                      {isEn
+                        ? `Prune Old Jobs (-${storageBreakdown.jobs.oldCount})`
+                        : `Gọn nhật ký cũ (-${storageBreakdown.jobs.oldCount})`}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={
+                      cleaningAction !== null || storageBreakdown.notifications.readCount === 0
+                    }
+                    onClick={() => runSmartCleanup('notifs')}
+                    className="btn-glass h-7 px-2.5 text-[11px] disabled:opacity-45"
+                  >
+                    <BellOff className="h-3 w-3" />
+                    <span>
+                      {isEn
+                        ? `Clear Read Notifs (${storageBreakdown.notifications.readCount})`
+                        : `Xóa TB đã đọc (${storageBreakdown.notifications.readCount})`}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={
+                      cleaningAction !== null || storageBreakdown.docs.trimmableVersions === 0
+                    }
+                    onClick={() => runSmartCleanup('versions')}
+                    className="btn-glass h-7 px-2.5 text-[11px] disabled:opacity-45"
+                  >
+                    <Archive className="h-3 w-3" />
+                    <span>
+                      {isEn
+                        ? `Trim Old Versions (-${storageBreakdown.docs.trimmableVersions})`
+                        : `Xén bản lịch sử cũ (-${storageBreakdown.docs.trimmableVersions})`}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center gap-2.5 border-t border-slate-200/80 dark:border-slate-800/80 pt-4">
               <button

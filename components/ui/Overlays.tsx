@@ -22,6 +22,7 @@ import {
 } from '@/components/ui/dialog';
 import {
   RadixPopover,
+  RadixPopoverAnchor,
   RadixPopoverContent,
   RadixPopoverTrigger,
 } from '@/components/ui/popover';
@@ -169,10 +170,15 @@ export function Modal({
 
 interface PopoverProps {
   trigger: React.ReactNode;
-  children: (close: () => void) => React.ReactNode;
+  children: React.ReactNode | ((close: () => void) => React.ReactNode);
+  side?: 'top' | 'right' | 'bottom' | 'left';
   align?: 'start' | 'center' | 'end' | 'left' | 'right';
+  sideOffset?: number;
   widthClass?: string;
   className?: string;
+  contentClassName?: string;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }
 
 /**
@@ -181,18 +187,96 @@ interface PopoverProps {
 export function Popover({
   trigger,
   children,
+  side = 'bottom',
   align = 'end',
+  sideOffset = 6,
   widthClass = 'w-72',
   className = '',
+  contentClassName = '',
+  open: controlledOpen,
+  onOpenChange,
 }: PopoverProps) {
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const isControlled = controlledOpen !== undefined;
+  const open = isControlled ? controlledOpen : internalOpen;
+  const setOpen = (next: boolean) => {
+    if (!isControlled) setInternalOpen(next);
+    onOpenChange?.(next);
+  };
   const resolvedAlign = align === 'left' ? 'start' : align === 'right' ? 'end' : align;
 
   return (
     <RadixPopover open={open} onOpenChange={setOpen}>
       <RadixPopoverTrigger asChild>{trigger}</RadixPopoverTrigger>
-      <RadixPopoverContent align={resolvedAlign} className={`${widthClass} ${className}`}>
-        {children(() => setOpen(false))}
+      <RadixPopoverContent
+        side={side}
+        align={resolvedAlign}
+        sideOffset={sideOffset}
+        className={`${widthClass} ${className} ${contentClassName}`.trim()}
+      >
+        {typeof children === 'function' ? children(() => setOpen(false)) : children}
+      </RadixPopoverContent>
+    </RadixPopover>
+  );
+}
+
+interface HoverPopoverProps {
+  enabled?: boolean;
+  label: string;
+  description?: string;
+  side?: 'right' | 'top' | 'bottom' | 'left';
+  fullWidth?: boolean;
+  children: React.ReactNode;
+}
+
+/**
+ * Non-blocking Radix Portal hover popover for compact icon-only rails.
+ */
+export function HoverPopover({
+  enabled = true,
+  label,
+  description,
+  side = 'right',
+  fullWidth = false,
+  children,
+}: HoverPopoverProps) {
+  const [open, setOpen] = useState(false);
+
+  if (!enabled) {
+    return <>{children}</>;
+  }
+
+  return (
+    <RadixPopover open={open} onOpenChange={setOpen} modal={false}>
+      <RadixPopoverAnchor asChild>
+        <div
+          className={fullWidth ? 'w-full' : 'inline-flex'}
+          onMouseEnter={() => setOpen(true)}
+          onMouseLeave={() => setOpen(false)}
+          onFocusCapture={() => setOpen(true)}
+          onBlurCapture={() => setOpen(false)}
+          onPointerDown={() => setOpen(false)}
+          onClick={() => setOpen(false)}
+        >
+          {children}
+        </div>
+      </RadixPopoverAnchor>
+      <RadixPopoverContent
+        side={side}
+        align="center"
+        sideOffset={10}
+        onOpenAutoFocus={(e) => e.preventDefault()}
+        onCloseAutoFocus={(e) => e.preventDefault()}
+        className="pointer-events-none w-auto max-w-[220px] rounded-md px-2.5 py-1.5 shadow-lg"
+      >
+        <p className="text-xs font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap truncate">
+          {label}
+        </p>
+        {description && (
+          <p className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400 whitespace-nowrap truncate">
+            {description}
+          </p>
+        )}
       </RadixPopoverContent>
     </RadixPopover>
   );
@@ -210,26 +294,29 @@ export interface DropdownActionItem {
 interface DropdownActionsProps {
   items: DropdownActionItem[];
   label?: string;
+  trigger?: React.ReactNode;
 }
 
 /**
  * Radix DropdownMenu action trigger so menus always render above Bento cards.
  */
-export function DropdownActions({ items, label }: DropdownActionsProps) {
+export function DropdownActions({ items, label, trigger }: DropdownActionsProps) {
   const { t } = useI18n();
   const resolvedLabel = label || t.common.actions;
 
   return (
     <RadixDropdownMenu>
       <RadixDropdownMenuTrigger asChild>
-        <button
-          type="button"
-          onClick={(e) => e.stopPropagation()}
-          aria-label={resolvedLabel}
-          className="flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-slate-500 hover:border-slate-200 dark:hover:border-white/[0.08] hover:bg-slate-100/80 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
-        >
-          <MoreHorizontal className="h-3.5 w-3.5" />
-        </button>
+        {trigger || (
+          <button
+            type="button"
+            onClick={(e) => e.stopPropagation()}
+            aria-label={resolvedLabel}
+            className="flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-slate-500 hover:border-slate-200 dark:hover:border-white/[0.08] hover:bg-slate-100/80 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
+          >
+            <MoreHorizontal className="h-3.5 w-3.5" />
+          </button>
+        )}
       </RadixDropdownMenuTrigger>
       <RadixDropdownMenuContent align="end">
         {items.map((item) => {

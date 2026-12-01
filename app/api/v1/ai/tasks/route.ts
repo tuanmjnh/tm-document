@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { Type } from '@google/genai';
 import { z } from 'zod';
 import {
+  assertSafeRemoteAiEndpoint,
+  buildRemoteEndpointHeaders,
+} from '@tuanmjnh/tm-ai-client';
+import {
   DEFAULT_GEMINI_MODEL,
   generateContentWithRetry,
   hasGeminiApiKey,
@@ -71,27 +75,10 @@ const TaskRequestSchema = z.object({
 
 function isSafePublicHttpsUrl(rawUrl: string): boolean {
   try {
-    const parsed = new URL(rawUrl);
-    if (parsed.protocol !== 'https:') return false;
+    const parsed = assertSafeRemoteAiEndpoint(rawUrl, { trustClass: 'public' });
     const host = parsed.hostname.toLowerCase();
-    if (
-      host === 'localhost' ||
-      host === '127.0.0.1' ||
-      host === '::1' ||
-      host === '[::1]' ||
-      host === '0.0.0.0' ||
-      host.endsWith('.local') ||
-      host.endsWith('.internal')
-    ) {
+    if (parsed.protocol !== 'https:' || !host.includes('.') || host.endsWith('.internal')) {
       return false;
-    }
-    const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-    if (ipv4) {
-      const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
-      if (a === 10 || a === 127 || a === 0) return false;
-      if (a === 169 && b === 254) return false;
-      if (a === 172 && b >= 16 && b <= 31) return false;
-      if (a === 192 && b === 168) return false;
     }
     return true;
   } catch {
@@ -334,10 +321,7 @@ export async function POST(req: NextRequest) {
 
       const resp = await fetch(`${baseUrl}/chat/completions`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-        },
+        headers: buildRemoteEndpointHeaders({ apiKey }),
         body: JSON.stringify({
           model,
           temperature: 0.2,

@@ -50,8 +50,8 @@ pnpm run build       # Build production
 pnpm start           # Chạy production server
 ```
 
-### 2. Chạy trên Google AI Studio (`npm`)
-Dự án đã cấu hình sẵn `.npmrc` (`legacy-peer-deps=true`), `allowedDevOrigins` và `Content-Security-Policy` (`frame-ancestors`) trong `next.config.ts` để chạy trực tiếp bằng `npm install` và `npm run dev` trên [Google AI Studio](https://aistudio.google.com/).
+### 2. Chạy trên Google AI Studio (`bun` hoặc `npm`)
+Dự án cấu hình sẵn `.npmrc` (`legacy-peer-deps=true`), `bunfig.toml`, `allowedDevOrigins` và `Content-Security-Policy` (`frame-ancestors`) trong `next.config.ts` (không khóa `packageManager` và bỏ qua mọi lockfile trong `.gitignore`) để chạy trực tiếp bằng `bun` hoặc `npm` trên [Google AI Studio](https://aistudio.google.com/) và bằng `pnpm` trên máy local mà không xung đột.
 
 ---
 
@@ -59,9 +59,9 @@ Dự án đã cấu hình sẵn `.npmrc` (`legacy-peer-deps=true`), `allowedDevO
 
 | Nền tảng | File cấu hình | Ghi chú |
 | :--- | :--- | :--- |
-| **Vercel** | `vercel.json` | Framework `nextjs`, tự động nhận diện App Router |
-| **Netlify** | `netlify.toml` | `npm run build`, Node 20, plugin `@netlify/plugin-nextjs` |
-| **Cloudflare Workers** | `open-next.config.ts`, `wrangler.jsonc` | Build bằng `@opennextjs/cloudflare` (`pnpm run cf-build` trên Linux/WSL/CI) |
+| **Vercel** | `vercel.json` | Framework `nextjs`, `outputFileTracingIncludes` đầy đủ cho PDF/TinyMCE/Icons/Docs |
+| **Netlify** | `netlify.toml` | `npm run build`, Node 22, `NPM_FLAGS="--legacy-peer-deps"`, plugin `@netlify/plugin-nextjs` |
+| **Cloudflare Workers** | `open-next.config.ts`, `wrangler.jsonc` | Chạy `pnpm run cf-build` hoặc `npm run cf-build` (tự gọi `@opennextjs/cloudflare` & `wrangler` theo nhu cầu, không làm nặng cài đặt local/AI Studio) |
 
 ---
 

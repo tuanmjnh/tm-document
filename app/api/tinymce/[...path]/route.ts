@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import tinymcePkg from 'tinymce/package.json';
 
 export const runtime = 'nodejs';
 
 const TINYMCE_ROOT = path.resolve(process.cwd(), 'node_modules', 'tinymce');
+const TINYMCE_VERSION = typeof tinymcePkg?.version === 'string' ? tinymcePkg.version : '8.0.0';
 
 const MIME_BY_EXT: Record<string, string> = {
   '.js': 'application/javascript; charset=utf-8',
@@ -20,6 +22,8 @@ export async function GET(
   _req: NextRequest,
   context: { params: Promise<{ path: string[] }> }
 ) {
+  let safeSegments: string[] = [];
+  let contentType = '';
   try {
     const { path: segments } = await context.params;
     if (!Array.isArray(segments) || segments.length === 0 || segments.length > 8) {
@@ -39,6 +43,7 @@ export async function GET(
         return NextResponse.json({ error: 'Forbidden path segment' }, { status: 400 });
       }
     }
+    safeSegments = segments;
 
     const candidate = path.resolve(TINYMCE_ROOT, ...segments);
     if (!candidate.startsWith(TINYMCE_ROOT + path.sep)) {
@@ -46,7 +51,7 @@ export async function GET(
     }
 
     const ext = path.extname(candidate).toLowerCase();
-    const contentType = MIME_BY_EXT[ext];
+    contentType = MIME_BY_EXT[ext] || '';
     if (!contentType) {
       return NextResponse.json({ error: 'Unsupported asset type' }, { status: 403 });
     }
@@ -72,6 +77,17 @@ export async function GET(
       },
     });
   } catch {
+    // Edge/Workers fallback when local node_modules/tinymce is not mounted on disk
+    if (safeSegments.length > 0 && contentType) {
+      const encodedPath = safeSegments.map((s) => encodeURIComponent(s)).join('/');
+      const cdnUrl = `https://cdn.jsdelivr.net/npm/tinymce@${TINYMCE_VERSION}/${encodedPath}`;
+      return NextResponse.redirect(cdnUrl, {
+        status: 302,
+        headers: {
+          'Cache-Control': 'public, max-age=86400',
+        },
+      });
+    }
     return NextResponse.json({ error: 'TinyMCE asset not found' }, { status: 404 });
   }
 }

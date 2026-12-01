@@ -17,6 +17,8 @@ import {
   Settings2,
   Wrench,
   Table2,
+  Pin,
+  Tag,
 } from 'lucide-react';
 import { OPERATIONS, type OperationDef } from '@/shared/engine/registry';
 import type { JobRecord, StoredDoc } from '@/lib/cache/offline-db';
@@ -42,6 +44,7 @@ interface DashboardViewProps {
   onSelectModel: (providerId: string, model: string) => void;
   onTestAiProvider: (provider: UserAiProvider) => Promise<void>;
   onNavigate: (view: string, opts?: { docId?: string; subTab?: string }) => void;
+  onTogglePinDoc?: (docId: string) => Promise<void>;
 }
 
 export function DashboardView({
@@ -57,10 +60,39 @@ export function DashboardView({
   onSelectModel,
   onTestAiProvider,
   onNavigate,
+  onTogglePinDoc,
 }: DashboardViewProps) {
   const { t, locale, dateLocale } = useI18n();
   const [groupFilter, setGroupFilter] = useState<'all' | OperationDef['group']>('all');
   const [query, setQuery] = useState('');
+  const [docFilter, setDocFilter] = useState<string>('all');
+
+  const docFilterMeta = useMemo(() => {
+    const pinnedCount = docs.filter((d) => d.pinned).length;
+    const tagCounts = new Map<string, number>();
+    for (const d of docs) {
+      for (const tg of d.tags || []) {
+        tagCounts.set(tg, (tagCounts.get(tg) || 0) + 1);
+      }
+    }
+    const topTags = Array.from(tagCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6)
+      .map(([name]) => name);
+    return { pinnedCount, topTags };
+  }, [docs]);
+
+  const filteredRecentDocs = useMemo(() => {
+    if (docFilter === 'all') return docs;
+    if (docFilter === 'pinned') return docs.filter((d) => d.pinned);
+    if (docFilter.startsWith('tag:')) {
+      const targetTag = docFilter.slice(4).toLowerCase();
+      return docs.filter((d) =>
+        (d.tags || []).some((tg) => tg.toLowerCase() === targetTag)
+      );
+    }
+    return docs;
+  }, [docs, docFilter]);
 
   const groupLabels: Record<'all' | OperationDef['group'], string> = {
     all: t.dashboard.groupAll,
@@ -519,32 +551,148 @@ export function DashboardView({
             </button>
           }
         >
+          {(docFilterMeta.pinnedCount > 0 || docFilterMeta.topTags.length > 0) && (
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-200/60 dark:border-white/[0.06] px-4 py-2">
+              <button
+                type="button"
+                onClick={() => setDocFilter('all')}
+                className={`rounded-md px-2 py-0.5 text-[11px] font-normal transition-colors ${
+                  docFilter === 'all'
+                    ? 'bg-blue-600/12 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300'
+                    : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70'
+                }`}
+              >
+                {locale === 'en' ? 'All' : 'Tất cả'} ({docs.length})
+              </button>
+              {docFilterMeta.pinnedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setDocFilter(docFilter === 'pinned' ? 'all' : 'pinned')}
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-normal transition-colors ${
+                    docFilter === 'pinned'
+                      ? 'bg-blue-600/12 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300'
+                      : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70'
+                  }`}
+                >
+                  <Pin className="h-2.5 w-2.5" />
+                  <span>
+                    {locale === 'en' ? 'Pinned' : 'Đã ghim'} ({docFilterMeta.pinnedCount})
+                  </span>
+                </button>
+              )}
+              {docFilterMeta.topTags.map((tg) => {
+                const key = `tag:${tg}`;
+                return (
+                  <button
+                    key={tg}
+                    type="button"
+                    onClick={() => setDocFilter(docFilter === key ? 'all' : key)}
+                    className={`inline-flex items-center gap-0.5 rounded-md px-2 py-0.5 text-[11px] font-normal transition-colors ${
+                      docFilter === key
+                        ? 'bg-blue-600/12 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300'
+                        : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70'
+                    }`}
+                  >
+                    <Tag className="h-2.5 w-2.5" />
+                    <span>{tg}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           <div className="divide-y divide-slate-200/60 dark:divide-white/[0.06]">
-            {docs.length === 0 ? (
+            {filteredRecentDocs.length === 0 ? (
               <div className="px-4 py-6 text-center text-xs text-slate-500">
-                {t.dashboard.noDocs}
+                {docs.length === 0
+                  ? t.dashboard.noDocs
+                  : locale === 'en'
+                  ? 'No documents match this filter.'
+                  : 'Không có văn bản nào khớp bộ lọc này.'}
               </div>
             ) : (
-              docs.slice(0, 4).map((d) => (
-                <button
+              filteredRecentDocs.slice(0, 6).map((d) => (
+                <div
                   key={d.id}
-                  type="button"
-                  onClick={() => onNavigate('editor', { docId: d.id })}
-                  className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left hover:bg-slate-100/60 dark:hover:bg-slate-800/50 transition-colors"
+                  className="group flex w-full items-center justify-between gap-2 px-4 py-2.5 hover:bg-slate-100/60 dark:hover:bg-slate-800/50 transition-colors"
                 >
-                  <div className="min-w-0">
-                    <p className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
-                      {d.title}
-                    </p>
-                    <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                      {d.profileId} · {t.dashboard.version} {d.version} ·{' '}
-                      <span className="font-mono-tabular">
-                        {new Date(d.updatedAt).toLocaleDateString(dateLocale)}
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('editor', { docId: d.id })}
+                    className="min-w-0 flex-1 text-left"
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      {d.pinned && (
+                        <Pin
+                          className="h-3 w-3 text-blue-600 dark:text-blue-400 shrink-0"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <p className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                        {d.title}
+                      </p>
+                    </div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      <span>
+                        {d.profileId} · {t.dashboard.version} {d.version} ·{' '}
+                        <span className="font-mono-tabular">
+                          {new Date(d.updatedAt).toLocaleDateString(dateLocale)}
+                        </span>
                       </span>
-                    </p>
+                      {(d.tags || []).slice(0, 3).map((tg) => (
+                        <span
+                          key={tg}
+                          className="rounded bg-slate-200/70 dark:bg-slate-800 px-1.5 py-0.25 text-[10px] text-slate-600 dark:text-slate-300"
+                        >
+                          #{tg}
+                        </span>
+                      ))}
+                    </div>
+                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {onTogglePinDoc && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onTogglePinDoc(d.id).catch(() => undefined);
+                        }}
+                        aria-label={
+                          d.pinned
+                            ? locale === 'en'
+                              ? 'Unpin document'
+                              : 'Bỏ ghim văn bản'
+                            : locale === 'en'
+                            ? 'Pin document'
+                            : 'Ghim văn bản'
+                        }
+                        title={
+                          d.pinned
+                            ? locale === 'en'
+                              ? 'Unpin'
+                              : 'Bỏ ghim'
+                            : locale === 'en'
+                            ? 'Pin to top'
+                            : 'Ghim lên đầu'
+                        }
+                        className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
+                          d.pinned
+                            ? 'text-blue-600 dark:text-blue-400 hover:bg-blue-500/10'
+                            : 'text-slate-400 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 hover:bg-slate-200/70 dark:hover:bg-slate-700/70 hover:text-slate-700 dark:hover:text-slate-200'
+                        }`}
+                      >
+                        <Pin className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('editor', { docId: d.id })}
+                      aria-label={d.title}
+                      className="flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+                    >
+                      <BookOpen className="h-3.5 w-3.5" />
+                    </button>
                   </div>
-                  <BookOpen className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-                </button>
+                </div>
               ))
             )}
           </div>

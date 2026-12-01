@@ -259,11 +259,11 @@ export function QuickSettingsSlideover({
                 );
               })}
             </div>
-            <div className="flex items-center justify-between gap-2 pt-1">
-              <span className="text-xs text-slate-500 dark:text-slate-400">
+            <div className="space-y-1.5 pt-1">
+              <span className="block text-xs text-slate-500 dark:text-slate-400">
                 {t.quickSettings.sidebarDisplay}
               </span>
-              <div className="flex items-center gap-0.5 rounded-lg bg-slate-100 dark:bg-slate-800/80 p-0.5 text-[11px]">
+              <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 dark:bg-slate-800/80 p-1">
                 {(
                   [
                     { id: 'expanded', label: t.quickSettings.sidebarExpanded, icon: LayoutPanelLeft },
@@ -275,14 +275,14 @@ export function QuickSettingsSlideover({
                     key={m.id}
                     type="button"
                     onClick={() => onChangeSidebarMode(m.id)}
-                    className={`flex items-center gap-1 rounded-md px-2 py-1 font-normal transition-colors ${
+                    className={`flex items-center justify-center gap-1 rounded-md h-7 px-1.5 text-xs font-normal transition-colors ${
                       sidebarMode === m.id
                         ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                        : 'text-slate-500 dark:text-slate-400'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                     }`}
                   >
-                    <m.icon className="h-3 w-3" />
-                    <span>{m.label}</span>
+                    <m.icon className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{m.label}</span>
                   </button>
                 ))}
               </div>
