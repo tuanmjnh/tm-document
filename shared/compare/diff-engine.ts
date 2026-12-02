@@ -13,6 +13,9 @@ import {
   WidthType,
 } from 'docx';
 import type { Block, DocModel, Inline } from '@/shared/docmodel/schema';
+import { listXlsxSheetNames, parseFileToDocModel } from '@/shared/engine/parsers';
+
+export { listXlsxSheetNames };
 
 export interface DiffOptions {
   ignoreCase: boolean;
@@ -481,8 +484,81 @@ async function extractPdfPlainText(file: File): Promise<string> {
   return pageBlocks.join('\n\n').trim();
 }
 
+async function extractPptxPlainText(buffer: ArrayBuffer): Promise<string> {
+  const zip = await JSZip.loadAsync(buffer);
+  const slidePaths = Object.keys(zip.files)
+    .filter((k) => /^ppt\/slides\/slide\d+\.xml$/.test(k))
+    .sort((a, b) => {
+      const na = Number(a.match(/slide(\d+)\.xml$/)?.[1] || 0);
+      const nb = Number(b.match(/slide(\d+)\.xml$/)?.[1] || 0);
+      return na - nb;
+    });
+  const slides: string[] = [];
+  for (let i = 0; i < slidePaths.length; i++) {
+    const xml = await zip.file(slidePaths[i])?.async('string');
+    if (!xml) continue;
+    const paras = xml.split(/<\/a:p>/i);
+    const lines: string[] = [];
+    for (const p of paras) {
+      const texts = [...p.matchAll(/<a:t[^>]*>([\s\S]*?)<\/a:t>/gi)].map((m) =>
+        m[1]
+          .replace(/&amp;/g, '&')
+          .replace(/&lt;/g, '<')
+          .replace(/&gt;/g, '>')
+          .replace(/&quot;/g, '"')
+          .replace(/&apos;/g, "'")
+      );
+      const line = texts.join('').trim();
+      if (line) lines.push(line);
+    }
+    if (lines.length > 0) {
+      slides.push(`=== Slide ${i + 1} ===\n${lines.join('\n')}`);
+    }
+  }
+  return slides.join('\n\n').trim();
+}
+
+async function extractOpenDocumentPlainText(buffer: ArrayBuffer): Promise<string> {
+  const zip = await JSZip.loadAsync(buffer);
+  const contentXml = await zip.file('content.xml')?.async('string');
+  if (!contentXml) return '';
+  return contentXml
+    .replace(/<\/(text:p|text:h|table:table-row)>/gi, '\n')
+    .replace(/<\/table:table-cell>/gi, ' | ')
+    .replace(/<text:tab\s*\/>/gi, '\t')
+    .replace(/<text:line-break\s*\/>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function extractRtfPlainText(raw: string): string {
+  return raw
+    .replace(/\{\\\*\\[^{}]*\}/g, '')
+    .replace(/\\par[d]?\b/g, '\n')
+    .replace(/\\line\b/g, '\n')
+    .replace(/\\tab\b/g, '\t')
+    .replace(/\\u(-?\d+)\??/g, (_, code) => {
+      const n = Number(code);
+      return String.fromCharCode(n < 0 ? n + 65536 : n);
+    })
+    .replace(/\\'([0-9a-fA-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+    .replace(/\\[a-z]+-?\d*\s?/gi, '')
+    .replace(/[{}]/g, '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 export async function extractTextFromCompareFile(
-  file: File
+  file: File,
+  options?: { sheetNames?: string[] }
 ): Promise<{ text: string; formatLabel: string }> {
   const ext = file.name.split('.').pop()?.toLowerCase() || 'txt';
 
@@ -492,12 +568,51 @@ export async function extractTextFromCompareFile(
     return { text, formatLabel: 'Word (.docx)' };
   }
 
+  if (ext === 'xlsx') {
+    const model = await parseFileToDocModel(file, 'xlsx', {
+      layout: 'smart',
+      sheetNames: options?.sheetNames,
+    });
+    return { text: extractTextFromDocModel(model), formatLabel: 'Excel (.xlsx)' };
+  }
+
+  if (ext === 'pptx') {
+    const ab = await file.arrayBuffer();
+    const text = await extractPptxPlainText(ab);
+    return { text, formatLabel: 'PowerPoint (.pptx)' };
+  }
+
+  if (ext === 'odt' || ext === 'ods' || ext === 'odp') {
+    const ab = await file.arrayBuffer();
+    const text = await extractOpenDocumentPlainText(ab);
+    return { text, formatLabel: `OpenDocument (.${ext})` };
+  }
+
   if (ext === 'pdf') {
     const text = await extractPdfPlainText(file);
     return { text, formatLabel: 'PDF (.pdf)' };
   }
 
   const rawText = await file.text();
+
+  if (ext === 'rtf') {
+    return { text: extractRtfPlainText(rawText), formatLabel: 'RTF (.rtf)' };
+  }
+
+  if (ext === 'json') {
+    try {
+      const formatted = JSON.stringify(JSON.parse(rawText), null, 2);
+      return { text: formatted, formatLabel: 'JSON' };
+    } catch {
+      return { text: rawText.replace(/\r\n/g, '\n').trim(), formatLabel: 'JSON' };
+    }
+  }
+
+  if (ext === 'csv') {
+    const model = await parseFileToDocModel(file, 'csv');
+    return { text: extractTextFromDocModel(model), formatLabel: 'CSV' };
+  }
+
   if (ext === 'html' || ext === 'htm') {
     const stripped = rawText
       .replace(/<script[\s\S]*?<\/script>/gi, '')

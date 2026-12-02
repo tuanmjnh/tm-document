@@ -440,6 +440,11 @@ export async function saveJob(job: JobRecord): Promise<void> {
   await db.put('jobs', job);
 }
 
+export async function deleteJob(id: string): Promise<void> {
+  const db = await getDb();
+  await db.delete('jobs', id);
+}
+
 export async function clearJobs(): Promise<void> {
   const db = await getDb();
   await db.clear('jobs');

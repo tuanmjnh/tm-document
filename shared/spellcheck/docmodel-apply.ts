@@ -1,4 +1,5 @@
 import type { Block, DocModel, Inline } from '@/shared/docmodel/schema';
+import { applyAllSpellFixes, runLocalSpellcheck } from './registry';
 
 function getInlineArray(container: unknown): Inline[] {
   if (Array.isArray(container)) return container as Inline[];
@@ -212,4 +213,88 @@ export function applySpellReplacementToDocModel(
   }
 
   return { model, changed: false };
+}
+
+function fixInlinesOffsetSafe(
+  inlines: Inline[],
+  customDictionary?: string[]
+): { inlines: Inline[]; fixedCount: number } {
+  let fixedCount = 0;
+  const next = inlines.map((node) => {
+    if (!node || typeof node !== 'object') return node;
+    if (node.type === 'link' && Array.isArray(node.content)) {
+      const nested = fixInlinesOffsetSafe(node.content, customDictionary);
+      fixedCount += nested.fixedCount;
+      return { ...node, content: nested.inlines };
+    }
+    if (node.type === 'text' && typeof node.text === 'string' && node.text.trim()) {
+      const res = runLocalSpellcheck(node.text, {
+        languages: 'auto',
+        customDictionary,
+      });
+      if (res.issues.length > 0) {
+        const fixedText = applyAllSpellFixes(node.text, res.issues);
+        if (fixedText !== node.text) {
+          fixedCount += res.issues.length;
+          return { ...node, text: fixedText };
+        }
+      }
+    }
+    return node;
+  });
+  return { inlines: next, fixedCount };
+}
+
+/**
+ * Runs full local spellcheck + spacing/punctuation/capitalization auto-fix across
+ * all paragraphs, headings, lists, and table cells in a DocModel using exact offsets.
+ */
+export function autoFixDocModelSpelling(
+  model: DocModel,
+  customDictionary?: string[]
+): { model: DocModel; fixedCount: number } {
+  if (!model) return { model, fixedCount: 0 };
+  const cloned: DocModel = structuredClone(model);
+  let fixedCount = 0;
+
+  if (typeof cloned.meta?.vn?.trichYeu === 'string' && cloned.meta.vn.trichYeu.trim()) {
+    const res = runLocalSpellcheck(cloned.meta.vn.trichYeu, {
+      languages: 'auto',
+      customDictionary,
+    });
+    if (res.issues.length > 0) {
+      const fixed = applyAllSpellFixes(cloned.meta.vn.trichYeu, res.issues);
+      if (fixed !== cloned.meta.vn.trichYeu) {
+        cloned.meta.vn.trichYeu = fixed;
+        fixedCount += res.issues.length;
+      }
+    }
+  }
+
+  for (const block of cloned.body || []) {
+    if (!block) continue;
+    if (block.type === 'paragraph' || block.type === 'heading') {
+      const r = fixInlinesOffsetSafe(getInlineArray(block), customDictionary);
+      block.content = r.inlines;
+      fixedCount += r.fixedCount;
+    } else if (block.type === 'list') {
+      for (const item of block.items || []) {
+        if (item && typeof item === 'object' && !Array.isArray(item)) {
+          const r = fixInlinesOffsetSafe(getInlineArray(item), customDictionary);
+          item.content = r.inlines;
+          fixedCount += r.fixedCount;
+        }
+      }
+    } else if (block.type === 'table') {
+      for (const row of block.rows || []) {
+        for (const cell of row.cells || []) {
+          const r = fixInlinesOffsetSafe(getInlineArray(cell), customDictionary);
+          cell.content = r.inlines;
+          fixedCount += r.fixedCount;
+        }
+      }
+    }
+  }
+
+  return { model: fixedCount > 0 ? cloned : model, fixedCount };
 }

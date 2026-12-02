@@ -25,6 +25,7 @@ import {
   computeDocumentDiff,
   extractTextFromCompareFile,
   extractTextFromDocModel,
+  listXlsxSheetNames,
   type DiffOptions,
   type DiffRow,
   type DiffToken,
@@ -104,6 +105,12 @@ export function CompareView({ docs, onDataChanged }: CompareViewProps) {
   const [rightText, setRightText] = useState(SAMPLE_DIFF_RIGHT);
   const [leftDocSelect, setLeftDocSelect] = useState('');
   const [rightDocSelect, setRightDocSelect] = useState('');
+  const [leftFile, setLeftFile] = useState<File | null>(null);
+  const [rightFile, setRightFile] = useState<File | null>(null);
+  const [leftSheets, setLeftSheets] = useState<string[]>([]);
+  const [rightSheets, setRightSheets] = useState<string[]>([]);
+  const [leftSelectedSheet, setLeftSelectedSheet] = useState('');
+  const [rightSelectedSheet, setRightSelectedSheet] = useState('');
 
   const [viewMode, setViewMode] = useState<DiffViewMode>('split');
   const [onlyChanges, setOnlyChanges] = useState(false);
@@ -167,15 +174,30 @@ export function CompareView({ docs, onDataChanged }: CompareViewProps) {
     setLoadingSide(side);
     setStatusBanner(null);
     try {
-      const { text, formatLabel } = await extractTextFromCompareFile(file);
+      const isXlsx = file.name.toLowerCase().endsWith('.xlsx');
+      const sheets = isXlsx ? await listXlsxSheetNames(file) : [];
+      const firstSheet = sheets[0] || '';
+      const { text, formatLabel } = await extractTextFromCompareFile(
+        file,
+        firstSheet ? { sheetNames: [firstSheet] } : undefined
+      );
+      const displayLabel = firstSheet
+        ? `${file.name} [${firstSheet}]`
+        : `${file.name} (${formatLabel})`;
       if (side === 'left') {
         setLeftText(text);
-        setLeftLabel(`${file.name} (${formatLabel})`);
+        setLeftLabel(displayLabel);
         setLeftDocSelect('');
+        setLeftFile(isXlsx ? file : null);
+        setLeftSheets(sheets);
+        setLeftSelectedSheet(firstSheet);
       } else {
         setRightText(text);
-        setRightLabel(`${file.name} (${formatLabel})`);
+        setRightLabel(displayLabel);
         setRightDocSelect('');
+        setRightFile(isXlsx ? file : null);
+        setRightSheets(sheets);
+        setRightSelectedSheet(firstSheet);
       }
       setStatusBanner({
         type: 'ok',
@@ -196,6 +218,27 @@ export function CompareView({ docs, onDataChanged }: CompareViewProps) {
     }
   };
 
+  const handleChangeSheet = async (side: 'left' | 'right', sheetVal: string) => {
+    const file = side === 'left' ? leftFile : rightFile;
+    if (!file || !sheetVal) return;
+    setLoadingSide(side);
+    try {
+      const { text } = await extractTextFromCompareFile(file, { sheetNames: [sheetVal] });
+      const label = `${file.name} [${sheetVal}]`;
+      if (side === 'left') {
+        setLeftSelectedSheet(sheetVal);
+        setLeftText(text);
+        setLeftLabel(label);
+      } else {
+        setRightSelectedSheet(sheetVal);
+        setRightText(text);
+        setRightLabel(label);
+      }
+    } finally {
+      setLoadingSide(null);
+    }
+  };
+
   const handleSelectSavedDoc = (side: 'left' | 'right', val: string) => {
     if (!val) return;
     const found = savedDocOptions.find((o) => o.value === val);
@@ -204,10 +247,16 @@ export function CompareView({ docs, onDataChanged }: CompareViewProps) {
       setLeftDocSelect(val);
       setLeftLabel(found.label);
       setLeftText(found.text);
+      setLeftFile(null);
+      setLeftSheets([]);
+      setLeftSelectedSheet('__all__');
     } else {
       setRightDocSelect(val);
       setRightLabel(found.label);
       setRightText(found.text);
+      setRightFile(null);
+      setRightSheets([]);
+      setRightSelectedSheet('__all__');
     }
   };
 
@@ -215,12 +264,21 @@ export function CompareView({ docs, onDataChanged }: CompareViewProps) {
     const prevLText = leftText;
     const prevLLabel = leftLabel;
     const prevLSelect = leftDocSelect;
+    const prevLFile = leftFile;
+    const prevLSheets = leftSheets;
+    const prevLSheet = leftSelectedSheet;
     setLeftText(rightText);
     setLeftLabel(rightLabel);
     setLeftDocSelect(rightDocSelect);
+    setLeftFile(rightFile);
+    setLeftSheets(rightSheets);
+    setLeftSelectedSheet(rightSelectedSheet);
     setRightText(prevLText);
     setRightLabel(prevLLabel);
     setRightDocSelect(prevLSelect);
+    setRightFile(prevLFile);
+    setRightSheets(prevLSheets);
+    setRightSelectedSheet(prevLSheet);
   };
 
   const handleLoadSample = () => {
@@ -230,6 +288,12 @@ export function CompareView({ docs, onDataChanged }: CompareViewProps) {
     setRightText(SAMPLE_DIFF_RIGHT);
     setLeftDocSelect('');
     setRightDocSelect('');
+    setLeftFile(null);
+    setRightFile(null);
+    setLeftSheets([]);
+    setRightSheets([]);
+    setLeftSelectedSheet('__all__');
+    setRightSelectedSheet('__all__');
     setActiveChangeCursor(0);
   };
 
@@ -240,6 +304,12 @@ export function CompareView({ docs, onDataChanged }: CompareViewProps) {
     setRightText('');
     setLeftDocSelect('');
     setRightDocSelect('');
+    setLeftFile(null);
+    setRightFile(null);
+    setLeftSheets([]);
+    setRightSheets([]);
+    setLeftSelectedSheet('__all__');
+    setRightSelectedSheet('__all__');
     setActiveChangeCursor(0);
   };
 
@@ -337,8 +407,8 @@ export function CompareView({ docs, onDataChanged }: CompareViewProps) {
         title={isEn ? 'Document Diff & Comparison' : 'So sánh & Đối chiếu Văn bản'}
         subtitle={
           isEn
-            ? 'Compare two Word (.docx), PDF, text files, or saved document versions side by side with inline word-level change highlights — 100% local & offline.'
-            : 'Đối chiếu 2 tệp Word (.docx), PDF, văn bản hoặc 2 phiên bản đã lưu trong máy với tô màu chính xác từng từ thêm/xóa/sửa — xử lý hoàn toàn cục bộ, hỗ trợ offline.'
+            ? 'Compare Word (.docx), Excel (.xlsx), PowerPoint (.pptx), PDF, ODT/ODS, RTF, CSV, JSON, Markdown, or saved versions side by side — 100% local & offline.'
+            : 'Đối chiếu Word (.docx), Excel (.xlsx), PowerPoint (.pptx), PDF, ODT/ODS, RTF, CSV, JSON, Markdown hoặc các phiên bản đã lưu — xử lý hoàn toàn cục bộ, hỗ trợ offline.'
         }
         actions={
           <>
@@ -395,7 +465,7 @@ export function CompareView({ docs, onDataChanged }: CompareViewProps) {
               <input
                 ref={leftFileRef}
                 type="file"
-                accept=".docx,.pdf,.txt,.md,.html,.htm,.csv,.json,.xml"
+                accept=".docx,.xlsx,.pptx,.pdf,.odt,.ods,.odp,.rtf,.txt,.md,.html,.htm,.csv,.json,.xml,.yaml,.yml,.log"
                 className="hidden"
                 onChange={(e) => {
                   const f = e.target.files?.[0];
@@ -437,6 +507,19 @@ export function CompareView({ docs, onDataChanged }: CompareViewProps) {
               ))}
             </AppSelect>
           )}
+          {leftSheets.length > 0 && (
+            <AppSelect
+              value={leftSelectedSheet}
+              onValueChange={(val) => handleChangeSheet('left', val)}
+              aria-label={isEn ? 'Select Excel sheet for A' : 'Chọn sheet Excel cho Bản A'}
+            >
+              {leftSheets.map((s) => (
+                <option key={s} value={s}>
+                  Sheet: {s}
+                </option>
+              ))}
+            </AppSelect>
+          )}
           <TextArea
             value={leftText}
             onChange={(e) => setLeftText(e.target.value)}
@@ -459,7 +542,7 @@ export function CompareView({ docs, onDataChanged }: CompareViewProps) {
               <input
                 ref={rightFileRef}
                 type="file"
-                accept=".docx,.pdf,.txt,.md,.html,.htm,.csv,.json,.xml"
+                accept=".docx,.xlsx,.pptx,.pdf,.odt,.ods,.odp,.rtf,.txt,.md,.html,.htm,.csv,.json,.xml,.yaml,.yml,.log"
                 className="hidden"
                 onChange={(e) => {
                   const f = e.target.files?.[0];
@@ -497,6 +580,19 @@ export function CompareView({ docs, onDataChanged }: CompareViewProps) {
               {savedDocOptions.map((opt) => (
                 <option key={opt.value} value={opt.value}>
                   {opt.label}
+                </option>
+              ))}
+            </AppSelect>
+          )}
+          {rightSheets.length > 0 && (
+            <AppSelect
+              value={rightSelectedSheet}
+              onValueChange={(val) => handleChangeSheet('right', val)}
+              aria-label={isEn ? 'Select Excel sheet for B' : 'Chọn sheet Excel cho Bản B'}
+            >
+              {rightSheets.map((s) => (
+                <option key={s} value={s}>
+                  Sheet: {s}
                 </option>
               ))}
             </AppSelect>

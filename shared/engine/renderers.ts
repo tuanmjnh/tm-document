@@ -7,7 +7,9 @@ import {
   HeadingLevel,
   Packer,
   PageNumber,
+  PageOrientation,
   Paragraph,
+  ShadingType,
   Table,
   TableCell,
   TableRow,
@@ -31,10 +33,16 @@ export interface RenderResult {
   previewText?: string;
 }
 
+export interface RenderDocOptions {
+  orientation?: 'auto' | 'portrait' | 'landscape';
+  tableStyle?: 'original' | 'styled';
+}
+
 export async function renderDocModel(
   model: DocModel,
   format: FormatId,
-  profile?: StyleProfile
+  profile?: StyleProfile,
+  options?: RenderDocOptions
 ): Promise<RenderResult> {
   const baseName = (model.meta.title || 'tai-lieu')
     .normalize('NFD')
@@ -45,7 +53,7 @@ export async function renderDocModel(
 
   switch (format) {
     case 'docx': {
-      const blob = await renderToDocx(model, profile);
+      const blob = await renderToDocx(model, profile, options);
       return {
         blob,
         filename: `${baseName}.docx`,
@@ -66,7 +74,7 @@ export async function renderDocModel(
       };
     }
     case 'html': {
-      const html = renderToHtml(model, profile);
+      const html = renderToHtml(model, profile, options);
       return {
         blob: new Blob([html], { type: 'text/html;charset=utf-8' }),
         filename: `${baseName}.html`,
@@ -158,7 +166,11 @@ function mapAlignment(align?: string) {
   }
 }
 
-async function renderToDocx(model: DocModel, profile?: StyleProfile): Promise<Blob> {
+async function renderToDocx(
+  model: DocModel,
+  profile?: StyleProfile,
+  options?: RenderDocOptions
+): Promise<Blob> {
   const font = profile?.font.family || model.page.fontFamily || 'Times New Roman';
   const bodyPt = profile?.page.defaultFontSizePt || model.page.defaultFontSizePt || 14;
   const bodyHalfPt = bodyPt * 2;
@@ -294,7 +306,19 @@ async function renderToDocx(model: DocModel, profile?: StyleProfile): Promise<Bl
     }
   }
 
-  // Body blocks
+  const maxTableCols = model.body.reduce((max, blk) => {
+    if (blk.type !== 'table') return max;
+    const tblMax = blk.rows.reduce(
+      (rMax, r) => Math.max(rMax, r.cells.reduce((sum, c) => sum + (c.colSpan || 1), 0)),
+      0
+    );
+    return Math.max(max, tblMax);
+  }, 0);
+  const isLandscape =
+    options?.orientation === 'landscape' ||
+    (options?.orientation !== 'portrait' &&
+      (model.page.orientation === 'landscape' || maxTableCols >= 8));
+  const printableWidthTwips = mmToTwips((isLandscape ? 297 : 210) - margins.left - margins.right);
   let recipientsBlock: string[] | null = null;
   let signatureBlock: { quyenHan?: string; chucVu: string; hoTen: string } | null = null;
 
@@ -317,11 +341,18 @@ async function renderToDocx(model: DocModel, profile?: StyleProfile): Promise<Bl
         })
       );
     } else if (blk.type === 'paragraph') {
+      const align = blk.style?.align || 'justify';
+      const firstLineMm =
+        blk.style?.firstLineIndentMm !== undefined
+          ? blk.style.firstLineIndentMm
+          : align === 'justify'
+          ? 10
+          : 0;
       children.push(
         new Paragraph({
-          alignment: mapAlignment(blk.style?.align || 'justify'),
-          indent: { firstLine: mmToTwips(blk.style?.firstLineIndentMm ?? 10) },
-          spacing: { after: 120, line: Math.round((blk.style?.lineSpacing ?? 1.25) * 240) },
+          alignment: mapAlignment(align),
+          indent: firstLineMm > 0 ? { firstLine: mmToTwips(firstLineMm) } : undefined,
+          spacing: { after: 100, line: Math.round((blk.style?.lineSpacing ?? 1.2) * 240) },
           children: inlinesToTextRuns(blk.content, font, bodyHalfPt),
         })
       );
@@ -341,26 +372,92 @@ async function renderToDocx(model: DocModel, profile?: StyleProfile): Promise<Bl
         );
       });
     } else if (blk.type === 'table') {
-      const rows = blk.rows.map(
-        (r) =>
-          new TableRow({
-            children: r.cells.map(
-              (c) =>
-                new TableCell({
-                  children: [
-                    new Paragraph({
-                      alignment: mapAlignment(c.align || 'left'),
-                      spacing: { before: 40, after: 40 },
-                      children: inlinesToTextRuns(c.content, font, 24),
-                    }),
-                  ],
-                })
-            ),
-          })
+      const useStyledColors = options?.tableStyle === 'styled';
+      const isBorderless = blk.borders === 'none';
+      const cellBorder = isBorderless
+        ? noBorder
+        : {
+            top: { style: BorderStyle.SINGLE, size: 4, color: useStyledColors ? 'CBD5E1' : '000000' },
+            bottom: { style: BorderStyle.SINGLE, size: 4, color: useStyledColors ? 'CBD5E1' : '000000' },
+            left: { style: BorderStyle.SINGLE, size: 4, color: useStyledColors ? 'CBD5E1' : '000000' },
+            right: { style: BorderStyle.SINGLE, size: 4, color: useStyledColors ? 'CBD5E1' : '000000' },
+          };
+
+      const totalCols = Math.max(
+        1,
+        ...blk.rows.map((r) => r.cells.reduce((sum, c) => sum + (c.colSpan || 1), 0))
       );
+      // Estimate proportional column weights based on non-merged cells
+      const colWeights = new Array<number>(totalCols).fill(8);
+      for (const r of blk.rows) {
+        let colPtr = 0;
+        for (const c of r.cells) {
+          const span = c.colSpan || 1;
+          if (span === 1 && colPtr < totalCols) {
+            const firstLine = inlineToPlainText(c.content).split('\n')[0] || '';
+            const w = Math.min(48, Math.max(6, firstLine.length));
+            colWeights[colPtr] = Math.max(colWeights[colPtr], w);
+          }
+          colPtr += span;
+        }
+      }
+      const weightSum = colWeights.reduce((a, b) => a + b, 0) || totalCols;
+      const columnWidths = colWeights.map((w) =>
+        Math.max(480, Math.round((w / weightSum) * printableWidthTwips))
+      );
+
+      const inlinesToCellParagraphs = (
+        inlines: Inline[],
+        align: 'left' | 'center' | 'right' | 'justify' | undefined
+      ) => {
+        const groups: Inline[][] = [[]];
+        for (const node of inlines) {
+          if (node.type === 'break') {
+            groups.push([]);
+          } else {
+            groups[groups.length - 1].push(node);
+          }
+        }
+        return groups.map(
+          (g) =>
+            new Paragraph({
+              alignment: mapAlignment(align || 'left'),
+              spacing: { before: 20, after: 20 },
+              children: inlinesToTextRuns(g, font, 22),
+            })
+        );
+      };
+
+      const rows = blk.rows.map((r) => {
+        const isHeaderRow = r.cells.length > 0 && r.cells.every((c) => Boolean(c.header));
+        let colPtr = 0;
+        return new TableRow({
+          tableHeader: isHeaderRow,
+          cantSplit: true,
+          children: r.cells.map((c) => {
+            const span = c.colSpan && c.colSpan > 1 ? c.colSpan : 1;
+            const cellWidthTwips = columnWidths
+              .slice(colPtr, colPtr + span)
+              .reduce((a, b) => a + b, 0);
+            colPtr += span;
+            return new TableCell({
+              columnSpan: span > 1 ? span : undefined,
+              width: { size: cellWidthTwips, type: WidthType.DXA },
+              borders: cellBorder,
+              shading:
+                useStyledColors && c.header
+                  ? { fill: 'EFF6FF', type: ShadingType.CLEAR, color: 'auto' }
+                  : undefined,
+              margins: { top: 70, bottom: 70, left: 90, right: 90 },
+              children: inlinesToCellParagraphs(c.content, c.align),
+            });
+          }),
+        });
+      });
       children.push(
         new Table({
-          width: { size: 100, type: WidthType.PERCENTAGE },
+          width: { size: printableWidthTwips, type: WidthType.DXA },
+          columnWidths,
           rows,
         })
       );
@@ -432,7 +529,11 @@ async function renderToDocx(model: DocModel, profile?: StyleProfile): Promise<Bl
         properties: {
           titlePage: startFrom2,
           page: {
-            size: { width: mmToTwips(210), height: mmToTwips(297) },
+            size: {
+              width: mmToTwips(isLandscape ? 297 : 210),
+              height: mmToTwips(isLandscape ? 210 : 297),
+              orientation: isLandscape ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT,
+            },
             margin: {
               top: mmToTwips(margins.top),
               bottom: mmToTwips(margins.bottom),
@@ -757,10 +858,47 @@ function escapeHtml(s: string): string {
     .replace(/"/g, '&quot;');
 }
 
-function renderToHtml(model: DocModel, profile?: StyleProfile): string {
+function inlinesToHtml(inlines: Inline[]): string {
+  return inlines
+    .map((node) => {
+      if (node.type === 'break') return '<br/>';
+      if (node.type === 'link') {
+        return `<a href="${escapeHtml(node.href)}" style="color:#1d4ed8;text-decoration:underline;">${inlinesToHtml(node.content)}</a>`;
+      }
+      let html = escapeHtml(node.text);
+      if (node.marks?.includes('bold')) html = `<strong>${html}</strong>`;
+      if (node.marks?.includes('italic')) html = `<em>${html}</em>`;
+      if (node.marks?.includes('underline')) html = `<u>${html}</u>`;
+      if (node.marks?.includes('strike')) html = `<s>${html}</s>`;
+      return html;
+    })
+    .join('');
+}
+
+function renderToHtml(
+  model: DocModel,
+  profile?: StyleProfile,
+  options?: RenderDocOptions
+): string {
   const m = profile?.page.marginsMm || model.page.marginsMm;
   const font = profile?.font.family || model.page.fontFamily || 'Times New Roman';
   const pt = profile?.page.defaultFontSizePt || model.page.defaultFontSizePt || 14;
+  const useStyledColors = options?.tableStyle === 'styled';
+
+  const maxTableCols = model.body.reduce((max, blk) => {
+    if (blk.type !== 'table') return max;
+    const tblMax = blk.rows.reduce(
+      (rMax, r) => Math.max(rMax, r.cells.reduce((sum, c) => sum + (c.colSpan || 1), 0)),
+      0
+    );
+    return Math.max(max, tblMax);
+  }, 0);
+  const isLandscape =
+    options?.orientation === 'landscape' ||
+    (options?.orientation !== 'portrait' &&
+      (model.page.orientation === 'landscape' || maxTableCols >= 8));
+  const pageWidthMm = isLandscape ? 297 : 210;
+
   const chunks: string[] = [];
 
   if (model.meta.vn) {
@@ -791,26 +929,43 @@ function renderToHtml(model: DocModel, profile?: StyleProfile): string {
 
   for (const b of model.body) {
     if (b.type === 'heading') {
-      chunks.push(`<h${b.level} style="font-size:${pt}pt;font-weight:bold;margin:10pt 0 6pt;">${escapeHtml(inlineToPlainText(b.content))}</h${b.level}>`);
+      const align = b.level === 1 ? 'center' : 'left';
+      chunks.push(`<h${b.level} style="text-align:${align};font-size:${b.level === 1 ? pt + 1 : pt}pt;font-weight:bold;margin:10pt 0 6pt;">${inlinesToHtml(b.content)}</h${b.level}>`);
     } else if (b.type === 'paragraph') {
-      chunks.push(`<p style="text-align:${b.style?.align || 'justify'};text-indent:${b.style?.firstLineIndentMm ?? 10}mm;line-height:${b.style?.lineSpacing ?? 1.3};margin:0 0 6pt;">${escapeHtml(inlineToPlainText(b.content))}</p>`);
+      const align = b.style?.align || 'justify';
+      const indentMm =
+        b.style?.firstLineIndentMm !== undefined
+          ? b.style.firstLineIndentMm
+          : align === 'justify'
+          ? 10
+          : 0;
+      chunks.push(`<p style="text-align:${align};text-indent:${indentMm}mm;line-height:${b.style?.lineSpacing ?? 1.25};margin:0 0 5pt;">${inlinesToHtml(b.content)}</p>`);
     } else if (b.type === 'list') {
       const tag = b.ordered ? 'ol' : 'ul';
-      chunks.push(`<${tag}>${b.items.map((it) => `<li>${escapeHtml(inlineToPlainText(it.content))}</li>`).join('')}</${tag}>`);
+      chunks.push(`<${tag}>${b.items.map((it) => `<li>${inlinesToHtml(it.content)}</li>`).join('')}</${tag}>`);
     } else if (b.type === 'table') {
+      const isBorderless = b.borders === 'none';
+      const borderCss = isBorderless
+        ? 'border:none;'
+        : `border:1px solid ${useStyledColors ? '#CBD5E1' : '#000'};`;
       chunks.push(
-        `<table style="width:100%;border-collapse:collapse;margin:8pt 0;">${b.rows
+        `<table style="width:100%;border-collapse:collapse;margin:8pt 0;font-size:11pt;">${b.rows
           .map(
             (r) =>
               `<tr>${r.cells
-                .map(
-                  (c) =>
-                    `<${c.header ? 'th' : 'td'} style="border:1px solid #333;padding:4pt 6pt;text-align:${c.align || 'left'};">${escapeHtml(inlineToPlainText(c.content))}</${c.header ? 'th' : 'td'}>`
-                )
+                .map((c) => {
+                  const tag = c.header ? 'th' : 'td';
+                  const spanAttr = c.colSpan && c.colSpan > 1 ? ` colspan="${c.colSpan}"` : '';
+                  const bgCss = useStyledColors && c.header ? 'background:#EFF6FF;' : '';
+                  const vAlign = isBorderless ? 'vertical-align:top;' : '';
+                  return `<${tag}${spanAttr} style="${borderCss}${bgCss}${vAlign}padding:4pt 6pt;text-align:${c.align || 'left'};">${inlinesToHtml(c.content)}</${tag}>`;
+                })
                 .join('')}</tr>`
           )
           .join('')}</table>`
       );
+    } else if (b.type === 'pageBreak') {
+      chunks.push('<hr style="border:none;border-top:1px dashed #cbd5e1;margin:18pt 0;" />');
     } else if (b.type === 'recipients') {
       chunks.push(`<div style="margin-top:14pt;font-size:11pt;"><strong><em>Nơi nhận:</em></strong><br/>${b.items.map((i) => `- ${escapeHtml(i)}`).join('<br/>')}</div>`);
     } else if (b.type === 'signature') {
@@ -824,8 +979,8 @@ function renderToHtml(model: DocModel, profile?: StyleProfile): string {
   <meta charset="utf-8" />
   <title>${escapeHtml(model.meta.title || 'tm-document')}</title>
   <style>
-    @page { size: A4; margin: ${m.top}mm ${m.right}mm ${m.bottom}mm ${m.left}mm; }
-    body { font-family: "${font}", serif; font-size: ${pt}pt; color: #000; max-width: 210mm; margin: 0 auto; padding: ${m.top}mm ${m.right}mm ${m.bottom}mm ${m.left}mm; background: #fff; }
+    @page { size: A4 ${isLandscape ? 'landscape' : 'portrait'}; margin: ${m.top}mm ${m.right}mm ${m.bottom}mm ${m.left}mm; }
+    body { font-family: "${font}", serif; font-size: ${pt}pt; color: #000; max-width: ${pageWidthMm}mm; margin: 0 auto; padding: ${m.top}mm ${m.right}mm ${m.bottom}mm ${m.left}mm; background: #fff; box-sizing: border-box; }
   </style>
 </head>
 <body>${chunks.join('\n')}</body>

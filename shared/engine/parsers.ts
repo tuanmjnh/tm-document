@@ -73,7 +73,56 @@ export function detectFormatFromFilename(filename: string): FormatId {
   }
 }
 
-export async function parseFileToDocModel(file: File, forcedFormat?: FormatId): Promise<DocModel> {
+export interface XlsxParseOptions {
+  layout?: 'smart' | 'table';
+  sheetNames?: string[];
+}
+
+export async function listXlsxSheetNames(fileOrBuffer: File | ArrayBuffer): Promise<string[]> {
+  const buffer = fileOrBuffer instanceof ArrayBuffer ? fileOrBuffer : await fileOrBuffer.arrayBuffer();
+  const zip = await JSZip.loadAsync(buffer);
+  const xmlParser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@_' });
+
+  const relTargetById = new Map<string, string>();
+  const wbRelsXml = await zip.file('xl/_rels/workbook.xml.rels')?.async('string');
+  if (wbRelsXml) {
+    const relParsed = xmlParser.parse(wbRelsXml);
+    const rels = relParsed?.Relationships?.Relationship;
+    const relList = Array.isArray(rels) ? rels : rels ? [rels] : [];
+    for (const r of relList) {
+      const id = String(r?.['@_Id'] || '');
+      const target = String(r?.['@_Target'] || '').replace(/^\/+/, '');
+      if (id && target) {
+        relTargetById.set(id, target.startsWith('xl/') ? target : `xl/${target}`);
+      }
+    }
+  }
+
+  const names: string[] = [];
+  const wbXml = await zip.file('xl/workbook.xml')?.async('string');
+  if (wbXml) {
+    const wbParsed = xmlParser.parse(wbXml);
+    const rawSheets = wbParsed?.workbook?.sheets?.sheet;
+    const sheetList = Array.isArray(rawSheets) ? rawSheets : rawSheets ? [rawSheets] : [];
+    for (const s of sheetList) {
+      const name = String(s?.['@_name'] || '');
+      const state = String(s?.['@_state'] || '');
+      const rid = String(s?.['@_r:id'] || '');
+      const path = relTargetById.get(rid);
+      if (!name || !path || state === 'hidden' || state === 'veryHidden') continue;
+      if (zip.file(path)) {
+        names.push(name);
+      }
+    }
+  }
+  return names;
+}
+
+export async function parseFileToDocModel(
+  file: File,
+  forcedFormat?: FormatId,
+  options?: XlsxParseOptions
+): Promise<DocModel> {
   const fmt = forcedFormat || detectFormatFromFilename(file.name);
   const title = file.name.replace(/\.[^.]+$/, '');
 
@@ -83,7 +132,7 @@ export async function parseFileToDocModel(file: File, forcedFormat?: FormatId): 
   }
   if (fmt === 'xlsx') {
     const buffer = await file.arrayBuffer();
-    return parseXlsxBuffer(buffer, title);
+    return parseXlsxBuffer(buffer, title, options);
   }
 
   const text = await file.text();
@@ -159,12 +208,74 @@ async function parseDocxBuffer(buffer: ArrayBuffer, title: string): Promise<DocM
   return model;
 }
 
-async function parseXlsxBuffer(buffer: ArrayBuffer, title: string): Promise<DocModel> {
+function colLettersToIndex(ref: string): number {
+  const letters = ref.replace(/[^A-Z]/gi, '').toUpperCase();
+  let col = 0;
+  for (let i = 0; i < letters.length; i++) {
+    col = col * 26 + (letters.charCodeAt(i) - 64);
+  }
+  return Math.max(0, col - 1);
+}
+
+function parseCellRef(ref: string): { row: number; col: number } {
+  const match = ref.match(/^([A-Z]+)(\d+)$/i);
+  if (!match) return { row: 0, col: 0 };
+  return {
+    col: colLettersToIndex(match[1]),
+    row: Math.max(0, Number(match[2]) - 1),
+  };
+}
+
+function decodeXmlEntities(raw: string): string {
+  return raw
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(Number(dec)))
+    .replace(/&#x([0-9a-fA-F]+);/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+function textToInlines(text: string, bold = false): Inline[] {
+  const lines = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+  const out: Inline[] = [];
+  lines.forEach((line, idx) => {
+    if (idx > 0) out.push({ type: 'break' });
+    const trimmed = line.trim();
+    if (trimmed.length > 0 || lines.length === 1) {
+      out.push({ type: 'text', text: trimmed, marks: bold ? ['bold'] : undefined });
+    }
+  });
+  return out.length > 0 ? out : [{ type: 'text', text: '' }];
+}
+
+function formatXlsxNumericValue(raw: string, formatCode?: string): string {
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return raw;
+  if (formatCode && formatCode.includes('%')) {
+    return `${Math.round(num * 1000) / 10}%`;
+  }
+  if (formatCode && (formatCode.includes('#,##0') || formatCode.includes('#.##0'))) {
+    return new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 }).format(num);
+  }
+  if (Number.isInteger(num)) {
+    return Math.abs(num) >= 10000 ? new Intl.NumberFormat('vi-VN').format(num) : String(num);
+  }
+  return new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 }).format(num);
+}
+
+async function parseXlsxBuffer(
+  buffer: ArrayBuffer,
+  title: string,
+  options?: XlsxParseOptions
+): Promise<DocModel> {
   const model = baseModel(title);
+  const layout = options?.layout ?? 'smart';
   const zip = await JSZip.loadAsync(buffer);
   const xmlParser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@_' });
 
-  // Read shared strings
+  // 1. Read shared strings
   const sharedStrings: string[] = [];
   const ssXml = await zip.file('xl/sharedStrings.xml')?.async('string');
   if (ssXml) {
@@ -173,20 +284,22 @@ async function parseXlsxBuffer(buffer: ArrayBuffer, title: string): Promise<DocM
     const list = Array.isArray(sis) ? sis : sis ? [sis] : [];
     for (const si of list) {
       if (typeof si?.t === 'string') {
-        sharedStrings.push(si.t);
+        sharedStrings.push(decodeXmlEntities(si.t));
       } else if (typeof si?.t === 'object' && si.t?.['#text'] !== undefined) {
-        sharedStrings.push(String(si.t['#text']));
+        sharedStrings.push(decodeXmlEntities(String(si.t['#text'])));
       } else if (Array.isArray(si?.r)) {
         sharedStrings.push(
-          si.r
-            .map((run: Record<string, unknown>) =>
-              typeof run?.t === 'string'
-                ? run.t
-                : typeof run?.t === 'object' && run.t !== null
-                ? String((run.t as Record<string, unknown>)['#text'] ?? '')
-                : ''
-            )
-            .join('')
+          decodeXmlEntities(
+            si.r
+              .map((run: Record<string, unknown>) =>
+                typeof run?.t === 'string'
+                  ? run.t
+                  : typeof run?.t === 'object' && run.t !== null
+                  ? String((run.t as Record<string, unknown>)['#text'] ?? '')
+                  : ''
+              )
+              .join('')
+          )
         );
       } else {
         sharedStrings.push('');
@@ -194,56 +307,461 @@ async function parseXlsxBuffer(buffer: ArrayBuffer, title: string): Promise<DocM
     }
   }
 
-  // Find worksheet files
-  const sheetFiles = Object.keys(zip.files)
-    .filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/.test(k))
-    .sort();
+  // 2. Read number formats from xl/styles.xml
+  const numFmtById = new Map<number, string>([
+    [3, '#,##0'],
+    [4, '#,##0.00'],
+    [9, '0%'],
+    [10, '0.00%'],
+    [37, '#,##0'],
+    [38, '#,##0'],
+    [39, '#,##0.00'],
+    [40, '#,##0.00'],
+  ]);
+  const xfNumFmtIds: number[] = [];
+  const stylesXml = await zip.file('xl/styles.xml')?.async('string');
+  if (stylesXml) {
+    const stParsed = xmlParser.parse(stylesXml);
+    const customFmts = stParsed?.styleSheet?.numFmts?.numFmt;
+    const fmtList = Array.isArray(customFmts) ? customFmts : customFmts ? [customFmts] : [];
+    for (const f of fmtList) {
+      const id = Number(f?.['@_numFmtId']);
+      const code = String(f?.['@_formatCode'] || '');
+      if (Number.isFinite(id) && code) numFmtById.set(id, code);
+    }
+    const xfs = stParsed?.styleSheet?.cellXfs?.xf;
+    const xfList = Array.isArray(xfs) ? xfs : xfs ? [xfs] : [];
+    for (const xf of xfList) {
+      xfNumFmtIds.push(Number(xf?.['@_numFmtId'] ?? 0));
+    }
+  }
 
-  for (let sIdx = 0; sIdx < sheetFiles.length; sIdx++) {
-    const sheetXml = await zip.file(sheetFiles[sIdx])?.async('string');
+  // 3. Resolve sheets in workbook order
+  const relTargetById = new Map<string, string>();
+  const wbRelsXml = await zip.file('xl/_rels/workbook.xml.rels')?.async('string');
+  if (wbRelsXml) {
+    const relParsed = xmlParser.parse(wbRelsXml);
+    const rels = relParsed?.Relationships?.Relationship;
+    const relList = Array.isArray(rels) ? rels : rels ? [rels] : [];
+    for (const r of relList) {
+      const id = String(r?.['@_Id'] || '');
+      const target = String(r?.['@_Target'] || '').replace(/^\/+/, '');
+      if (id && target) {
+        relTargetById.set(id, target.startsWith('xl/') ? target : `xl/${target}`);
+      }
+    }
+  }
+
+  const sheets: Array<{ name: string; path: string }> = [];
+  const wbXml = await zip.file('xl/workbook.xml')?.async('string');
+  if (wbXml) {
+    const wbParsed = xmlParser.parse(wbXml);
+    const rawSheets = wbParsed?.workbook?.sheets?.sheet;
+    const sheetList = Array.isArray(rawSheets) ? rawSheets : rawSheets ? [rawSheets] : [];
+    for (const s of sheetList) {
+      const name = String(s?.['@_name'] || '');
+      const state = String(s?.['@_state'] || '');
+      const rid = String(s?.['@_r:id'] || '');
+      const path = relTargetById.get(rid);
+      const isHidden = state === 'hidden' || state === 'veryHidden';
+      const explicitlyRequested = Boolean(options?.sheetNames?.includes(name));
+      if (name && path && zip.file(path) && (!isHidden || explicitlyRequested)) {
+        sheets.push({ name, path });
+      }
+    }
+  }
+
+  if (sheets.length === 0) {
+    const fallbackFiles = Object.keys(zip.files)
+      .filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/.test(k))
+      .sort();
+    fallbackFiles.forEach((p, idx) => sheets.push({ name: `Sheet ${idx + 1}`, path: p }));
+  }
+
+  const activeSheets =
+    options?.sheetNames && options.sheetNames.length > 0
+      ? sheets.filter((s) => options.sheetNames!.includes(s.name))
+      : sheets;
+
+  let renderedSheetCount = 0;
+
+  for (const sheet of activeSheets) {
+    const sheetXml = await zip.file(sheet.path)?.async('string');
     if (!sheetXml) continue;
     const parsed = xmlParser.parse(sheetXml);
-    const rawRows = parsed?.worksheet?.sheetData?.row;
-    const rowList = Array.isArray(rawRows) ? rawRows : rawRows ? [rawRows] : [];
-    const tableRows: TableRow[] = [];
 
-    for (let rIdx = 0; rIdx < rowList.length; rIdx++) {
-      const r = rowList[rIdx];
-      const rawCells = r?.c;
-      const cellList = Array.isArray(rawCells) ? rawCells : rawCells ? [rawCells] : [];
-      const cells = cellList.map((c: Record<string, unknown>) => {
-        const t = c['@_t'];
-        let val = '';
-        if (t === 's') {
-          const idx = Number(c.v);
-          val = sharedStrings[idx] ?? '';
-        } else if (t === 'inlineStr') {
-          const isObj = c.is as Record<string, unknown> | undefined;
-          val = String(isObj?.t ?? '');
-        } else if (c.v !== undefined) {
-          val = String(c.v);
+    // Parse merged cells
+    const mergeSkip = new Set<string>();
+    const mergeSpan = new Map<string, number>();
+    const rawMerges = parsed?.worksheet?.mergeCells?.mergeCell;
+    const mergeList = Array.isArray(rawMerges) ? rawMerges : rawMerges ? [rawMerges] : [];
+    for (const m of mergeList) {
+      const ref = String(m?.['@_ref'] || '');
+      const [startRef, endRef] = ref.split(':');
+      if (!startRef || !endRef) continue;
+      const start = parseCellRef(startRef);
+      const end = parseCellRef(endRef);
+      const colSpan = end.col - start.col + 1;
+      if (colSpan > 1) mergeSpan.set(`${start.row}:${start.col}`, colSpan);
+      for (let rr = start.row; rr <= end.row; rr++) {
+        for (let cc = start.col; cc <= end.col; cc++) {
+          if (rr !== start.row || cc !== start.col) mergeSkip.add(`${rr}:${cc}`);
         }
-        return {
-          content: [{ type: 'text' as const, text: val, marks: rIdx === 0 ? (['bold'] as const) : undefined }] as Inline[],
-          header: rIdx === 0,
-        };
-      });
-      if (cells.length > 0) {
-        tableRows.push({ cells });
       }
     }
 
-    if (tableRows.length > 0) {
+    const rawRows = parsed?.worksheet?.sheetData?.row;
+    const rowList = Array.isArray(rawRows) ? rawRows : rawRows ? [rawRows] : [];
+
+    // Build sparse grid indexed by actual Excel row/col
+    const gridRows: Array<{
+      excelRow: number;
+      cells: Array<{ text: string; isNumeric: boolean; colSpan?: number }>;
+    }> = [];
+    let maxCol = 0;
+
+    for (let rIdx = 0; rIdx < rowList.length; rIdx++) {
+      const r = rowList[rIdx];
+      const excelRow = Number(r?.['@_r'] || rIdx + 1) - 1;
+      const rawCells = r?.c;
+      const cellList = Array.isArray(rawCells) ? rawCells : rawCells ? [rawCells] : [];
+      const rowCells: Array<{ text: string; isNumeric: boolean; colSpan?: number }> = [];
+
+      for (let cIdx = 0; cIdx < cellList.length; cIdx++) {
+        const c = cellList[cIdx] as Record<string, unknown>;
+        const ref = typeof c['@_r'] === 'string' ? c['@_r'] : '';
+        const col = ref ? parseCellRef(ref).col : cIdx;
+        if (mergeSkip.has(`${excelRow}:${col}`)) continue;
+
+        const t = c['@_t'];
+        const styleIdx = Number(c['@_s'] ?? -1);
+        const fmtCode = styleIdx >= 0 ? numFmtById.get(xfNumFmtIds[styleIdx] ?? 0) : undefined;
+        let val = '';
+        let isNumeric = false;
+
+        if (t === 's') {
+          val = sharedStrings[Number(c.v)] ?? '';
+        } else if (t === 'inlineStr') {
+          const isObj = c.is as Record<string, unknown> | undefined;
+          val = decodeXmlEntities(String(isObj?.t ?? ''));
+        } else if (t === 'str') {
+          val = decodeXmlEntities(String(c.v ?? ''));
+        } else if (c.v !== undefined) {
+          const rawVal = String(c.v);
+          isNumeric = /^-?\d+(\.\d+)?$/.test(rawVal.trim());
+          val = isNumeric ? formatXlsxNumericValue(rawVal, fmtCode) : decodeXmlEntities(rawVal);
+        }
+
+        val = val.trim();
+        while (rowCells.length < col) {
+          rowCells.push({ text: '', isNumeric: false });
+        }
+        const span = mergeSpan.get(`${excelRow}:${col}`);
+        rowCells[col] = { text: val, isNumeric, colSpan: span };
+        if (val) maxCol = Math.max(maxCol, col + (span || 1) - 1);
+      }
+
+      if (rowCells.some((cell) => cell.text.length > 0)) {
+        gridRows.push({ excelRow, cells: rowCells });
+      }
+    }
+
+    if (gridRows.length === 0) continue;
+
+    if (renderedSheetCount > 0) {
+      model.body.push({ type: 'pageBreak' });
+    }
+    renderedSheetCount++;
+
+    const colCount = Math.max(1, maxCol + 1);
+    const normalizeRow = (
+      cells: Array<{ text: string; isNumeric: boolean; colSpan?: number }>,
+      targetCols = colCount
+    ) => {
+      const padded = [...cells];
+      while (padded.length < targetCols) padded.push({ text: '', isNumeric: false });
+      return padded.slice(0, targetCols);
+    };
+
+    if (layout === 'table') {
       model.body.push({
         type: 'heading',
         level: 2,
-        content: [{ type: 'text', text: `Bảng dữ liệu ${sIdx + 1}`, marks: ['bold'] }],
+        content: [{ type: 'text', text: sheet.name, marks: ['bold'] }],
       });
+      const tableRows: TableRow[] = gridRows.map((gr, idx) => ({
+        cells: normalizeRow(gr.cells).map((cell) => ({
+          content: textToInlines(cell.text, idx === 0),
+          header: idx === 0,
+          align: cell.isNumeric ? ('right' as const) : ('left' as const),
+          ...(cell.colSpan && cell.colSpan > 1 ? { colSpan: cell.colSpan } : {}),
+        })),
+      }));
+      model.body.push({ type: 'table', borders: 'all', rows: tableRows });
+      continue;
+    }
+
+    // Smart Document Layout: split intro header paragraphs, main quotation/data table, and trailing notes
+    const headerRowGridIdx = gridRows.findIndex((gr) => {
+      const nonEmpty = gr.cells.filter((c) => c.text.length > 0);
+      const hasStt = nonEmpty.some((c) => /^stt$/i.test(c.text));
+      const hasHeaderKw = nonEmpty.some((c) =>
+        /hàng hóa|sản phẩm|diễn giải|nội dung|đvt|đơn giá|thành tiền|model|ký mã hiệu/i.test(c.text)
+      );
+      return (hasStt && nonEmpty.length >= 3) || (hasHeaderKw && nonEmpty.length >= 4);
+    });
+
+    const tableStartIdx = headerRowGridIdx >= 0 ? headerRowGridIdx : 0;
+
+    // Determine contiguous table column count from the header row (ignoring scratchpad columns after a blank col)
+    let smartColCount = colCount;
+    if (headerRowGridIdx >= 0) {
+      const hCells = gridRows[headerRowGridIdx].cells;
+      let lastContiguous = -1;
+      for (let c = 0; c < hCells.length; c++) {
+        if (hCells[c]?.text.length > 0) {
+          lastContiguous = c;
+        } else if (lastContiguous >= 0 && c > lastContiguous) {
+          break;
+        }
+      }
+      if (lastContiguous >= 2) {
+        smartColCount = lastContiguous + 1;
+      }
+    }
+
+    // Intro paragraphs before main table
+    for (let i = 0; i < tableStartIdx; i++) {
+      const lineText = gridRows[i].cells
+        .slice(0, smartColCount)
+        .map((c) => c.text)
+        .filter(Boolean)
+        .join('  ');
+      if (!lineText) continue;
+
+      const isDocTitle =
+        /^(phiếu báo giá|bảng báo giá|báo giá|bảng chào giá|biên bản|hợp đồng|kế hoạch)/i.test(
+          lineText
+        );
+      const isCompanyHeader = i === 0 && lineText.length <= 100;
+      if (isDocTitle) {
+        model.body.push({
+          type: 'heading',
+          level: 1,
+          content: [{ type: 'text', text: lineText.toUpperCase(), marks: ['bold'] }],
+        });
+      } else {
+        model.body.push({
+          type: 'paragraph',
+          style: {
+            align: 'left',
+            firstLineIndentMm: 0,
+            spaceAfterPt: 4,
+          },
+          content: textToInlines(lineText, isCompanyHeader),
+        });
+      }
+    }
+
+    // Detect footer / commercial-terms / signature boundary after main table
+    let tableEndIdx = gridRows.length - 1;
+    const footerTriggerIdx = gridRows.findIndex((gr, idx) => {
+      if (idx <= tableStartIdx) return false;
+      const rowSlice = gr.cells.slice(0, smartColCount);
+      const joined = rowSlice.map((c) => c.text).filter(Boolean).join(' ');
+      return /^(các điều kiện|điều kiện thương mại|điều khoản|ghi chú:|lưu ý:|đại diện bên|người lập|trân trọng cảm ơn)/i.test(
+        joined
+      );
+    });
+    if (footerTriggerIdx > tableStartIdx) {
+      tableEndIdx = footerTriggerIdx - 1;
+    } else {
+      while (tableEndIdx > tableStartIdx) {
+        const nonEmpty = gridRows[tableEndIdx].cells
+          .slice(0, smartColCount)
+          .filter((c) => c.text.length > 0);
+        const joined = nonEmpty.map((c) => c.text).join(' ');
+        const looksLikeNoteOrSig =
+          nonEmpty.length === 0 ||
+          (nonEmpty.length <= 2 &&
+            !/^(tổng|cộng|thuế|vat)/i.test(joined) &&
+            (/ghi chú|lưu ý|trân trọng|đại diện|giám đốc|người lập|bằng chữ|hiệu lực|điều kiện|thái nguyên|ngày \d+/i.test(
+              joined
+            ) ||
+              (nonEmpty.length === 1 && !joined.startsWith('-'))));
+        if (!looksLikeNoteOrSig) break;
+        tableEndIdx--;
+      }
+    }
+
+    // Build styled table rows, grouping continuation spec lines (only col 1 populated) into previous item row
+    const tableSlice = gridRows.slice(tableStartIdx, tableEndIdx + 1);
+    if (tableSlice.length > 0) {
+      const headerLabels = normalizeRow(tableSlice[0].cells, smartColCount).map((c) =>
+        c.text.toLowerCase()
+      );
+      const groupedRows: Array<Array<{ text: string; isNumeric: boolean; colSpan?: number }>> = [];
+
+      for (let rOffset = 0; rOffset < tableSlice.length; rOffset++) {
+        const norm = normalizeRow(tableSlice[rOffset].cells, smartColCount);
+        const nonEmptyCols = norm
+          .map((c, idx) => (c.text.length > 0 ? idx : -1))
+          .filter((idx) => idx >= 0);
+
+        if (nonEmptyCols.length === 0) continue;
+
+        const firstNonEmptyText = norm[nonEmptyCols[0]]?.text || '';
+        const hasMergeSpan = norm.some((c) => (c.colSpan || 1) > 1);
+        const isSummaryOrTotal = /^(tổng|tổng cộng|cộng|thuế|vat)/i.test(firstNonEmptyText);
+
+        // Continuation line: only description column (col 1) has text, no mergeSpan, not a total row
+        const isContinuation =
+          rOffset > 0 &&
+          groupedRows.length > 1 &&
+          nonEmptyCols.length === 1 &&
+          nonEmptyCols[0] === 1 &&
+          norm[0].text === '' &&
+          !hasMergeSpan &&
+          !isSummaryOrTotal;
+
+        if (isContinuation) {
+          const prevRow = groupedRows[groupedRows.length - 1];
+          prevRow[1] = {
+            ...prevRow[1],
+            text: prevRow[1].text ? `${prevRow[1].text}\n${norm[1].text}` : norm[1].text,
+          };
+          continue;
+        }
+
+        groupedRows.push(norm);
+      }
+
+      const tableRows: TableRow[] = groupedRows.map((norm, rOffset) => {
+        const isHeader = rOffset === 0;
+        const isRomanSection =
+          !isHeader &&
+          /^[IVX]+$/i.test(norm[0]?.text || '') &&
+          Boolean(norm[1]?.text) &&
+          norm.slice(2).every((c) => !c.text);
+        const isTotalRow = norm.some((x) => /^(tổng|tổng cộng|cộng|vat|thuế)/i.test(x.text));
+        const cells: TableRow['cells'] = [];
+
+        if (isRomanSection && smartColCount > 2) {
+          cells.push({
+            content: textToInlines(norm[0].text, true),
+            header: false,
+            align: 'center',
+          });
+          cells.push({
+            content: textToInlines(norm[1].text, true),
+            header: false,
+            align: 'left',
+            colSpan: smartColCount - 1,
+          });
+          return { cells };
+        }
+
+        // Full-row total/summary (e.g. A empty, B..F merged "TỔNG CỘNG (1)+(II)")
+        if (isTotalRow && !norm[0]?.text && norm[1]?.text && (norm[1]?.colSpan || 1) >= smartColCount - 1) {
+          cells.push({
+            content: textToInlines(norm[1].text, true),
+            header: false,
+            align: 'center',
+            colSpan: smartColCount,
+          });
+          return { cells };
+        }
+
+        for (let c = 0; c < norm.length; c++) {
+          const cell = norm[c];
+          const colLabel = headerLabels[c] || '';
+          const isCenterCol = /^(stt|đvt|sl|số lượng)$/i.test(colLabel);
+          const align: 'left' | 'center' | 'right' = isHeader
+            ? 'center'
+            : isCenterCol && cell.text.length <= 12
+            ? 'center'
+            : cell.isNumeric
+            ? 'right'
+            : 'left';
+
+          const clampedSpan =
+            cell.colSpan && cell.colSpan > 1
+              ? Math.min(cell.colSpan, smartColCount - c)
+              : undefined;
+
+          cells.push({
+            content: textToInlines(cell.text, isHeader || isTotalRow),
+            header: isHeader,
+            align,
+            ...(clampedSpan && clampedSpan > 1 ? { colSpan: clampedSpan } : {}),
+          });
+          if (clampedSpan && clampedSpan > 1) {
+            c += clampedSpan - 1;
+          }
+        }
+        return { cells };
+      });
+
       model.body.push({
         type: 'table',
         borders: 'all',
         rows: tableRows,
       });
+    }
+
+    // Trailing notes/signatures: split into borderless 2-column table if both left & right sides exist
+    const footerRows = gridRows.slice(tableEndIdx + 1);
+    if (footerRows.length > 0) {
+      const splitCol = Math.max(2, Math.floor(smartColCount / 2));
+      const leftLines: string[] = [];
+      const rightLines: string[] = [];
+
+      for (const fr of footerRows) {
+        const rowCells = fr.cells.slice(0, smartColCount);
+        const leftPart = rowCells
+          .slice(0, splitCol)
+          .map((c) => c.text)
+          .filter(Boolean)
+          .join(' ')
+          .trim();
+        const rightPart = rowCells
+          .slice(splitCol)
+          .map((c) => c.text)
+          .filter(Boolean)
+          .join(' ')
+          .trim();
+        if (leftPart) leftLines.push(leftPart);
+        if (rightPart) rightLines.push(rightPart);
+      }
+
+      if (leftLines.length > 0 && rightLines.length > 0) {
+        model.body.push({
+          type: 'table',
+          borders: 'none',
+          rows: [
+            {
+              cells: [
+                {
+                  content: textToInlines(leftLines.join('\n')),
+                  align: 'left',
+                },
+                {
+                  content: textToInlines(rightLines.join('\n')),
+                  align: 'center',
+                },
+              ],
+            },
+          ],
+        });
+      } else {
+        for (const lineText of [...leftLines, ...rightLines]) {
+          model.body.push({
+            type: 'paragraph',
+            style: { align: 'left', firstLineIndentMm: 0, spaceAfterPt: 4 },
+            content: textToInlines(lineText),
+          });
+        }
+      }
     }
   }
 

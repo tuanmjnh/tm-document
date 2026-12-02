@@ -106,10 +106,10 @@ export const OPERATIONS: OperationDef[] = [
     label: 'So sánh & Đối chiếu văn bản (Diff)',
     labelEn: 'Document Diff & Version Comparison',
     description:
-      'Đối chiếu 2 tệp Word (.docx), PDF, văn bản hoặc 2 phiên bản đã lưu với tô màu từng từ thêm/xóa/sửa và xuất biên bản.',
+      'Đối chiếu 2 tệp Word (.docx), Excel (.xlsx), PowerPoint (.pptx), PDF, ODT/ODS, RTF, CSV, JSON hoặc 2 phiên bản đã lưu với tô màu từng từ thêm/xóa/sửa và xuất biên bản.',
     descriptionEn:
-      'Compare two Word, PDF, text files, or saved versions side by side with inline word-level diffing and HTML/DOCX report export.',
-    inputs: ['docx', 'pdf', 'md', 'html', 'txt'],
+      'Compare Word, Excel, PowerPoint, PDF, OpenDocument, RTF, CSV, JSON, text files, or saved versions side by side with inline word-level diffing and HTML/DOCX report export.',
+    inputs: ['docx', 'xlsx', 'pdf', 'md', 'html', 'csv', 'json', 'xml', 'txt'],
     outputs: ['docx', 'html'],
     runtime: 'browser',
     runtimeLabel: 'Xử lý trên máy bạn',

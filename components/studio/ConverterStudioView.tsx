@@ -25,6 +25,16 @@ import {
   parseTextToDocModel,
 } from '@/shared/engine/parsers';
 import { renderDocModel, type RenderResult } from '@/shared/engine/renderers';
+import {
+  detectRecommendedDocxPreset,
+  getDocxPreset,
+  type DocxPresetId,
+} from '@/shared/engine/docx-presets';
+import { executeAiPrompt, resolveActiveAiProvider } from '@/lib/ai/execute-ai-prompt';
+import { Modal } from '@/components/ui/Overlays';
+import { DocxPresetGallery } from '@/components/studio/converter/DocxPresetGallery';
+import { autoFixDocModelSpelling } from '@/shared/spellcheck/docmodel-apply';
+import { loadCustomSpellDictionary } from '@/shared/spellcheck/registry';
 import { packageFilesAsZip } from '@/shared/image/image-tools';
 import { autoFixDocModel, type StyleProfile } from '@/shared/profiles/vn-profiles';
 import type { DocModel } from '@/shared/docmodel/schema';
@@ -51,6 +61,10 @@ interface ConverterPageOptions extends Record<string, unknown> {
   targetFormat: FormatId;
   applyVnProfile: boolean;
   selectedProfileId: string;
+  xlsxLayout: 'smart' | 'table';
+  docxOrientation: 'auto' | 'portrait' | 'landscape';
+  docxTableStyle: 'original' | 'styled';
+  docxPreset: DocxPresetId;
 }
 
 const VALID_PASTE_FORMATS: FormatId[] = ['md', 'txt', 'html', 'json', 'csv'];
@@ -68,6 +82,25 @@ function validateConverterOptions(raw: Record<string, unknown>): Partial<Convert
   }
   if (typeof raw.applyVnProfile === 'boolean') out.applyVnProfile = raw.applyVnProfile;
   if (typeof raw.selectedProfileId === 'string') out.selectedProfileId = raw.selectedProfileId;
+  if (raw.xlsxLayout === 'smart' || raw.xlsxLayout === 'table') out.xlsxLayout = raw.xlsxLayout;
+  if (
+    raw.docxOrientation === 'auto' ||
+    raw.docxOrientation === 'portrait' ||
+    raw.docxOrientation === 'landscape'
+  ) {
+    out.docxOrientation = raw.docxOrientation;
+  }
+  if (raw.docxTableStyle === 'original' || raw.docxTableStyle === 'styled') {
+    out.docxTableStyle = raw.docxTableStyle;
+  }
+  if (
+    raw.docxPreset === 'original' ||
+    raw.docxPreset === 'quotation' ||
+    raw.docxPreset === 'official_vn' ||
+    raw.docxPreset === 'modern_table'
+  ) {
+    out.docxPreset = raw.docxPreset;
+  }
   return out;
 }
 
@@ -123,10 +156,22 @@ export function ConverterStudioView({
       targetFormat: 'docx',
       applyVnProfile: true,
       selectedProfileId: profiles[0]?.id || 'vn-nd30-2020',
+      xlsxLayout: 'smart',
+      docxOrientation: 'auto',
+      docxTableStyle: 'original',
+      docxPreset: 'original',
     },
     validateConverterOptions
   );
-  const { pasteFormat, targetFormat, applyVnProfile } = convOpts;
+  const {
+    pasteFormat,
+    targetFormat,
+    applyVnProfile,
+    xlsxLayout,
+    docxOrientation,
+    docxTableStyle,
+    docxPreset,
+  } = convOpts;
   const selectedProfileId =
     profiles.some((p) => p.id === convOpts.selectedProfileId)
       ? convOpts.selectedProfileId
@@ -135,6 +180,26 @@ export function ConverterStudioView({
   const setTargetFormat = (next: FormatId) => setConvOpt('targetFormat', next);
   const setApplyVnProfile = (next: boolean) => setConvOpt('applyVnProfile', next);
   const setSelectedProfileId = (next: string) => setConvOpt('selectedProfileId', next);
+  const setXlsxLayout = (next: 'smart' | 'table') => setConvOpt('xlsxLayout', next);
+  const setDocxOrientation = (next: 'auto' | 'portrait' | 'landscape') =>
+    setConvOpt('docxOrientation', next);
+  const setDocxTableStyle = (next: 'original' | 'styled') =>
+    setConvOpt('docxTableStyle', next);
+
+  const handleSelectDocxPreset = (presetId: DocxPresetId) => {
+    const preset = getDocxPreset(presetId);
+    setConvOpt('docxPreset', preset.id);
+    setXlsxLayout(preset.xlsxLayout);
+    setDocxTableStyle(preset.tableStyle);
+    setDocxOrientation(preset.orientation);
+    setApplyVnProfile(preset.applyVnProfile);
+  };
+
+  const [spellcheckEnabled, setSpellcheckEnabled] = useState(true);
+  const [aiPolishEnabled, setAiPolishEnabled] = useState(false);
+  const [a4PreviewOpen, setA4PreviewOpen] = useState(false);
+  const [a4PreviewHtml, setA4PreviewHtml] = useState('');
+  const [a4PreviewLoading, setA4PreviewLoading] = useState(false);
 
   const [sourceFiles, setSourceFiles] = useState<File[]>([]);
   const [pasteText, setPasteText] = useState('');
@@ -145,6 +210,95 @@ export function ConverterStudioView({
   const [isDragOver, setIsDragOver] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [batchProgress, setBatchProgress] = useState<BatchProgressState>(EMPTY_PROGRESS);
+
+  const activeAiProvider = resolveActiveAiProvider(aiProviders, selectedProviderId);
+  const recommendedDocxPreset = detectRecommendedDocxPreset(sourceFiles[0]?.name);
+
+  function autoFixSpellcheckInDocModel(inputModel: DocModel): { model: DocModel; fixedCount: number } {
+    return autoFixDocModelSpelling(inputModel, loadCustomSpellDictionary());
+  }
+
+  async function polishDocModelHeadingsWithAi(inputModel: DocModel): Promise<DocModel> {
+    if (!activeAiProvider) return inputModel;
+    const textEntries: Array<{ index: number; text: string }> = [];
+    inputModel.body.forEach((blk, idx) => {
+      if (blk.type === 'heading' || blk.type === 'paragraph') {
+        const line = blk.content
+          .map((n) => (n.type === 'text' ? n.text : n.type === 'break' ? '\n' : ''))
+          .join('')
+          .trim();
+        if (line) textEntries.push({ index: idx, text: line });
+      }
+    });
+    if (textEntries.length === 0) return inputModel;
+
+    try {
+      const prompt =
+        'Hãy chuẩn hóa chính tả, dấu câu và cách viết hoa tiếng Việt cho danh sách các dòng tiêu đề/ghi chú JSON sau đây (giữ nguyên số điện thoại, email, tên riêng, số tiền). Chỉ trả về đúng JSON array chuỗi string cùng số lượng phần tử:\n' +
+        JSON.stringify(textEntries.map((e) => e.text));
+      const res = await executeAiPrompt({
+        aiProviders,
+        providerId: selectedProviderId,
+        model: selectedModel,
+        prompt,
+        isOnline,
+        jobLabel: isEn ? 'AI Layout Polish' : 'AI chuẩn hóa tiêu đề',
+        onDataChanged,
+      });
+      const jsonMatch = res.outputText.match(/\[[\s\S]*\]/);
+      if (!jsonMatch) return inputModel;
+      const polished = JSON.parse(jsonMatch[0]) as unknown;
+      if (!Array.isArray(polished) || polished.length !== textEntries.length) return inputModel;
+
+      const cloned = structuredClone(inputModel);
+      textEntries.forEach((entry, i) => {
+        const nextText = typeof polished[i] === 'string' ? polished[i].trim() : '';
+        if (!nextText) return;
+        const target = cloned.body[entry.index];
+        if (target && (target.type === 'heading' || target.type === 'paragraph')) {
+          const isBold = target.content.some((n) => n.type === 'text' && n.marks?.includes('bold'));
+          target.content = [{ type: 'text', text: nextText, marks: isBold ? ['bold'] : undefined }];
+        }
+      });
+      return cloned;
+    } catch {
+      return inputModel;
+    }
+  }
+
+  const handleOpenA4Preview = async () => {
+    setA4PreviewLoading(true);
+    setError(null);
+    try {
+      const activeProfile = profiles.find((p) => p.id === selectedProfileId) || profiles[0];
+      let model: DocModel;
+      if (sourceFiles.length > 0) {
+        model = await parseFileToDocModel(sourceFiles[0], undefined, { layout: xlsxLayout });
+      } else if (pasteText.trim()) {
+        model = parseTextToDocModel(pasteText, pasteFormat, 'preview');
+      } else {
+        return;
+      }
+      if (applyVnProfile && activeProfile) {
+        model = autoFixDocModel(model, activeProfile).model;
+      }
+      if (spellcheckEnabled) {
+        model = autoFixSpellcheckInDocModel(model).model;
+      }
+      const rendered = await renderDocModel(
+        model,
+        'html',
+        applyVnProfile ? activeProfile : undefined,
+        { orientation: docxOrientation, tableStyle: docxTableStyle }
+      );
+      setA4PreviewHtml(rendered.previewText || '');
+      setA4PreviewOpen(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t.converter.convertError);
+    } finally {
+      setA4PreviewLoading(false);
+    }
+  };
 
   const downloadBlob = (blob: Blob, filename: string) => {
     const url = URL.createObjectURL(blob);
@@ -222,7 +376,7 @@ export function ConverterStudioView({
         try {
           let model: DocModel;
           if (entry.file) {
-            model = await parseFileToDocModel(entry.file);
+            model = await parseFileToDocModel(entry.file, undefined, { layout: xlsxLayout });
             await saveLibraryFile({
               root: 'input',
               folder: t.converter.folderName,
@@ -243,10 +397,21 @@ export function ConverterStudioView({
             fixCount = fixed.applied.length;
           }
 
+          if (targetFormat === 'docx' && spellcheckEnabled) {
+            const spellRes = autoFixSpellcheckInDocModel(model);
+            model = spellRes.model;
+            fixCount += spellRes.fixedCount;
+          }
+
+          if (targetFormat === 'docx' && aiPolishEnabled && isOnline && resolveActiveAiProvider(aiProviders, selectedProviderId)) {
+            model = await polishDocModelHeadingsWithAi(model);
+          }
+
           const rendered = await renderDocModel(
             model,
             targetFormat,
-            applyVnProfile ? profile : undefined
+            applyVnProfile ? profile : undefined,
+            { orientation: docxOrientation, tableStyle: docxTableStyle }
           );
 
           const artifact = await saveLibraryFile({
@@ -631,6 +796,23 @@ export function ConverterStudioView({
                 ))}
               </AppSelect>
             )}
+
+            {targetFormat === 'docx' && (
+              <DocxPresetGallery
+                value={docxPreset}
+                recommendedId={recommendedDocxPreset}
+                isEn={isEn}
+                canPreview={sourceFiles.length > 0 || Boolean(pasteText.trim())}
+                previewLoading={a4PreviewLoading}
+                spellcheckEnabled={spellcheckEnabled}
+                aiPolishEnabled={aiPolishEnabled}
+                aiAvailable={Boolean(isOnline && activeAiProvider)}
+                onSelect={handleSelectDocxPreset}
+                onPreview={handleOpenA4Preview}
+                onToggleSpellcheck={setSpellcheckEnabled}
+                onToggleAiPolish={setAiPolishEnabled}
+              />
+            )}
           </div>
 
           {error && (
@@ -831,6 +1013,21 @@ export function ConverterStudioView({
         }}
         applyLabel={isEn ? 'Load into Converter Input' : 'Nạp vào khung Chuyển đổi'}
       />
+
+      <Modal
+        open={a4PreviewOpen}
+        onClose={() => setA4PreviewOpen(false)}
+        title={isEn ? 'A4 Word Layout Preview' : 'Xem trước bố cục trang A4'}
+        subtitle={sourceFiles[0]?.name || 'Preview'}
+        maxWidthClass="max-w-4xl"
+      >
+        <iframe
+          title="Word A4 Preview"
+          srcDoc={a4PreviewHtml}
+          sandbox=""
+          className="h-[70vh] w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-white"
+        />
+      </Modal>
         </>
       )}
     </div>
