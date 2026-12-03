@@ -297,6 +297,8 @@ export function applyAllSpellFixes(text: string, issues: SpellIssue[]): string {
   return next;
 }
 
+export const CUSTOM_DICTIONARY_CHANGED_EVENT = 'tm-spell-custom-dict-changed';
+
 export function loadCustomSpellDictionary(): string[] {
   if (typeof window === 'undefined') return [];
   try {
@@ -324,9 +326,46 @@ export function saveCustomSpellDictionary(words: string[]): string[] {
   if (typeof window !== 'undefined') {
     try {
       window.localStorage.setItem(CUSTOM_DICTIONARY_STORAGE_KEY, JSON.stringify(clean));
+      window.dispatchEvent(
+        new CustomEvent(CUSTOM_DICTIONARY_CHANGED_EVENT, { detail: { words: clean } })
+      );
     } catch {
       // ignore storage quota errors
     }
   }
   return clean;
+}
+
+export function addWordToCustomSpellDictionary(word: string): string[] {
+  const clean = word.trim().toLowerCase();
+  const current = loadCustomSpellDictionary();
+  if (!clean) return current;
+  return saveCustomSpellDictionary([...current, clean]);
+}
+
+export function removeWordFromCustomSpellDictionary(word: string): string[] {
+  const clean = word.trim().toLowerCase();
+  const current = loadCustomSpellDictionary();
+  return saveCustomSpellDictionary(current.filter((w) => w !== clean));
+}
+
+export function subscribeCustomSpellDictionary(
+  listener: (words: string[]) => void
+): () => void {
+  if (typeof window === 'undefined') return () => undefined;
+  const handleCustom = (ev: Event) => {
+    const detail = (ev as CustomEvent<{ words?: string[] }>).detail;
+    listener(Array.isArray(detail?.words) ? detail.words : loadCustomSpellDictionary());
+  };
+  const handleStorage = (ev: StorageEvent) => {
+    if (ev.key === CUSTOM_DICTIONARY_STORAGE_KEY) {
+      listener(loadCustomSpellDictionary());
+    }
+  };
+  window.addEventListener(CUSTOM_DICTIONARY_CHANGED_EVENT, handleCustom);
+  window.addEventListener('storage', handleStorage);
+  return () => {
+    window.removeEventListener(CUSTOM_DICTIONARY_CHANGED_EVENT, handleCustom);
+    window.removeEventListener('storage', handleStorage);
+  };
 }

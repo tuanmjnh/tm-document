@@ -1,17 +1,49 @@
 'use client';
 
 import { useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { AnimatePresence, motion } from 'motion/react';
-import { Dices, FilePenLine, KeyRound, Shapes, SpellCheck2, Type } from 'lucide-react';
+import { Dices, FilePenLine, KeyRound, Loader2, Shapes, SpellCheck2, Type } from 'lucide-react';
 import { useI18n } from '@/lib/i18n/I18nProvider';
 import { BasePage, PageHeader } from '@/components/ui/BasePage';
 import type { UserAiProvider } from '@/shared/providers/catalog';
-import { UtilitiesTextPanel } from './UtilitiesTextPanel';
-import { UtilitiesEncodePanel } from './UtilitiesEncodePanel';
-import { UtilitiesRandomPanel } from './UtilitiesRandomPanel';
-import { UtilitiesIconsPanel } from './UtilitiesIconsPanel';
-import { UtilitiesEditorPanel } from './UtilitiesEditorPanel';
-import { VisualSpellcheckPanel } from '@/components/studio/spellcheck/VisualSpellcheckPanel';
+
+function UtilityPanelFallback() {
+  return (
+    <div className="glass-surface rounded-xl p-10 flex items-center justify-center gap-2 text-xs text-slate-400">
+      <Loader2 className="h-4 w-4 animate-spin text-blue-500" />
+      <span>Đang tải tiện ích...</span>
+    </div>
+  );
+}
+
+const UtilitiesTextPanel = dynamic(
+  () => import('./UtilitiesTextPanel').then((m) => m.UtilitiesTextPanel),
+  { ssr: false, loading: UtilityPanelFallback }
+);
+const UtilitiesEncodePanel = dynamic(
+  () => import('./UtilitiesEncodePanel').then((m) => m.UtilitiesEncodePanel),
+  { ssr: false, loading: UtilityPanelFallback }
+);
+const UtilitiesRandomPanel = dynamic(
+  () => import('./UtilitiesRandomPanel').then((m) => m.UtilitiesRandomPanel),
+  { ssr: false, loading: UtilityPanelFallback }
+);
+const UtilitiesIconsPanel = dynamic(
+  () => import('./UtilitiesIconsPanel').then((m) => m.UtilitiesIconsPanel),
+  { ssr: false, loading: UtilityPanelFallback }
+);
+const UtilitiesEditorPanel = dynamic(
+  () => import('./UtilitiesEditorPanel').then((m) => m.UtilitiesEditorPanel),
+  { ssr: false, loading: UtilityPanelFallback }
+);
+const VisualSpellcheckPanel = dynamic(
+  () =>
+    import('@/components/studio/spellcheck/VisualSpellcheckPanel').then(
+      (m) => m.VisualSpellcheckPanel
+    ),
+  { ssr: false, loading: UtilityPanelFallback }
+);
 
 export type UtilityTabId = 'text' | 'spellcheck' | 'encode' | 'random' | 'icons' | 'editor';
 

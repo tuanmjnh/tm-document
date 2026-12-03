@@ -41,6 +41,27 @@ import { useI18n } from '@/lib/i18n/I18nProvider';
 import { CompactButton } from '@/components/ui/BasePage';
 import { AppSelect } from '@/components/ui/select';
 import { VnTiptapShortcutsModal } from '@/components/studio/editor/VnTiptapShortcutsModal';
+import {
+  addWordToCustomSpellDictionary,
+  loadCustomSpellDictionary,
+  subscribeCustomSpellDictionary,
+} from '@/shared/spellcheck/registry';
+import {
+  applyAllInlineSpellFixes,
+  applyInlineSpellFix,
+  createInlineSpellcheckExtension,
+  getInlineIssueIgnoreKey,
+  getInlineSpellIssues,
+  triggerInlineSpellRecheck,
+  type InlineSpellIssue,
+  type InlineSpellLangMode,
+  type InlineSpellOptions,
+} from '@/components/studio/editor/tiptap-spellcheck';
+import {
+  TiptapInlineSpellPopover,
+  TiptapSpellcheckControls,
+  type ActiveInlineSpellPopup,
+} from '@/components/studio/editor/TiptapInlineSpellPopover';
 
 export interface VnTiptapEditorProps {
   docId: string;
@@ -214,14 +235,39 @@ export function VnTiptapEditor({
 
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [idbDraftSavedAt, setIdbDraftSavedAt] = useState<string | null>(null);
+  const [spellEnabled, setSpellEnabled] = useState(true);
+  const [spellLangMode, setSpellLangMode] = useState<InlineSpellLangMode>('auto');
+  const [customDict, setCustomDict] = useState<string[]>(() => loadCustomSpellDictionary());
+  const [ignoredSpellKeys, setIgnoredSpellKeys] = useState<string[]>([]);
+  const [inlineSpellIssues, setInlineSpellIssues] = useState<InlineSpellIssue[]>([]);
+  const [activeSpellPopup, setActiveSpellPopup] = useState<ActiveInlineSpellPopup | null>(null);
+
   const lastEmittedHtmlRef = useRef<string>(value);
   const onChangeRef = useRef(onChange);
   const onSaveRequestRef = useRef(onSaveRequest);
   const draftTimerRef = useRef<number | null>(null);
 
+  const ignoredSpellSet = useMemo(() => new Set(ignoredSpellKeys), [ignoredSpellKeys]);
+  const spellOptionsRef = useRef<InlineSpellOptions>({
+    enabled: spellEnabled,
+    langMode: spellLangMode,
+    customDictionary: customDict,
+    ignoredSignatures: ignoredSpellSet,
+    onIssuesChange: setInlineSpellIssues,
+  });
+
+  useEffect(() => subscribeCustomSpellDictionary(setCustomDict), []);
+
   useEffect(() => {
     onChangeRef.current = onChange;
     onSaveRequestRef.current = onSaveRequest;
+    spellOptionsRef.current = {
+      enabled: spellEnabled,
+      langMode: spellLangMode,
+      customDictionary: customDict,
+      ignoredSignatures: ignoredSpellSet,
+      onIssuesChange: setInlineSpellIssues,
+    };
   });
 
   useEffect(() => {
@@ -246,6 +292,7 @@ export function VnTiptapEditor({
   }, [docId]);
 
   const vnShortcutsExt = useMemo(() => createVnAdminShortcutsExtension(docId), [docId]);
+  const inlineSpellExt = useMemo(() => createInlineSpellcheckExtension(spellOptionsRef), []);
 
   const editor = useEditor({
     immediatelyRender: false,
@@ -275,6 +322,7 @@ export function VnTiptapEditor({
       TextStyle,
       Color,
       vnShortcutsExt,
+      inlineSpellExt,
     ],
     content: value,
     editorProps: {
@@ -322,6 +370,43 @@ export function VnTiptapEditor({
       editor.commands.setContent(value, { emitUpdate: false });
     }
   }, [editor, value, docId]);
+
+  // Re-run inline spellcheck decorations whenever settings, custom dictionary, or ignored items change
+  useEffect(() => {
+    if (!editor) return;
+    spellOptionsRef.current = {
+      enabled: spellEnabled,
+      langMode: spellLangMode,
+      customDictionary: customDict,
+      ignoredSignatures: ignoredSpellSet,
+      onIssuesChange: setInlineSpellIssues,
+    };
+    triggerInlineSpellRecheck(editor);
+  }, [editor, spellEnabled, spellLangMode, customDict, ignoredSpellSet]);
+
+  const fixableSpellCount = useMemo(
+    () => inlineSpellIssues.filter((item) => item.suggestions.length > 0).length,
+    [inlineSpellIssues]
+  );
+
+  const handleEditorSurfaceClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!spellEnabled || !editor) return;
+    const target = (e.target as HTMLElement | null)?.closest?.('[data-spell-issue-id]') as HTMLElement | null;
+    if (!target) {
+      setActiveSpellPopup(null);
+      return;
+    }
+    const issueId = target.getAttribute('data-spell-issue-id');
+    if (!issueId) return;
+    const latestIssues = getInlineSpellIssues(editor);
+    const matched = latestIssues.find((item) => item.id === issueId);
+    if (!matched) return;
+    const rect = target.getBoundingClientRect();
+    setActiveSpellPopup({
+      issue: matched,
+      rect: { top: rect.top, bottom: rect.bottom, left: rect.left, width: rect.width },
+    });
+  };
 
   const stats = useMemo(() => htmlToPlainStats(value), [value]);
 
@@ -601,20 +686,38 @@ export function VnTiptapEditor({
           </CompactButton>
         </div>
 
-        <CompactButton
-          type="button"
-          variant="ghost"
-          size="xs"
-          onClick={() => setShortcutsOpen(true)}
-          title={
-            isEn
-              ? 'Vietnamese Decree 30/2020 Keyboard Shortcuts (Ctrl+/)'
-              : 'Bảng phím tắt thể thức NĐ 30/2020 (Ctrl+/)'
-          }
-        >
-          <Keyboard className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
-          <span>{isEn ? 'Shortcuts (Ctrl+/)' : 'Phím tắt NĐ 30'}</span>
-        </CompactButton>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <TiptapSpellcheckControls
+            enabled={spellEnabled}
+            onToggleEnabled={() => {
+              setSpellEnabled((prev) => !prev);
+              setActiveSpellPopup(null);
+            }}
+            langMode={spellLangMode}
+            onLangModeChange={setSpellLangMode}
+            issueCount={inlineSpellIssues.length}
+            fixableCount={fixableSpellCount}
+            onFixAll={() => {
+              applyAllInlineSpellFixes(editor, getInlineSpellIssues(editor));
+              setActiveSpellPopup(null);
+            }}
+            isEn={isEn}
+          />
+          <CompactButton
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={() => setShortcutsOpen(true)}
+            title={
+              isEn
+                ? 'Vietnamese Decree 30/2020 Keyboard Shortcuts (Ctrl+/)'
+                : 'Bảng phím tắt thể thức NĐ 30/2020 (Ctrl+/)'
+            }
+          >
+            <Keyboard className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+            <span>{isEn ? 'Shortcuts (Ctrl+/)' : 'Phím tắt NĐ 30'}</span>
+          </CompactButton>
+        </div>
       </div>
 
       {/* Contextual Table Actions */}
@@ -668,6 +771,7 @@ export function VnTiptapEditor({
       <div
         className="tiptap-editor flex-1 min-h-[340px] max-h-[620px] overflow-y-auto"
         style={{ fontFamily: `"${fontFamily}", "Times New Roman", Georgia, serif` }}
+        onClick={handleEditorSurfaceClick}
       >
         <EditorContent editor={editor} />
       </div>
@@ -714,6 +818,26 @@ export function VnTiptapEditor({
           <span className="hidden sm:inline text-slate-400">Tiptap v3</span>
         </div>
       </div>
+
+      {/* Inline Click-to-Fix Spellcheck Popover (Portal) */}
+      <TiptapInlineSpellPopover
+        active={activeSpellPopup}
+        isEn={isEn}
+        onApply={(issue, replacement) => {
+          applyInlineSpellFix(editor, issue, replacement);
+          setActiveSpellPopup(null);
+        }}
+        onIgnore={(issue) => {
+          const key = getInlineIssueIgnoreKey(issue);
+          setIgnoredSpellKeys((prev) => (prev.includes(key) ? prev : [...prev, key]));
+          setActiveSpellPopup(null);
+        }}
+        onAddToDictionary={(word) => {
+          addWordToCustomSpellDictionary(word);
+          setActiveSpellPopup(null);
+        }}
+        onClose={() => setActiveSpellPopup(null)}
+      />
 
       {/* Dedicated Decree 30/2020 Keyboard Shortcuts Reference Modal */}
       <VnTiptapShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />

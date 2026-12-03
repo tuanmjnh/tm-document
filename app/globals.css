@@ -317,3 +317,51 @@
   border-color: rgba(148, 163, 184, 0.3) !important;
 }
 
+/* Inline Tiptap Spellcheck Wavy Underlines */
+.tm-spell-inline-error,
+.tm-spell-inline-warning,
+.tm-spell-inline-style {
+  text-decoration-line: underline;
+  text-decoration-style: wavy;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1.5px;
+  border-radius: 2px;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.tm-spell-inline-error {
+  text-decoration-color: rgba(239, 68, 68, 0.88);
+  background-color: rgba(239, 68, 68, 0.08);
+}
+.tm-spell-inline-error:hover {
+  background-color: rgba(239, 68, 68, 0.18);
+}
+.dark .tm-spell-inline-error {
+  text-decoration-color: rgba(248, 113, 113, 0.92);
+  background-color: rgba(239, 68, 68, 0.14);
+}
+
+.tm-spell-inline-warning {
+  text-decoration-color: rgba(217, 119, 6, 0.88);
+  background-color: rgba(245, 158, 11, 0.09);
+}
+.tm-spell-inline-warning:hover {
+  background-color: rgba(245, 158, 11, 0.2);
+}
+.dark .tm-spell-inline-warning {
+  text-decoration-color: rgba(251, 191, 36, 0.9);
+  background-color: rgba(245, 158, 11, 0.14);
+}
+
+.tm-spell-inline-style {
+  text-decoration-color: rgba(37, 99, 235, 0.78);
+  background-color: rgba(59, 130, 246, 0.07);
+}
+.tm-spell-inline-style:hover {
+  background-color: rgba(59, 130, 246, 0.16);
+}
+.dark .tm-spell-inline-style {
+  text-decoration-color: rgba(96, 165, 250, 0.85);
+  background-color: rgba(59, 130, 246, 0.13);
+}

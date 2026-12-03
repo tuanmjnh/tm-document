@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import {
   Save,
   Download,
@@ -45,8 +46,6 @@ import {
   type AppliedFix,
   type StyleProfile,
 } from '@/shared/profiles/vn-profiles';
-import { renderDocModel } from '@/shared/engine/renderers';
-import { parseFileToDocModel } from '@/shared/engine/parsers';
 import {
   saveAiProvider,
   saveDoc,
@@ -61,7 +60,6 @@ import { dispatchSmartNotification } from '@/lib/pwa/notifications';
 import { isLoopbackUrl, type UserAiProvider } from '@/shared/providers/catalog';
 import { getSessionSecret } from '@/lib/providers/session-vault';
 import { ModelSelector } from '@/components/ai/ModelSelector';
-import { AiPromptPanel } from '@/components/ai/AiPromptPanel';
 import { DropdownActions, Modal } from '@/components/ui/Overlays';
 import { useI18n } from '@/lib/i18n/I18nProvider';
 import { usePageOptions } from '@/lib/storage/page-options';
@@ -75,13 +73,7 @@ import {
   type VnJsonTemplateRecord,
 } from '@/shared/docmodel/vn-json-templates';
 import { VnTiptapEditor } from '@/components/studio/editor/VnTiptapEditor';
-import {
-  VnJsonTemplateManagerModal,
-  type VnJsonTemplateModalTab,
-} from '@/components/studio/editor/VnJsonTemplateManagerModal';
-import { EditorFloatingAiMenu } from '@/components/studio/editor/EditorFloatingAiMenu';
-import { DocumentChatPanel } from '@/components/studio/editor/DocumentChatPanel';
-import { VisualSpellcheckPanel } from '@/components/studio/spellcheck/VisualSpellcheckPanel';
+import type { VnJsonTemplateModalTab } from '@/components/studio/editor/VnJsonTemplateManagerModal';
 import {
   applySpellReplacementToDocModel,
   extractSpellcheckTextFromDocModel,
@@ -94,6 +86,46 @@ import {
   saveEditorAutoDraft,
   type EditorAutoSaveDraft,
 } from '@/lib/storage/autosave-drafts';
+
+function PanelLoadingFallback() {
+  return (
+    <div className="flex items-center justify-center gap-2 py-8 text-xs text-slate-400">
+      <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-500" />
+      <span>Đang tải công cụ...</span>
+    </div>
+  );
+}
+
+const AiPromptPanel = dynamic(
+  () => import('@/components/ai/AiPromptPanel').then((m) => m.AiPromptPanel),
+  { ssr: false, loading: PanelLoadingFallback }
+);
+
+const DocumentChatPanel = dynamic(
+  () => import('@/components/studio/editor/DocumentChatPanel').then((m) => m.DocumentChatPanel),
+  { ssr: false, loading: PanelLoadingFallback }
+);
+
+const VisualSpellcheckPanel = dynamic(
+  () => import('@/components/studio/spellcheck/VisualSpellcheckPanel').then((m) => m.VisualSpellcheckPanel),
+  { ssr: false, loading: PanelLoadingFallback }
+);
+
+const VnJsonTemplateManagerModal = dynamic(
+  () =>
+    import('@/components/studio/editor/VnJsonTemplateManagerModal').then(
+      (m) => m.VnJsonTemplateManagerModal
+    ),
+  { ssr: false }
+);
+
+const EditorFloatingAiMenu = dynamic(
+  () =>
+    import('@/components/studio/editor/EditorFloatingAiMenu').then(
+      (m) => m.EditorFloatingAiMenu
+    ),
+  { ssr: false }
+);
 
 interface EditorPageOptions extends Record<string, unknown> {
   mode: 'edit' | 'preview';
@@ -370,6 +402,7 @@ export function DocumentEditorView({
 
   const handleImportFile = async (file: File) => {
     try {
+      const { parseFileToDocModel } = await import('@/shared/engine/parsers');
       const model = await parseFileToDocModel(file);
       const newDoc: StoredDoc = {
         id: `doc-${Date.now()}`,
@@ -538,6 +571,7 @@ export function DocumentEditorView({
     setExporting(fmt);
     const jobId = `job-${Date.now()}`;
     try {
+      const { renderDocModel } = await import('@/shared/engine/renderers');
       const rendered = await renderDocModel(activeDoc.model, fmt, activeProfile);
       const savedFile = await saveLibraryFile({
         root: 'output',
@@ -2683,15 +2717,17 @@ export function DocumentEditorView({
       </Modal>
 
       {/* Decree 30/2020 JSON Template Manager Modal (IndexedDB) */}
-      <VnJsonTemplateManagerModal
-        open={jsonTemplateModalOpen}
-        initialTab={jsonTemplateInitialTab}
-        onClose={() => setJsonTemplateModalOpen(false)}
-        currentTitle={activeDoc.title}
-        currentProfileId={activeDoc.profileId}
-        currentModel={activeDoc.model}
-        onApplyTemplate={handleApplyJsonTemplate}
-      />
+      {jsonTemplateModalOpen && (
+        <VnJsonTemplateManagerModal
+          open={jsonTemplateModalOpen}
+          initialTab={jsonTemplateInitialTab}
+          onClose={() => setJsonTemplateModalOpen(false)}
+          currentTitle={activeDoc.title}
+          currentProfileId={activeDoc.profileId}
+          currentModel={activeDoc.model}
+          onApplyTemplate={handleApplyJsonTemplate}
+        />
+      )}
 
       {/* Floating Glass Action Menu for Quick AI Assistance */}
       <EditorFloatingAiMenu

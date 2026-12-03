@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -35,6 +35,7 @@ import {
   mergeAndSortSpellIssues,
   runLocalSpellcheck,
   saveCustomSpellDictionary,
+  subscribeCustomSpellDictionary,
 } from '@/shared/spellcheck/registry';
 import {
   buildAiSpellcheckPrompt,
@@ -170,6 +171,7 @@ export function VisualSpellcheckPanel({
   const [langMode, setLangMode] = useState<LanguageFilterMode>('auto');
   const [categoryFilter, setCategoryFilter] = useState<SpellIssueCategory | 'all'>('all');
   const [customDict, setCustomDict] = useState<string[]>(() => loadCustomSpellDictionary());
+  useEffect(() => subscribeCustomSpellDictionary(setCustomDict), []);
   const [ignoredSigs, setIgnoredSigs] = useState<string[]>([]);
   const [activeIssueId, setActiveIssueId] = useState<string | null>(null);
 

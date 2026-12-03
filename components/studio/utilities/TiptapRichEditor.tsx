@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import TextAlign from '@tiptap/extension-text-align';
@@ -40,6 +40,27 @@ import { CompactButton } from '@/components/ui/BasePage';
 import { TextInput } from '@/components/ui/FormControls';
 import { AppSelect } from '@/components/ui/select';
 import { Modal } from '@/components/ui/Overlays';
+import {
+  addWordToCustomSpellDictionary,
+  loadCustomSpellDictionary,
+  subscribeCustomSpellDictionary,
+} from '@/shared/spellcheck/registry';
+import {
+  applyAllInlineSpellFixes,
+  applyInlineSpellFix,
+  createInlineSpellcheckExtension,
+  getInlineIssueIgnoreKey,
+  getInlineSpellIssues,
+  triggerInlineSpellRecheck,
+  type InlineSpellIssue,
+  type InlineSpellLangMode,
+  type InlineSpellOptions,
+} from '@/components/studio/editor/tiptap-spellcheck';
+import {
+  TiptapInlineSpellPopover,
+  TiptapSpellcheckControls,
+  type ActiveInlineSpellPopup,
+} from '@/components/studio/editor/TiptapInlineSpellPopover';
 
 export interface TiptapRichEditorProps {
   value: string;
@@ -82,7 +103,8 @@ const TEXT_COLOR_PRESETS = [
 ];
 
 export function TiptapRichEditor({ value, onChange, placeholder }: TiptapRichEditorProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isEn = locale === 'en';
   const [linkModalOpen, setLinkModalOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
   const [linkError, setLinkError] = useState('');
@@ -91,6 +113,36 @@ export function TiptapRichEditor({ value, onChange, placeholder }: TiptapRichEdi
   const [imageUrl, setImageUrl] = useState('');
   const [imageAlt, setImageAlt] = useState('');
   const [imageError, setImageError] = useState('');
+
+  const [spellEnabled, setSpellEnabled] = useState(true);
+  const [spellLangMode, setSpellLangMode] = useState<InlineSpellLangMode>('auto');
+  const [customDict, setCustomDict] = useState<string[]>(() => loadCustomSpellDictionary());
+  const [ignoredSpellKeys, setIgnoredSpellKeys] = useState<string[]>([]);
+  const [inlineSpellIssues, setInlineSpellIssues] = useState<InlineSpellIssue[]>([]);
+  const [activeSpellPopup, setActiveSpellPopup] = useState<ActiveInlineSpellPopup | null>(null);
+
+  const ignoredSpellSet = useMemo(() => new Set(ignoredSpellKeys), [ignoredSpellKeys]);
+  const spellOptionsRef = useRef<InlineSpellOptions>({
+    enabled: spellEnabled,
+    langMode: spellLangMode,
+    customDictionary: customDict,
+    ignoredSignatures: ignoredSpellSet,
+    onIssuesChange: setInlineSpellIssues,
+  });
+
+  useEffect(() => subscribeCustomSpellDictionary(setCustomDict), []);
+
+  useEffect(() => {
+    spellOptionsRef.current = {
+      enabled: spellEnabled,
+      langMode: spellLangMode,
+      customDictionary: customDict,
+      ignoredSignatures: ignoredSpellSet,
+      onIssuesChange: setInlineSpellIssues,
+    };
+  });
+
+  const inlineSpellExt = useMemo(() => createInlineSpellcheckExtension(spellOptionsRef), []);
 
   const editor = useEditor({
     immediatelyRender: false,
@@ -118,6 +170,7 @@ export function TiptapRichEditor({ value, onChange, placeholder }: TiptapRichEdi
       TaskItem.configure({ nested: true }),
       TextStyle,
       Color,
+      inlineSpellExt,
     ],
     content: value,
     editorProps: {
@@ -138,6 +191,41 @@ export function TiptapRichEditor({ value, onChange, placeholder }: TiptapRichEdi
       editor.commands.setContent(value, { emitUpdate: false });
     }
   }, [editor, value]);
+
+  useEffect(() => {
+    if (!editor) return;
+    spellOptionsRef.current = {
+      enabled: spellEnabled,
+      langMode: spellLangMode,
+      customDictionary: customDict,
+      ignoredSignatures: ignoredSpellSet,
+      onIssuesChange: setInlineSpellIssues,
+    };
+    triggerInlineSpellRecheck(editor);
+  }, [editor, spellEnabled, spellLangMode, customDict, ignoredSpellSet]);
+
+  const fixableSpellCount = useMemo(
+    () => inlineSpellIssues.filter((item) => item.suggestions.length > 0).length,
+    [inlineSpellIssues]
+  );
+
+  const handleSurfaceClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!spellEnabled || !editor) return;
+    const target = (e.target as HTMLElement | null)?.closest?.('[data-spell-issue-id]') as HTMLElement | null;
+    if (!target) {
+      setActiveSpellPopup(null);
+      return;
+    }
+    const issueId = target.getAttribute('data-spell-issue-id');
+    if (!issueId) return;
+    const matched = getInlineSpellIssues(editor).find((item) => item.id === issueId);
+    if (!matched) return;
+    const rect = target.getBoundingClientRect();
+    setActiveSpellPopup({
+      issue: matched,
+      rect: { top: rect.top, bottom: rect.bottom, left: rect.left, width: rect.width },
+    });
+  };
 
   if (!editor) {
     return (
@@ -505,6 +593,25 @@ export function TiptapRichEditor({ value, onChange, placeholder }: TiptapRichEdi
         >
           <Minus className="h-3.5 w-3.5" />
         </CompactButton>
+
+        <span className="mx-0.5 h-4 w-px bg-slate-200 dark:bg-white/10" aria-hidden="true" />
+
+        <TiptapSpellcheckControls
+          enabled={spellEnabled}
+          onToggleEnabled={() => {
+            setSpellEnabled((prev) => !prev);
+            setActiveSpellPopup(null);
+          }}
+          langMode={spellLangMode}
+          onLangModeChange={setSpellLangMode}
+          issueCount={inlineSpellIssues.length}
+          fixableCount={fixableSpellCount}
+          onFixAll={() => {
+            applyAllInlineSpellFixes(editor, getInlineSpellIssues(editor));
+            setActiveSpellPopup(null);
+          }}
+          isEn={isEn}
+        />
       </div>
 
       {/* Contextual Table Actions Bar */}
@@ -555,9 +662,29 @@ export function TiptapRichEditor({ value, onChange, placeholder }: TiptapRichEdi
       )}
 
       {/* Editable Content Surface */}
-      <div className="tiptap-editor flex-1 min-h-[380px] overflow-y-auto">
+      <div className="tiptap-editor flex-1 min-h-[380px] overflow-y-auto" onClick={handleSurfaceClick}>
         <EditorContent editor={editor} />
       </div>
+
+      {/* Inline Click-to-Fix Spellcheck Popover (Portal) */}
+      <TiptapInlineSpellPopover
+        active={activeSpellPopup}
+        isEn={isEn}
+        onApply={(issue, replacement) => {
+          applyInlineSpellFix(editor, issue, replacement);
+          setActiveSpellPopup(null);
+        }}
+        onIgnore={(issue) => {
+          const key = getInlineIssueIgnoreKey(issue);
+          setIgnoredSpellKeys((prev) => (prev.includes(key) ? prev : [...prev, key]));
+          setActiveSpellPopup(null);
+        }}
+        onAddToDictionary={(word) => {
+          addWordToCustomSpellDictionary(word);
+          setActiveSpellPopup(null);
+        }}
+        onClose={() => setActiveSpellPopup(null)}
+      />
 
       {/* Link Modal */}
       <Modal
