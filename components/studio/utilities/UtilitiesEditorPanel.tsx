@@ -23,9 +23,32 @@ import { usePageOptions } from '@/lib/storage/page-options';
 import { BentoCard, CompactButton } from '@/components/ui/BasePage';
 import { TextArea } from '@/components/ui/FormControls';
 import { ConfirmModal } from '@/components/ui/Overlays';
+import dynamic from 'next/dynamic';
 import { AiPromptPanel } from '@/components/ai/AiPromptPanel';
-import { TiptapRichEditor } from './TiptapRichEditor';
-import { TinyMceRichEditor } from './TinyMceRichEditor';
+
+const TiptapRichEditor = dynamic(
+  () => import('./TiptapRichEditor').then((m) => m.TiptapRichEditor),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="rounded-lg border border-slate-200 dark:border-slate-700/60 bg-white/60 dark:bg-slate-900/40 p-6 text-xs text-slate-500">
+        Đang tải trình soạn thảo Tiptap...
+      </div>
+    ),
+  }
+);
+
+const TinyMceRichEditor = dynamic(
+  () => import('./TinyMceRichEditor').then((m) => m.TinyMceRichEditor),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="rounded-lg border border-slate-200 dark:border-slate-700/60 bg-white/60 dark:bg-slate-900/40 p-6 text-xs text-slate-500">
+        Đang tải trình soạn thảo TinyMCE...
+      </div>
+    ),
+  }
+);
 
 type EditorEngine = 'tiptap' | 'tinymce';
 type EditorViewMode = 'visual' | 'split' | 'source';

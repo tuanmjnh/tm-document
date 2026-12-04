@@ -1,8 +1,9 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
+  CalendarClock,
   FileText,
   FileSpreadsheet,
   Scissors,
@@ -19,9 +20,12 @@ import {
   Table2,
   Pin,
   Tag,
+  FileSignature,
 } from 'lucide-react';
 import { OPERATIONS, type OperationDef } from '@/shared/engine/registry';
 import type { JobRecord, StoredDoc } from '@/lib/cache/offline-db';
+import { listContractCases } from '@/lib/contracts/contract-store';
+import { computeContractTotals, type ContractCase } from '@/shared/contracts/schema';
 import type { UserAiProvider, UserStorageProvider } from '@/shared/providers/catalog';
 import type { ProviderDisplayMode } from '@/components/studio/QuickSettingsSlideover';
 import { ModelSelector } from '@/components/ai/ModelSelector';
@@ -66,6 +70,46 @@ export function DashboardView({
   const [groupFilter, setGroupFilter] = useState<'all' | OperationDef['group']>('all');
   const [query, setQuery] = useState('');
   const [docFilter, setDocFilter] = useState<string>('all');
+  const [contractCases, setContractCases] = useState<ContractCase[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    listContractCases()
+      .then((list) => {
+        if (active) setContractCases(list);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const upcomingContracts = useMemo(() => {
+    const nowStart = new Date();
+    nowStart.setHours(0, 0, 0, 0);
+    return contractCases
+      .map((c) => {
+        const endIso = c.dates?.endDate || c.dates?.handoverDate || '';
+        const parsed = endIso ? new Date(`${endIso}T00:00:00`) : null;
+        const daysLeft =
+          parsed && !Number.isNaN(parsed.getTime())
+            ? Math.round((parsed.getTime() - nowStart.getTime()) / 86_400_000)
+            : null;
+        const totals = computeContractTotals(c);
+        return {
+          dossier: c,
+          endIso,
+          daysLeft,
+          totalFormatted: totals.totalValueFormatted,
+        };
+      })
+      .sort((a, b) => {
+        const da = a.daysLeft ?? 9999;
+        const db = b.daysLeft ?? 9999;
+        return da - db;
+      })
+      .slice(0, 4);
+  }, [contractCases]);
 
   const docFilterMeta = useMemo(() => {
     const pinnedCount = docs.filter((d) => d.pinned).length;
@@ -171,6 +215,15 @@ export function DashboardView({
                 type="button"
                 variant="secondary"
                 size="md"
+                onClick={() => onNavigate('contracts')}
+              >
+                <FileSignature className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                <span>{locale === 'en' ? 'Contract Studio' : 'Bộ Hợp đồng (9 ngành)'}</span>
+              </CompactButton>
+              <CompactButton
+                type="button"
+                variant="secondary"
+                size="md"
                 onClick={() => onNavigate('templates')}
                 className="hidden sm:inline-flex"
               >
@@ -191,6 +244,12 @@ export function DashboardView({
                 <DropdownActions
                   label={locale === 'en' ? 'More quick actions' : 'Lối tắt khác'}
                   items={[
+                    {
+                      id: 'hero-contracts',
+                      label: locale === 'en' ? 'Contract Studio (9 Packs)' : 'Bộ Hợp đồng (9 ngành)',
+                      icon: FileSignature,
+                      onClick: () => onNavigate('contracts'),
+                    },
                     {
                       id: 'hero-templates',
                       label: locale === 'en' ? 'Word & Excel Templates' : 'Mẫu Word & Excel',
@@ -440,6 +499,95 @@ export function DashboardView({
           })}
         </div>
       </section>
+
+      {/* Contract Studio Deadlines & Payment Tracking Widget */}
+      {upcomingContracts.length > 0 && (
+        <BentoCard
+          title={
+            locale === 'en'
+              ? 'Contract Studio — Upcoming Deadlines & Dossiers'
+              : 'Contract Studio — Tiến độ Hợp đồng & Sắp đến hạn'
+          }
+          noPadding
+          actions={
+            <button
+              type="button"
+              onClick={() => onNavigate('contracts')}
+              className="text-xs font-normal text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
+            >
+              {locale === 'en' ? 'Open Contract Studio' : 'Mở Contract Studio'}
+            </button>
+          }
+        >
+          <div className="divide-y divide-slate-200/60 dark:divide-white/[0.06]">
+            {upcomingContracts.map(({ dossier, endIso, daysLeft, totalFormatted }) => {
+              const isOverdue = daysLeft !== null && daysLeft < 0;
+              const isSoon = daysLeft !== null && daysLeft >= 0 && daysLeft <= 14;
+              return (
+                <button
+                  key={dossier.id}
+                  type="button"
+                  onClick={() => onNavigate('contracts')}
+                  className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left hover:bg-slate-100/60 dark:hover:bg-slate-800/50 transition-colors"
+                >
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <CalendarClock
+                      className={`h-4 w-4 shrink-0 mt-0.5 ${
+                        isOverdue
+                          ? 'text-red-600 dark:text-red-400'
+                          : isSoon
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : 'text-blue-600 dark:text-blue-400'
+                      }`}
+                    />
+                    <div className="min-w-0">
+                      <p className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                        {dossier.meta.contractNumber} — {dossier.meta.packageName || dossier.title}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                        {dossier.partyB.name || dossier.partyA.name} ·{' '}
+                        <span className="font-mono-tabular">{totalFormatted} đ</span>
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0 text-[11px] font-mono-tabular">
+                    {endIso && (
+                      <span className="hidden sm:inline text-slate-500 dark:text-slate-400">
+                        Hạn: {endIso}
+                      </span>
+                    )}
+                    <span
+                      className={`rounded-md px-2 py-0.5 ${
+                        isOverdue
+                          ? 'bg-red-500/12 text-red-700 dark:text-red-300'
+                          : isSoon
+                          ? 'bg-amber-500/12 text-amber-700 dark:text-amber-300'
+                          : 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                      }`}
+                    >
+                      {daysLeft === null
+                        ? locale === 'en'
+                          ? 'Draft'
+                          : 'Đang soạn'
+                        : isOverdue
+                        ? locale === 'en'
+                          ? `Overdue ${Math.abs(daysLeft)}d`
+                          : `Quá hạn ${Math.abs(daysLeft)} ngày`
+                        : daysLeft === 0
+                        ? locale === 'en'
+                          ? 'Due today'
+                          : 'Đến hạn hôm nay'
+                        : locale === 'en'
+                        ? `${daysLeft}d left`
+                        : `Còn ${daysLeft} ngày`}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </BentoCard>
+      )}
 
       {/* Capability Registry Bento Grid */}
       <section className="space-y-3">

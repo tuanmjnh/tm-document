@@ -5,6 +5,8 @@ import { TmDocumentShell, type ViewId } from '@/components/TmDocumentShell';
 const ROUTE_VIEWS: ViewId[] = [
   'dashboard',
   'editor',
+  'viewer',
+  'contracts',
   'templates',
   'compare',
   'excel',

@@ -5,6 +5,9 @@ const nextConfig: NextConfig = {
   productionBrowserSourceMaps: false,
   serverExternalPackages: [
     'docx',
+    'docx-preview',
+    'html2canvas-pro',
+    'node-forge',
     'pdf-lib',
     'mammoth',
     'jszip',
@@ -13,6 +16,10 @@ const nextConfig: NextConfig = {
     'firebase-admin',
     'mongoose',
   ],
+  onDemandEntries: {
+    maxInactiveAge: 120 * 1000,
+    pagesBufferLength: 4,
+  },
   outputFileTracingIncludes: {
     '/api/pdf-worker': ['./node_modules/pdfjs-dist/build/pdf.worker.min.mjs'],
     '/api/tinymce/[...path]': ['./node_modules/tinymce/**/*'],
@@ -24,6 +31,7 @@ const nextConfig: NextConfig = {
   },
   experimental: {
     webpackMemoryOptimizations: true,
+    optimizePackageImports: ['lucide-react', 'motion'],
     cpus: 1,
     workerThreads: false,
   },
@@ -112,13 +120,18 @@ const nextConfig: NextConfig = {
             value:
               "frame-ancestors 'self' https://aistudio.google.com https://*.google.com https://*.googleusercontent.com https://*.usercontent.goog https://*.run.app http://localhost:* http://127.0.0.1:*;",
           },
+          {
+            key: 'Permissions-Policy',
+            value: 'usb=(self)',
+          },
         ],
       },
     ];
   },
   webpack: (config, {dev}) => {
-    if (!dev) {
-      config.cache = false;
+    config.cache = false;
+    if (dev) {
+      config.devtool = false;
     }
     config.resolve = config.resolve || {};
     config.resolve.alias = {

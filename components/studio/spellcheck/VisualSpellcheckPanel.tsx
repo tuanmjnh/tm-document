@@ -52,8 +52,9 @@ import type {
   SpellIssueCategory,
   SpellIssueDraft,
 } from '@/shared/spellcheck/types';
-import { executeAiPrompt } from '@/lib/ai/execute-ai-prompt';
-import type { UserAiProvider } from '@/shared/providers/catalog';
+import { executeAiPrompt, resolveActiveAiProvider } from '@/lib/ai/execute-ai-prompt';
+import { chromeProofreadText, getChromeSystemHealth } from '@/lib/ai/chrome-ai-service';
+import { isChromeLocalProvider, type UserAiProvider } from '@/shared/providers/catalog';
 import { useI18n } from '@/lib/i18n/I18nProvider';
 import { BentoCard, CompactButton } from '@/components/ui/BasePage';
 import { TextArea, TextInput } from '@/components/ui/FormControls';
@@ -346,6 +347,64 @@ export function VisualSpellcheckPanel({
         localResult.activeLanguages.length > 0
           ? localResult.activeLanguages
           : registeredPacks.map((p) => p.code);
+      const activeProvider = resolveActiveAiProvider(aiProviders, selectedProviderId);
+      const dictSet = new Set(customDict.map((w) => w.toLowerCase()));
+
+      // Fast on-device path: Chrome Built-in AI Proofreader Small Expert Model
+      const preferChromeProofreader =
+        Boolean(activeProvider && isChromeLocalProvider(activeProvider)) || !isOnline;
+
+      if (preferChromeProofreader) {
+        try {
+          const health = await getChromeSystemHealth();
+          if (health.tasks.proofreader?.ready) {
+            const proof = await chromeProofreadText(activeText.slice(0, 12_000));
+            if (proof.corrections.length > 0) {
+              const chromeDrafts: SpellIssueDraft[] = [];
+              for (const item of proof.corrections) {
+                const start = Math.max(0, Math.min(activeText.length, item.startIndex));
+                const end = Math.max(start, Math.min(activeText.length, item.endIndex));
+                const original = activeText.slice(start, end);
+                if (!original || dictSet.has(original.toLowerCase())) continue;
+                const suggestion = (item.correction || '').trim();
+                if (!suggestion || suggestion === original) continue;
+                chromeDrafts.push({
+                  language: targetLangs[0] || 'vi',
+                  start,
+                  end,
+                  original,
+                  suggestions: [suggestion],
+                  category: item.types?.some((tp) => tp.toLowerCase().includes('punct'))
+                    ? 'punctuation'
+                    : item.types?.some((tp) => tp.toLowerCase().includes('gram'))
+                    ? 'grammar'
+                    : 'spelling',
+                  severity: 'warning',
+                  reason: item.explanation || 'Đề xuất chỉnh sửa từ Chrome Proofreader cục bộ.',
+                  reasonEn: item.explanation || 'Suggestion from on-device Chrome Proofreader.',
+                  source: 'ai',
+                  ruleId: 'chrome-proofreader',
+                });
+              }
+              setAiDrafts(chromeDrafts);
+              setAiScannedText(activeText);
+              setStatusNotice(
+                chromeDrafts.length > 0
+                  ? isEn
+                    ? `Chrome Proofreader (Offline) found ${chromeDrafts.length} suggestion(s).`
+                    : `Chrome Proofreader cục bộ phát hiện ${chromeDrafts.length} đề xuất chỉnh sửa (100% offline).`
+                  : isEn
+                  ? 'Chrome Proofreader (Offline) complete — no extra issues found.'
+                  : 'Chrome Proofreader cục bộ hoàn tất — không phát hiện thêm lỗi mới.'
+              );
+              return;
+            }
+          }
+        } catch {
+          // Fall through cleanly to executeAiPrompt (which also supports Chrome Gemini Nano & Cloud)
+        }
+      }
+
       const prompt = buildAiSpellcheckPrompt(targetLangs, isEn);
       const res = await executeAiPrompt({
         aiProviders,
@@ -361,7 +420,6 @@ export function VisualSpellcheckPanel({
         onDataChanged,
       });
 
-      const dictSet = new Set(customDict.map((w) => w.toLowerCase()));
       const parsed = parseAiSpellcheckResponse(res.outputText, activeText, dictSet);
       setAiDrafts(parsed);
       setAiScannedText(activeText);

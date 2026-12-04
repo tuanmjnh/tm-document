@@ -1,0 +1,14 @@
+{
+  "packSlug": "lao-dong-thue-khoan-chuyen-mon",
+  "note": "100% synthetic demo data — zero real PII",
+  "so_hop_dong": "05/2026/HĐKV-DEMO",
+  "ten_goi_thau": "Thuê khoán Chuyên gia Thiết kế Đồ họa & Biên tập Nội dung Dự án Quý IV (Demo)",
+  "loai_hop_dong": "Khoán gọn",
+  "ben_a_ten": "Công ty Cổ phần Thương mại Sao Việt (Demo)",
+  "ben_b_ten": "Công ty TNHH Giải pháp Thiết bị Minh Khang (Demo)",
+  "templates": [
+    "01-hop-dong-thue-khoan-chuyen-mon.docx",
+    "02-phu-luc-mo-ta-cong-viec-kpi.docx",
+    "03-bien-ban-thanh-ly-khoan-viec.docx"
+  ]
+}

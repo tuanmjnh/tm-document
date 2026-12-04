@@ -57,7 +57,18 @@ import {
 } from '@/lib/cache/offline-db';
 import { computeLineDiff } from '@/lib/doc/line-diff';
 import { dispatchSmartNotification } from '@/lib/pwa/notifications';
-import { isLoopbackUrl, type UserAiProvider } from '@/shared/providers/catalog';
+import {
+  isChromeLocalProvider,
+  isLoopbackUrl,
+  type UserAiProvider,
+} from '@/shared/providers/catalog';
+import {
+  chromeRewriteText,
+  chromeSummarizeText,
+  chromeTranslateText,
+  getChromeLocalStatus,
+  runChromeLocalChat,
+} from '@/lib/ai/chrome-ai-service';
 import { getSessionSecret } from '@/lib/providers/session-vault';
 import { ModelSelector } from '@/components/ai/ModelSelector';
 import { DropdownActions, Modal } from '@/components/ui/Overlays';
@@ -572,7 +583,29 @@ export function DocumentEditorView({
     const jobId = `job-${Date.now()}`;
     try {
       const { renderDocModel } = await import('@/shared/engine/renderers');
-      const rendered = await renderDocModel(activeDoc.model, fmt, activeProfile);
+      let rendered;
+      if (fmt === 'pdf') {
+        const [{ renderHtmlToPrintFidelityPdf }, htmlOut] = await Promise.all([
+          import('@/lib/convert/print-fidelity-engine'),
+          renderDocModel(activeDoc.model, 'html', activeProfile),
+        ]);
+        const pdfBlob = await renderHtmlToPrintFidelityPdf(
+          htmlOut.previewText || '',
+          activeDoc.title || 'tai-lieu',
+          {
+            orientation:
+              activeDoc.model.page.orientation === 'landscape' ? 'landscape' : 'portrait',
+            marginsMm: activeProfile.page.marginsMm || activeDoc.model.page.marginsMm,
+          }
+        );
+        rendered = {
+          blob: pdfBlob,
+          filename: htmlOut.filename.replace(/\.html$/i, '.pdf'),
+          mime: 'application/pdf',
+        };
+      } else {
+        rendered = await renderDocModel(activeDoc.model, fmt, activeProfile);
+      }
       const savedFile = await saveLibraryFile({
         root: 'output',
         folder: t.editor.folderExports,
@@ -623,6 +656,8 @@ export function DocumentEditorView({
       | 'fix-capitalization'
       | 'summarize-trich-yeu'
       | 'rewrite-selection'
+      | 'translate-vi-en'
+      | 'translate-en-vi'
   ) => {
     if (!activeDoc) return;
     setAiBusy(task);
@@ -638,15 +673,96 @@ export function DocumentEditorView({
       const chosenModel =
         selectedModel || activeProvider?.selectedModel || activeProvider?.models[0] || 'gemini-4-hydrogen';
 
+      const promptMap: Record<string, string> = {
+        'classify-doc': 'Phân loại loại văn bản hành chính Việt Nam sau và giải thích ngắn gọn bằng tiếng Việt.',
+        'extract-vn-fields': 'Trích xuất tên cơ quan, số ký hiệu, ngày tháng, trích yếu của văn bản sau.',
+        'review-style': 'Rà soát lỗi văn phong, viết hoa và đề xuất chỉnh sửa ngắn gọn theo NĐ 30/2020.',
+        'fix-capitalization': 'Chuẩn hóa viết hoa tiếng Việt cho văn bản sau và trả về văn bản đã sửa.',
+        'summarize-trich-yeu': 'Đề xuất 1 dòng trích yếu chuẩn văn thư cho văn bản sau.',
+        'rewrite-selection': 'Viết lại nội dung sau theo văn phong hành chính công vụ trang trọng, súc tích.',
+        'translate-vi-en': 'Dịch toàn bộ văn bản hành chính sau sang tiếng Anh trang trọng, giữ nguyên cấu trúc và các biến {{...}} nếu có.',
+        'translate-en-vi': 'Dịch toàn bộ văn bản sau sang tiếng Việt trang trọng chuẩn hành chính, giữ nguyên cấu trúc và các biến {{...}} nếu có.',
+      };
+
+      // 0. Dedicated Chrome Built-in AI path (Small Expert Models + Translator + Gemini Nano)
+      const shouldRunChrome =
+        (activeProvider && isChromeLocalProvider(activeProvider)) ||
+        task === 'translate-vi-en' ||
+        task === 'translate-en-vi';
+
+      if (shouldRunChrome && activeProvider && isChromeLocalProvider(activeProvider)) {
+        if (task === 'translate-vi-en' || task === 'translate-en-vi') {
+          const translated = await chromeTranslateText(
+            plainText,
+            task === 'translate-vi-en' ? 'vi' : 'en',
+            task === 'translate-vi-en' ? 'en' : 'vi'
+          );
+          setAiOutput({
+            task,
+            model: `${activeProvider.name} · Translator API (Offline)`,
+            payload: { outputText: translated },
+          });
+          return;
+        }
+        if (task === 'summarize-trich-yeu') {
+          const sum = await chromeSummarizeText(plainText, {
+            type: 'tldr',
+            length: 'short',
+            outputLanguage: 'vi',
+          });
+          setAiOutput({
+            task,
+            model: `${activeProvider.name} · ${sum.engine}`,
+            payload: { outputText: sum.outputText },
+          });
+          return;
+        }
+        if (task === 'rewrite-selection') {
+          const rw = await chromeRewriteText(plainText, {
+            tone: 'more-formal',
+            outputLanguage: 'vi',
+          });
+          setAiOutput({
+            task,
+            model: `${activeProvider.name} · ${rw.engine}`,
+            payload: { outputText: rw.outputText },
+          });
+          return;
+        }
+        const chatRes = await runChromeLocalChat({
+          systemPrompt: 'Bạn là trợ lý văn thư Việt Nam tuân thủ NĐ 30/2020/NĐ-CP.',
+          userPrompt: `${promptMap[task]}\n\n${plainText.slice(0, 14000)}`,
+          model: chosenModel || 'gemini-nano',
+          outputLanguage: 'vi',
+        });
+        setAiOutput({
+          task,
+          model: `${activeProvider.name} · ${chatRes.modelUsed}`,
+          payload: { outputText: chatRes.outputText },
+        });
+        return;
+      }
+
+      // Direct offline translation via Chrome Translator API when available
+      if (task === 'translate-vi-en' || task === 'translate-en-vi') {
+        try {
+          const translated = await chromeTranslateText(
+            plainText,
+            task === 'translate-vi-en' ? 'vi' : 'en',
+            task === 'translate-vi-en' ? 'en' : 'vi'
+          );
+          setAiOutput({
+            task,
+            model: 'Chrome Built-in AI · Translator API (Offline)',
+            payload: { outputText: translated },
+          });
+          return;
+        } catch {
+          // Fall through to active provider (Ollama or Cloud AI) if Chrome Translator is not installed
+        }
+      }
+
       if (activeProvider && (activeProvider.mode === 'browser_local' || isLoopbackUrl(activeProvider.baseUrl))) {
-        const promptMap: Record<string, string> = {
-          'classify-doc': 'Phân loại loại văn bản hành chính Việt Nam sau và giải thích ngắn gọn bằng tiếng Việt.',
-          'extract-vn-fields': 'Trích xuất tên cơ quan, số ký hiệu, ngày tháng, trích yếu của văn bản sau.',
-          'review-style': 'Rà soát lỗi văn phong, viết hoa và đề xuất chỉnh sửa ngắn gọn theo NĐ 30/2020.',
-          'fix-capitalization': 'Chuẩn hóa viết hoa tiếng Việt cho văn bản sau và trả về văn bản đã sửa.',
-          'summarize-trich-yeu': 'Đề xuất 1 dòng trích yếu chuẩn văn thư cho văn bản sau.',
-          'rewrite-selection': 'Viết lại nội dung sau theo văn phong hành chính công vụ trang trọng, súc tích.',
-        };
         const cleanBase = activeProvider.baseUrl.replace(/\/+$/, '');
         const secret = getSessionSecret(activeProvider.id);
         const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -677,6 +793,25 @@ export function DocumentEditorView({
       }
 
       if (!isOnline) {
+        try {
+          const chromeStatus = await getChromeLocalStatus(true);
+          if (chromeStatus.overallStatus === 'READY') {
+            const fallbackRes = await runChromeLocalChat({
+              systemPrompt: 'Bạn là trợ lý văn thư Việt Nam tuân thủ NĐ 30/2020/NĐ-CP.',
+              userPrompt: `${promptMap[task]}\n\n${plainText.slice(0, 14000)}`,
+              model: 'gemini-nano',
+              outputLanguage: 'vi',
+            });
+            setAiOutput({
+              task,
+              model: `Chrome Built-in AI (Offline) · ${fallbackRes.modelUsed}`,
+              payload: { outputText: fallbackRes.outputText },
+            });
+            return;
+          }
+        } catch {
+          // Fall through to offline error message
+        }
         throw new Error(t.editor.offlineAiError);
       }
 
@@ -685,11 +820,17 @@ export function DocumentEditorView({
           ? getSessionSecret(activeProvider.id)
           : undefined;
 
+      const serverTask =
+        task === 'translate-vi-en' || task === 'translate-en-vi' ? 'custom-prompt' : task;
+      const serverPrompt =
+        task === 'translate-vi-en' || task === 'translate-en-vi' ? promptMap[task] : undefined;
+
       const resp = await fetch('/api/v1/ai/tasks', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          task,
+          task: serverTask,
+          prompt: serverPrompt,
           text: plainText,
           provider: activeProvider
             ? {
@@ -824,12 +965,20 @@ export function DocumentEditorView({
         return m;
       });
     } else if (typeof p.outputText === 'string' && p.outputText.trim()) {
+      const paras = p.outputText
+        .split(/\n{2,}/)
+        .map((s) => s.trim())
+        .filter(Boolean);
       updateModel((m) => {
-        m.body.push({
-          type: 'paragraph',
-          content: [{ type: 'text', text: p.outputText as string }],
-          style: { align: 'justify', firstLineIndentMm: 10, lineSpacing: 1.3 },
-        });
+        m.body.push(
+          ...paras.map(
+            (text): Block => ({
+              type: 'paragraph',
+              content: [{ type: 'text', text }],
+              style: { align: 'justify', firstLineIndentMm: 10, lineSpacing: 1.3 },
+            })
+          )
+        );
         return m;
       });
     }
@@ -2302,6 +2451,20 @@ export function DocumentEditorView({
                       { id: 'review-style', label: t.editor.taskReview },
                       { id: 'fix-capitalization', label: t.editor.taskCapitalize },
                       { id: 'summarize-trich-yeu', label: t.editor.taskSummary },
+                      {
+                        id: 'translate-vi-en',
+                        label:
+                          locale === 'en'
+                            ? 'Translate VI → EN (Preserves {{vars}})'
+                            : 'Dịch Việt → Anh (giữ {{biến}} · Chrome AI)',
+                      },
+                      {
+                        id: 'translate-en-vi',
+                        label:
+                          locale === 'en'
+                            ? 'Translate EN → VI (Preserves {{vars}})'
+                            : 'Dịch Anh → Việt (giữ {{biến}} · Chrome AI)',
+                      },
                     ] as const
                   ).map((taskItem) => (
                     <button

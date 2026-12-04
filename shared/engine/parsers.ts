@@ -774,6 +774,32 @@ async function parseXlsxBuffer(
   return model;
 }
 
+function markdownInlineToInlines(raw: string): Inline[] {
+  const out: Inline[] = [];
+  const regex = /(\*\*([^*]+)\*\*|__([^_]+)__|\*([^*]+)\*|_([^_]+)_|`([^`]+)`|\[([^\]]+)\]\(([^)]+)\))/g;
+  let lastIdx = 0;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(raw)) !== null) {
+    if (match.index > lastIdx) {
+      out.push({ type: 'text', text: raw.slice(lastIdx, match.index) });
+    }
+    if (match[2] || match[3]) {
+      out.push({ type: 'text', text: match[2] || match[3], marks: ['bold'] });
+    } else if (match[4] || match[5]) {
+      out.push({ type: 'text', text: match[4] || match[5], marks: ['italic'] });
+    } else if (match[6]) {
+      out.push({ type: 'text', text: match[6] });
+    } else if (match[7] && match[8]) {
+      out.push({ type: 'link', href: match[8], content: [{ type: 'text', text: match[7] }] });
+    }
+    lastIdx = regex.lastIndex;
+  }
+  if (lastIdx < raw.length) {
+    out.push({ type: 'text', text: raw.slice(lastIdx) });
+  }
+  return out.length > 0 ? out : [{ type: 'text', text: raw }];
+}
+
 function parseMarkdown(md: string, title?: string): DocModel {
   const model = baseModel(title);
   let bodyMd = md;
@@ -798,8 +824,8 @@ function parseMarkdown(md: string, title?: string): DocModel {
     } else if (token.type === 'paragraph') {
       model.body.push({
         type: 'paragraph',
-        content: [{ type: 'text', text: token.text }],
-        style: { align: 'justify', firstLineIndentMm: 10, lineSpacing: 1.3 },
+        content: markdownInlineToInlines(token.text),
+        style: { align: 'justify', firstLineIndentMm: 0, lineSpacing: 1.3 },
       });
     } else if (token.type === 'list') {
       model.body.push({
@@ -807,7 +833,7 @@ function parseMarkdown(md: string, title?: string): DocModel {
         ordered: Boolean(token.ordered),
         numbering: token.ordered ? 'decimal' : 'dash',
         items: token.items.map((it: { text: string }) => ({
-          content: [{ type: 'text', text: it.text }],
+          content: markdownInlineToInlines(it.text),
         })),
       });
     } else if (token.type === 'table') {
@@ -819,7 +845,7 @@ function parseMarkdown(md: string, title?: string): DocModel {
       };
       const dataRows: TableRow[] = token.rows.map((r: Array<{ text: string }>) => ({
         cells: r.map((cell) => ({
-          content: [{ type: 'text', text: cell.text }],
+          content: markdownInlineToInlines(cell.text),
         })),
       }));
       model.body.push({
@@ -830,7 +856,8 @@ function parseMarkdown(md: string, title?: string): DocModel {
     } else if (token.type === 'code') {
       model.body.push({
         type: 'paragraph',
-        content: [{ type: 'text', text: token.text }],
+        style: { align: 'left', firstLineIndentMm: 0, lineSpacing: 1.2 },
+        content: textToInlines(token.text, false),
       });
     }
   }
@@ -930,7 +957,7 @@ function parseHtml(rawHtml: string, title?: string): DocModel {
   return enrichVnFieldsFromBody(model);
 }
 
-function parseCsvLine(line: string): string[] {
+function parseCsvLine(line: string, delimiter = ','): string[] {
   const result: string[] = [];
   let current = '';
   let inQuotes = false;
@@ -943,7 +970,7 @@ function parseCsvLine(line: string): string[] {
       } else {
         inQuotes = !inQuotes;
       }
-    } else if (ch === ',' && !inQuotes) {
+    } else if (ch === delimiter && !inQuotes) {
       result.push(current.trim());
       current = '';
     } else {
@@ -956,26 +983,24 @@ function parseCsvLine(line: string): string[] {
 
 function parseCsv(csv: string, title?: string): DocModel {
   const model = baseModel(title);
-  const lines = csv
-    .replace(/\r\n/g, '\n')
+  const clean = csv.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+  const lines = clean
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean);
 
   if (lines.length === 0) return model;
 
+  const first = lines[0] || '';
+  const delimiter = (first.match(/;/g) || []).length > (first.match(/,/g) || []).length ? ';' : ',';
+
   const rows: TableRow[] = lines.map((line, idx) => ({
-    cells: parseCsvLine(line).map((val) => ({
+    cells: parseCsvLine(line, delimiter).map((val) => ({
       content: [{ type: 'text', text: val, marks: idx === 0 ? ['bold'] : undefined }],
       header: idx === 0,
     })),
   }));
 
-  model.body.push({
-    type: 'heading',
-    level: 2,
-    content: [{ type: 'text', text: title || 'Bảng dữ liệu CSV', marks: ['bold'] }],
-  });
   model.body.push({ type: 'table', borders: 'all', rows });
   return model;
 }
@@ -1014,21 +1039,12 @@ function parseJson(raw: string, title?: string): DocModel {
 
 function parseXml(raw: string, title?: string): DocModel {
   const model = baseModel(title);
-  try {
-    const xmlParser = new XMLParser({ ignoreAttributes: false });
-    const obj = xmlParser.parse(raw);
-    model.body.push({
-      type: 'heading',
-      level: 2,
-      content: [{ type: 'text', text: title || 'Nội dung XML', marks: ['bold'] }],
-    });
-    model.body.push({
-      type: 'paragraph',
-      content: [{ type: 'text', text: JSON.stringify(obj, null, 2) }],
-    });
-  } catch {
-    model.body.push({ type: 'paragraph', content: [{ type: 'text', text: raw }] });
-  }
+  // Preserve raw XML lines faithfully instead of silently rewriting XML as JSON
+  model.body.push({
+    type: 'paragraph',
+    style: { align: 'left', firstLineIndentMm: 0, lineSpacing: 1.2 },
+    content: textToInlines(raw.trim(), false),
+  });
   return model;
 }
 

@@ -1,6 +1,6 @@
 'use client';
 
-export const OFFLINE_CACHE_VERSION = 'tm-document-v5';
+export const OFFLINE_CACHE_VERSION = 'tm-document-v6';
 const PAGE_CACHE = `${OFFLINE_CACHE_VERSION}-pages`;
 const STATIC_CACHE = `${OFFLINE_CACHE_VERSION}-static`;
 const API_CACHE = `${OFFLINE_CACHE_VERSION}-api`;
@@ -15,6 +15,8 @@ export interface OfflineRouteItem {
 export const OFFLINE_APP_ROUTES: OfflineRouteItem[] = [
   { path: '/', labelVi: 'Tổng quan', labelEn: 'Dashboard' },
   { path: '/editor', labelVi: 'Soạn thảo & Thể thức', labelEn: 'Editor & Style' },
+  { path: '/viewer', labelVi: 'Xem & Sửa trực tiếp', labelEn: 'Viewer & Signer' },
+  { path: '/contracts', labelVi: 'Hợp đồng & Biên bản', labelEn: 'Contract Studio' },
   { path: '/templates', labelVi: 'Mẫu Word & Excel', labelEn: 'Word & Excel Templates' },
   { path: '/compare', labelVi: 'So sánh văn bản', labelEn: 'Compare Documents' },
   { path: '/excel', labelVi: 'Gộp & Chuẩn hóa Excel', labelEn: 'Excel Merger & Cleaner' },
@@ -263,6 +265,7 @@ export function clearOfflineWarmupMarker(): void {
  * when the browser is online, so offline mode works seamlessly without manual setup.
  */
 export function scheduleIdleOfflineWarmup(): void {
+  if (process.env.NODE_ENV !== 'production') return;
   if (warmupScheduled || typeof window === 'undefined') return;
   if (!navigator.onLine || !('caches' in window)) return;
 

@@ -211,8 +211,22 @@ export async function convertImageFile(
 
 export async function packageFilesAsZip(items: Array<{ filename: string; blob: Blob }>): Promise<Blob> {
   const zip = new JSZip();
+  const seen = new Map<string, number>();
   for (const item of items) {
-    zip.file(item.filename, item.blob);
+    const key = item.filename.toLowerCase();
+    const count = seen.get(key) ?? 0;
+    seen.set(key, count + 1);
+    let safePath = item.filename;
+    if (count > 0) {
+      const dotIdx = item.filename.lastIndexOf('.');
+      const slashIdx = item.filename.lastIndexOf('/');
+      if (dotIdx > slashIdx) {
+        safePath = `${item.filename.slice(0, dotIdx)}-${count + 1}${item.filename.slice(dotIdx)}`;
+      } else {
+        safePath = `${item.filename}-${count + 1}`;
+      }
+    }
+    zip.file(safePath, item.blob);
   }
   return zip.generateAsync({ type: 'blob' });
 }

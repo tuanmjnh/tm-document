@@ -1,0 +1,15 @@
+{
+  "packSlug": "tu-van-dao-tao-chuyen-mon",
+  "note": "100% synthetic demo data — zero real PII",
+  "so_hop_dong": "04/2026/HĐTV-DEMO",
+  "ten_goi_thau": "Chương trình Đào tạo Kỹ năng Chuyển đổi số & Ứng dụng AI Văn phòng (Demo)",
+  "loai_hop_dong": "Trọn gói",
+  "ben_a_ten": "Công ty Cổ phần Thương mại Sao Việt (Demo)",
+  "ben_b_ten": "Công ty TNHH Giải pháp Thiết bị Minh Khang (Demo)",
+  "templates": [
+    "01-bien-ban-thong-nhat-tu-van-dao-tao.docx",
+    "02-hop-dong-tu-van-dao-tao.docx",
+    "03-bien-ban-nghiem-thu-tu-van-dao-tao.docx",
+    "04-bien-ban-thanh-ly-tu-van-dao-tao.docx"
+  ]
+}

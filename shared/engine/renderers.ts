@@ -754,23 +754,83 @@ async function renderToPdf(model: DocModel, profile?: StyleProfile): Promise<Blo
       });
       y += 5;
     } else if (blk.type === 'table') {
-      const colCount = Math.max(1, blk.rows[0]?.cells.length || 1);
+      const colCount = Math.max(
+        1,
+        ...blk.rows.map((r) => r.cells.reduce((sum, c) => sum + (c.colSpan || 1), 0))
+      );
       const colW = contentW / colCount;
+      const cellPadX = 4;
+      const cellPadY = 4;
+      const cellLineH = 13.5;
+
+      const wrapCellText = (rawTxt: string, maxCellW: number, fontSpec: string): string[] => {
+        ctx.font = fontSpec;
+        const outLines: string[] = [];
+        for (const para of rawTxt.replace(/\r\n/g, '\n').split('\n')) {
+          const words = para.split(/\s+/).filter(Boolean);
+          if (words.length === 0) {
+            outLines.push('');
+            continue;
+          }
+          let cur = '';
+          for (const w of words) {
+            const candidate = cur ? `${cur} ${w}` : w;
+            if (ctx.measureText(candidate).width > maxCellW && cur) {
+              outLines.push(cur);
+              cur = w;
+            } else {
+              cur = candidate;
+            }
+          }
+          if (cur) outLines.push(cur);
+        }
+        return outLines.length > 0 ? outLines : [''];
+      };
+
       for (const row of blk.rows) {
-        ensureSpace(26);
-        const rowH = 24;
-        row.cells.forEach((cell, cIdx) => {
-          const cx = mLeft + cIdx * colW;
-          ctx.strokeStyle = '#334155';
-          ctx.lineWidth = 0.6;
-          ctx.strokeRect(cx, y - 14, colW, rowH);
-          ctx.font = `${cell.header ? 'bold ' : ''}10.5px ${fontFamily}`;
-          const txt = inlineToPlainText(cell.content).slice(0, 32);
-          ctx.fillText(txt, cx + 5, y);
+        const prepared = row.cells.map((cell) => {
+          const span = cell.colSpan && cell.colSpan > 1 ? cell.colSpan : 1;
+          const w = colW * span;
+          const fontSpec = `${cell.header ? 'bold ' : ''}10px ${fontFamily}`;
+          const lines = wrapCellText(inlineToPlainText(cell.content), Math.max(16, w - cellPadX * 2), fontSpec);
+          return { cell, span, w, fontSpec, lines };
         });
+
+        const maxLines = Math.max(1, ...prepared.map((p) => p.lines.length));
+        const rowH = Math.max(20, maxLines * cellLineH + cellPadY * 2);
+        ensureSpace(rowH + 4);
+
+        const rowTopY = y - 12;
+        let colPtr = 0;
+        for (const p of prepared) {
+          const cx = mLeft + colPtr * colW;
+          if (blk.borders !== 'none') {
+            ctx.strokeStyle = '#334155';
+            ctx.lineWidth = 0.6;
+            ctx.strokeRect(cx, rowTopY, p.w, rowH);
+          }
+          ctx.font = p.fontSpec;
+          ctx.fillStyle = '#000000';
+          const cellAlign = p.cell.align === 'center' ? 'center' : p.cell.align === 'right' ? 'right' : 'left';
+          ctx.textAlign = cellAlign;
+          const drawX =
+            cellAlign === 'center'
+              ? cx + p.w / 2
+              : cellAlign === 'right'
+              ? cx + p.w - cellPadX
+              : cx + cellPadX;
+          p.lines.forEach((ln, lIdx) => {
+            ctx.fillText(ln, drawX, rowTopY + cellPadY + 10 + lIdx * cellLineH);
+          });
+          ctx.textAlign = 'left';
+          colPtr += p.span;
+        }
         y += rowH;
       }
       y += 10;
+    } else if (blk.type === 'pageBreak') {
+      ctx = createPageCanvas();
+      y = mTop;
     } else if (blk.type === 'recipients') {
       ensureSpace(70);
       y += 10;

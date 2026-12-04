@@ -47,12 +47,22 @@ import {
   clearTemplateAutoDraft,
   type AutoSaveDraftBundle,
 } from '@/lib/storage/autosave-drafts';
+import {
+  exportContractLibrarySnapshot,
+  listContractCases,
+  restoreContractCasesSnapshot,
+  restoreContractLibrarySnapshot,
+  type ContractLibrarySnapshot,
+} from '@/lib/contracts/contract-store';
+import type { ContractCase } from '@/shared/contracts/schema';
 
 export type BackupSectionKey =
   | 'docs'
   | 'templates'
   | 'vnJsonTemplates'
   | 'autoSaveDrafts'
+  | 'contractLibrary'
+  | 'contractCases'
   | 'profiles'
   | 'aiPresets'
   | 'aiProviders'
@@ -101,6 +111,22 @@ export const BACKUP_SECTIONS: BackupSectionDescriptor[] = [
     labelEn: '30s Auto-Save Drafts',
     description: 'Bản nháp gần nhất của trình soạn thảo Editor và biểu mẫu đang điền dở.',
     descriptionEn: 'Latest periodic 30-second auto-saved drafts from Editor and Templates.',
+    important: true,
+  },
+  {
+    key: 'contractLibrary',
+    label: 'Thư viện Hợp đồng (Danh bạ, Kho hàng, Bộ mẫu)',
+    labelEn: 'Contract Studio Library',
+    description: 'Danh bạ Bên A/B, Kho hàng hóa/dịch vụ, Căn cứ pháp lý, Điều khoản và Bộ mẫu tùy chỉnh.',
+    descriptionEn: 'Saved counterparties, catalog items, legal citations, clauses, and custom packs.',
+    important: true,
+  },
+  {
+    key: 'contractCases',
+    label: 'Hồ sơ Hợp đồng đã lập',
+    labelEn: 'Contract Cases & Dossiers',
+    description: 'Toàn bộ các bộ hợp đồng đa chứng từ đã soạn trong Contract Studio.',
+    descriptionEn: 'All multi-document contract dossiers authored in Contract Studio.',
     important: true,
   },
   {
@@ -172,6 +198,8 @@ export interface BackupCounts {
   templates?: number;
   vnJsonTemplates?: number;
   autoSaveDrafts?: number;
+  contractLibrary?: number;
+  contractCases?: number;
   profiles: number;
   aiPresets: number;
   aiProviders: number;
@@ -186,6 +214,8 @@ export interface BackupPayloadData {
   templates?: DocumentTemplateRecord[];
   vnJsonTemplates?: VnJsonTemplateRecord[];
   autoSaveDrafts?: AutoSaveDraftBundle;
+  contractLibrary?: ContractLibrarySnapshot;
+  contractCases?: ContractCase[];
   profiles?: StyleProfile[];
   aiPresets?: AiPromptPreset[];
   aiProviders?: UserAiProvider[];
@@ -240,6 +270,8 @@ const KNOWN_APP_LOCAL_KEYS = new Set([
   'tm_doc_lang',
   'tm_doc_util_editor_engine_v1',
   'tm_doc_util_favorite_icons_v1',
+  'tm_doc_contract_prefs_v1',
+  'tm_doc_spell_custom_dict_v1',
 ]);
 
 function readAppLocalStorageOptions(): Record<string, string> {
@@ -421,6 +453,8 @@ export async function getLiveBackupCounts(): Promise<BackupCounts> {
     templates,
     vnJsonTemplates,
     autoDrafts,
+    contractLib,
+    contractCases,
     profiles,
     aiPresets,
     aiProviders,
@@ -432,6 +466,14 @@ export async function getLiveBackupCounts(): Promise<BackupCounts> {
     listDocumentTemplates(),
     listVnJsonTemplates(),
     getAllAutoSaveDrafts(),
+    exportContractLibrarySnapshot().catch(() => ({
+      parties: [],
+      catalog: [],
+      citations: [],
+      clauses: [],
+      customPacks: [],
+    })),
+    listContractCases().catch(() => []),
     listProfiles(),
     listAiPresets(),
     listAiProviders(),
@@ -440,11 +482,15 @@ export async function getLiveBackupCounts(): Promise<BackupCounts> {
     listJobs(),
   ]);
   const pageOptions = readAppLocalStorageOptions();
+  const libCount =
+    contractLib.parties.length + contractLib.catalog.length + contractLib.customPacks.length;
   return {
     docs: docs.length,
     templates: templates.length,
     vnJsonTemplates: vnJsonTemplates.length,
     autoSaveDrafts: countAutoDrafts(autoDrafts),
+    contractLibrary: libCount,
+    contractCases: contractCases.length,
     profiles: profiles.length,
     aiPresets: aiPresets.length,
     aiProviders: aiProviders.length,
@@ -468,6 +514,8 @@ export async function collectBackupSnapshot(options: {
     templates: 0,
     vnJsonTemplates: 0,
     autoSaveDrafts: 0,
+    contractLibrary: 0,
+    contractCases: 0,
     profiles: 0,
     aiPresets: 0,
     aiProviders: 0,
@@ -496,6 +544,19 @@ export async function collectBackupSnapshot(options: {
     const autoSaveDrafts = await getAllAutoSaveDrafts();
     data.autoSaveDrafts = autoSaveDrafts;
     counts.autoSaveDrafts = countAutoDrafts(autoSaveDrafts);
+  }
+  if (uniqueSections.includes('contractLibrary')) {
+    const contractLibrary = await exportContractLibrarySnapshot();
+    data.contractLibrary = contractLibrary;
+    counts.contractLibrary =
+      contractLibrary.parties.length +
+      contractLibrary.catalog.length +
+      contractLibrary.customPacks.length;
+  }
+  if (uniqueSections.includes('contractCases')) {
+    const contractCases = await listContractCases(true);
+    data.contractCases = contractCases;
+    counts.contractCases = contractCases.filter((c) => !c.deletedAt).length;
   }
   if (uniqueSections.includes('profiles')) {
     const profiles = await listProfiles();
@@ -632,6 +693,12 @@ export function parseAndValidateBackupJson(rawText: string): TmBackupArchive {
     templates: Array.isArray(data.templates) ? data.templates.length : 0,
     vnJsonTemplates: Array.isArray(data.vnJsonTemplates) ? data.vnJsonTemplates.length : 0,
     autoSaveDrafts: countAutoDrafts(data.autoSaveDrafts),
+    contractLibrary: data.contractLibrary
+      ? (data.contractLibrary.parties?.length || 0) +
+        (data.contractLibrary.catalog?.length || 0) +
+        (data.contractLibrary.customPacks?.length || 0)
+      : 0,
+    contractCases: Array.isArray(data.contractCases) ? data.contractCases.length : 0,
     profiles: Array.isArray(data.profiles) ? data.profiles.length : 0,
     aiPresets: Array.isArray(data.aiPresets) ? data.aiPresets.length : 0,
     aiProviders: Array.isArray(data.aiProviders) ? data.aiProviders.length : 0,
@@ -741,6 +808,16 @@ export async function restoreBackupSnapshot(
     }
     itemCount += await restoreAutoSaveDrafts(data.autoSaveDrafts);
     restoredSections.push('autoSaveDrafts');
+  }
+
+  if (selectedSections.includes('contractLibrary') && data.contractLibrary) {
+    itemCount += await restoreContractLibrarySnapshot(data.contractLibrary, mode);
+    restoredSections.push('contractLibrary');
+  }
+
+  if (selectedSections.includes('contractCases') && Array.isArray(data.contractCases)) {
+    itemCount += await restoreContractCasesSnapshot(data.contractCases, mode);
+    restoredSections.push('contractCases');
   }
 
   if (selectedSections.includes('profiles') && Array.isArray(data.profiles)) {

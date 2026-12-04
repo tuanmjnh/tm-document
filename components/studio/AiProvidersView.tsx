@@ -47,6 +47,7 @@ import { TextInput } from '@/components/ui/FormControls';
 import { ConfirmModal, DropdownActions, Modal, Slideover } from '@/components/ui/Overlays';
 import { AiPresetsManager } from '@/components/ai/AiPresetsManager';
 import { AiTransferModal } from '@/components/studio/ai/AiTransferModal';
+import { ChromeAiStatusCard } from '@/components/studio/ai/ChromeAiStatusCard';
 
 interface AiProvidersViewProps {
   aiProviders: UserAiProvider[];
@@ -501,7 +502,11 @@ export function AiProvidersView({
       ? aiForm.selectedModel
       : finalModels[0];
 
-    if (def.adapterType !== 'google_gemini_server' && aiForm.sessionSecret.trim()) {
+    if (
+      def.adapterType !== 'google_gemini_server' &&
+      def.adapterType !== 'chrome_local' &&
+      aiForm.sessionSecret.trim()
+    ) {
       setSessionSecret(id, aiForm.sessionSecret.trim());
     }
 
@@ -510,6 +515,8 @@ export function AiProvidersView({
     const baseUrl =
       def.adapterType === 'google_gemini_server'
         ? '/api/v1/ai/tasks'
+        : def.adapterType === 'chrome_local'
+        ? 'chrome://ai'
         : aiForm.baseUrl.trim() || def.baseUrlDefault;
 
     const record: UserAiProvider = {
@@ -522,7 +529,7 @@ export function AiProvidersView({
       isActive: aiForm.isActive,
       isDefault: aiForm.isDefault,
       hasKeyConfigured:
-        def.adapterType === 'google_gemini_server'
+        def.adapterType === 'google_gemini_server' || def.adapterType === 'chrome_local'
           ? true
           : !def.requiresKey || hasSessionSecret(id) || Boolean(aiForm.sessionSecret.trim()),
       models: finalModels,
@@ -743,6 +750,9 @@ export function AiProvidersView({
           </div>
         </BentoCard>
       </div>
+
+      {/* Chrome Built-in AI On-Device Readiness & Model Downloader */}
+      <ChromeAiStatusCard aiProviders={aiProviders} onDataChanged={onDataChanged} />
 
       <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
         <TextInput
@@ -987,25 +997,29 @@ export function AiProvidersView({
               label={t.aiPage.baseUrlLabel}
               value={aiForm.baseUrl}
               maxLength={200}
-              disabled={currentAiDef.adapterType === 'google_gemini_server'}
+              disabled={
+                currentAiDef.adapterType === 'google_gemini_server' ||
+                currentAiDef.adapterType === 'chrome_local'
+              }
               onChange={(e) => setAiForm((p) => ({ ...p, baseUrl: e.target.value }))}
             />
           </div>
 
-          {currentAiDef.adapterType !== 'google_gemini_server' && (
-            <TextInput
-              label={t.aiPage.apiKeyLabel}
-              type="password"
-              value={aiForm.sessionSecret}
-              maxLength={240}
-              placeholder={
-                aiForm.id && hasSessionSecret(aiForm.id)
-                  ? t.aiPage.apiKeyKeepPlaceholder
-                  : 'sk-...'
-              }
-              onChange={(e) => setAiForm((p) => ({ ...p, sessionSecret: e.target.value }))}
-            />
-          )}
+          {currentAiDef.adapterType !== 'google_gemini_server' &&
+            currentAiDef.adapterType !== 'chrome_local' && (
+              <TextInput
+                label={t.aiPage.apiKeyLabel}
+                type="password"
+                value={aiForm.sessionSecret}
+                maxLength={240}
+                placeholder={
+                  aiForm.id && hasSessionSecret(aiForm.id)
+                    ? t.aiPage.apiKeyKeepPlaceholder
+                    : 'sk-...'
+                }
+                onChange={(e) => setAiForm((p) => ({ ...p, sessionSecret: e.target.value }))}
+              />
+            )}
 
           {/* Unified Default Model & Model List Section + Load Config */}
           <div className="space-y-2.5 rounded-lg border border-slate-200/80 dark:border-slate-800/80 bg-slate-50/70 dark:bg-slate-900/50 p-3.5">

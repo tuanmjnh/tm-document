@@ -35,6 +35,8 @@ import {
   Workflow,
   ScanText,
   SpellCheck2,
+  FileSignature,
+  Eye,
   type LucideIcon,
 } from 'lucide-react';
 import {
@@ -168,6 +170,30 @@ export function CommandPalette({
         keywords: 'editor soan thao van ban the thuc nd30 word',
         icon: FileText,
         onSelect: closeAnd(() => onNavigate('editor')),
+      },
+      {
+        id: 'nav-viewer',
+        group: routeGroup,
+        label: isEn
+          ? 'Direct File Viewer, Editor & PDF Digital Signer'
+          : 'Xem & Sửa trực tiếp / Ký số PDF (USB Token & .p12)',
+        subtitle: '/viewer',
+        keywords:
+          'viewer xem sua truc tiep ky so usb token p12 pfx pdf word docx excel xlsx csv markdown html json xml anh',
+        icon: Eye,
+        onSelect: closeAnd(() => onNavigate('viewer')),
+      },
+      {
+        id: 'nav-contracts',
+        group: routeGroup,
+        label: isEn
+          ? 'Contract Studio (Multi-Doc Bundles & ZIP)'
+          : 'Bộ Hợp đồng & Chứng từ tự động (Contract Studio)',
+        subtitle: '/contracts',
+        keywords:
+          'contract hop dong kinh te bien ban thuong thao nghiem thu thanh ly mau 08a zip dich vu thi cong tu van lao dong thue van phong',
+        icon: FileSignature,
+        onSelect: closeAnd(() => onNavigate('contracts')),
       },
       {
         id: 'nav-templates',

@@ -1,0 +1,15 @@
+{
+  "packSlug": "thue-van-phong-mat-bang-tai-san",
+  "note": "100% synthetic demo data — zero real PII",
+  "so_hop_dong": "06/2026/HĐTMB-DEMO",
+  "ten_goi_thau": "Thuê sàn văn phòng làm việc diện tích 100 m² thời hạn 12 tháng (Demo)",
+  "loai_hop_dong": "Thuê dài hạn",
+  "ben_a_ten": "Công ty Cổ phần Thương mại Sao Việt (Demo)",
+  "ben_b_ten": "Công ty TNHH Giải pháp Thiết bị Minh Khang (Demo)",
+  "templates": [
+    "01-hop-dong-thue-tai-san.docx",
+    "02-bien-ban-ban-giao-hien-trang.docx",
+    "03-phu-luc-hop-dong-thue.docx",
+    "04-bien-ban-thanh-ly-hop-dong-thue.docx"
+  ]
+}

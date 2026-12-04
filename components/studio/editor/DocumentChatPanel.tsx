@@ -12,8 +12,9 @@ import {
   ShieldAlert,
   Square,
 } from 'lucide-react';
-import { executeAiPrompt } from '@/lib/ai/execute-ai-prompt';
-import type { UserAiProvider } from '@/shared/providers/catalog';
+import { executeAiPrompt, resolveActiveAiProvider } from '@/lib/ai/execute-ai-prompt';
+import { streamChromeLocalChat } from '@/lib/ai/chrome-ai-service';
+import { isChromeLocalProvider, type UserAiProvider } from '@/shared/providers/catalog';
 import { useI18n } from '@/lib/i18n/I18nProvider';
 import { TextInput } from '@/components/ui/FormControls';
 
@@ -225,29 +226,73 @@ export function DocumentChatPanel({
         .filter(Boolean)
         .join('\n\n');
 
-      const res = await executeAiPrompt({
-        aiProviders,
-        providerId: selectedProviderId,
-        model: selectedModel,
-        task: 'custom-prompt',
-        prompt: composedPrompt,
-        text: docText.slice(0, MAX_CONTEXT_CHARS),
-        outputFormat: 'markdown',
-        isOnline,
-        jobLabel: isEn ? 'Chat with Document' : 'Hỏi đáp trên tài liệu',
-        inputSummary: docTitle || 'Document',
-        signal: controller.signal,
-        onDataChanged,
-      });
+      const activeProvider = resolveActiveAiProvider(aiProviders, selectedProviderId);
 
-      turnSeqRef.current += 1;
-      const assistantTurn: ChatTurn = {
-        id: `a-${turnSeqRef.current}`,
-        role: 'assistant',
-        content: res.outputText.trim(),
-        model: res.modelUsed,
-      };
-      setMessages((prev) => [...prev, assistantTurn]);
+      if (activeProvider && isChromeLocalProvider(activeProvider)) {
+        turnSeqRef.current += 1;
+        const streamTurnId = `a-${turnSeqRef.current}`;
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: streamTurnId,
+            role: 'assistant',
+            content: '',
+            model: 'Chrome AI · gemini-nano (stream)',
+          },
+        ]);
+
+        const streamRes = await streamChromeLocalChat({
+          systemPrompt: composedPrompt,
+          userPrompt: `Tài liệu tham chiếu (${docTitle || 'Văn bản'}):\n\n${docText.slice(0, 12_000)}`,
+          outputLanguage: isEn ? 'en' : 'vi',
+          signal: controller.signal,
+          onChunk: (_delta, accumulated) => {
+            setMessages((prev) =>
+              prev.map((m) => (m.id === streamTurnId ? { ...m, content: accumulated } : m))
+            );
+            if (scrollRef.current) {
+              scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+            }
+          },
+        });
+
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === streamTurnId
+              ? {
+                  ...m,
+                  content: streamRes.outputText || m.content,
+                  model: streamRes.modelUsed,
+                }
+              : m
+          )
+        );
+      } else {
+        const res = await executeAiPrompt({
+          aiProviders,
+          providerId: selectedProviderId,
+          model: selectedModel,
+          task: 'custom-prompt',
+          prompt: composedPrompt,
+          text: docText.slice(0, MAX_CONTEXT_CHARS),
+          outputFormat: 'markdown',
+          isOnline,
+          jobLabel: isEn ? 'Chat with Document' : 'Hỏi đáp trên tài liệu',
+          inputSummary: docTitle || 'Document',
+          signal: controller.signal,
+          onDataChanged,
+        });
+
+        turnSeqRef.current += 1;
+        const assistantTurn: ChatTurn = {
+          id: `a-${turnSeqRef.current}`,
+          role: 'assistant',
+          content: res.outputText.trim(),
+          model: res.modelUsed,
+        };
+        setMessages((prev) => [...prev, assistantTurn]);
+      }
+
       window.setTimeout(() => {
         if (scrollRef.current) {
           scrollRef.current.scrollTop = scrollRef.current.scrollHeight;

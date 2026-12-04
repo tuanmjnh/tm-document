@@ -85,6 +85,8 @@ export async function computeWorkspaceBackupFingerprint(): Promise<string> {
   return [
     `d:${counts.docs}:${latestDocUpdated}`,
     `t:${counts.templates}:${latestTplUpdated}`,
+    `cl:${counts.contractLibrary ?? 0}`,
+    `cc:${counts.contractCases ?? 0}`,
     `p:${counts.profiles}`,
     `a:${counts.aiPresets}`,
     `ap:${counts.aiProviders}`,

@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'tm-document-v5';
+const CACHE_VERSION = 'tm-document-v6';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const PAGE_CACHE = `${CACHE_VERSION}-pages`;
 const RSC_CACHE = `${CACHE_VERSION}-rsc`;
@@ -27,6 +27,7 @@ const NEVER_CACHE_API_PREFIXES = [
   '/api/v1/ai/',
   '/api/v1/auth/',
   '/api/v1/backups',
+  '/api/v1/contracts',
   '/api/v1/providers/',
   '/api/v1/health',
 ];

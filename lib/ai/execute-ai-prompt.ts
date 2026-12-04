@@ -1,9 +1,14 @@
-import { isLoopbackUrl, type UserAiProvider } from '@/shared/providers/catalog';
+import {
+  isChromeLocalProvider,
+  isLoopbackUrl,
+  type UserAiProvider,
+} from '@/shared/providers/catalog';
 import {
   buildPresetSystemPrompt,
   type AiPresetOutputFormat,
   type AiPromptPreset,
 } from '@/shared/ai/presets';
+import { getChromeLocalStatus, runChromeLocalChat } from '@/lib/ai/chrome-ai-service';
 import { saveAiProvider, saveJob } from '@/lib/cache/offline-db';
 import { getSessionSecret } from '@/lib/providers/session-vault';
 
@@ -127,6 +132,57 @@ export async function executeAiPrompt(
     throw new Error('Chưa có nội dung đầu vào để xử lý với AI.');
   }
 
+  // 0. Chrome Built-in AI (Gemini Nano — 100% on-device & offline capable)
+  if (provider && isChromeLocalProvider(provider)) {
+    const systemPrompt = buildPresetSystemPrompt({
+      outputFormat: effectiveFormat,
+      preset: params.preset,
+    });
+    const userText = [
+      cleanPrompt || `Thực hiện xử lý theo cấu hình preset "${params.preset?.name || 'Mặc định'}".`,
+      cleanText ? `\n--- DỮ LIỆU ĐẦU VÀO ---\n${cleanText.slice(0, 14000)}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const { signal, cleanup } = createRequestSignal(params.signal, 120_000);
+    let chromeRes: Awaited<ReturnType<typeof runChromeLocalChat>>;
+    try {
+      chromeRes = await runChromeLocalChat({
+        systemPrompt,
+        userPrompt: userText,
+        model: chosenModel || 'gemini-nano',
+        outputLanguage: 'vi',
+        signal,
+      });
+    } finally {
+      cleanup();
+    }
+
+    if (params.jobLabel) {
+      await saveJob({
+        id: `job-ai-${crypto.randomUUID()}`,
+        opId: 'ai.prompt-preset',
+        label: params.jobLabel,
+        runtime: 'browser',
+        status: 'completed',
+        progress: 100,
+        inputSummary: params.inputSummary || params.preset?.name || 'Custom Prompt',
+        outputSummary: `${provider.name} · ${chromeRes.modelUsed}`,
+        createdAt: new Date().toISOString(),
+        finishedAt: new Date().toISOString(),
+      });
+      if (params.onDataChanged) await params.onDataChanged();
+    }
+
+    return {
+      outputText: chromeRes.outputText,
+      modelUsed: chromeRes.modelUsed,
+      providerName: provider.name,
+      format: effectiveFormat,
+    };
+  }
+
   // 1. Browser-local loopback provider (Ollama, LM Studio, local OpenAI-compatible)
   if (provider && (provider.mode === 'browser_local' || isLoopbackUrl(provider.baseUrl))) {
     const cleanBase = provider.baseUrl
@@ -213,9 +269,67 @@ export async function executeAiPrompt(
     };
   }
 
-  // 2. Cloud / Server-side provider via /api/v1/ai/tasks
+  // 2. Cloud / Server-side provider via /api/v1/ai/tasks (with automatic Chrome Built-in AI offline fallback)
   if (!params.isOnline) {
-    throw new Error('Thiết bị đang ngoại tuyến. Vui lòng kết nối mạng hoặc chuyển sang AI cục bộ (Ollama/LM Studio).');
+    if (images.length === 0) {
+      try {
+        const chromeStatus = await getChromeLocalStatus(true);
+        if (chromeStatus.overallStatus === 'READY') {
+          const systemPrompt = buildPresetSystemPrompt({
+            outputFormat: effectiveFormat,
+            preset: params.preset,
+          });
+          const userText = [
+            cleanPrompt || `Thực hiện xử lý theo cấu hình preset "${params.preset?.name || 'Mặc định'}".`,
+            cleanText ? `\n--- DỮ LIỆU ĐẦU VÀO ---\n${cleanText.slice(0, 14000)}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n');
+
+          const { signal, cleanup } = createRequestSignal(params.signal, 120_000);
+          try {
+            const fallbackRes = await runChromeLocalChat({
+              systemPrompt,
+              userPrompt: userText,
+              model: 'gemini-nano',
+              outputLanguage: 'vi',
+              signal,
+            });
+
+            if (params.jobLabel) {
+              await saveJob({
+                id: `job-ai-${crypto.randomUUID()}`,
+                opId: 'ai.prompt-preset',
+                label: params.jobLabel,
+                runtime: 'browser',
+                status: 'completed',
+                progress: 100,
+                inputSummary: params.inputSummary || params.preset?.name || 'Custom Prompt',
+                outputSummary: `Chrome Built-in AI (Offline) · ${fallbackRes.modelUsed}`,
+                createdAt: new Date().toISOString(),
+                finishedAt: new Date().toISOString(),
+              });
+              if (params.onDataChanged) await params.onDataChanged();
+            }
+
+            return {
+              outputText: fallbackRes.outputText,
+              modelUsed: fallbackRes.modelUsed,
+              providerName: 'Chrome Built-in AI (Offline Fallback)',
+              format: effectiveFormat,
+            };
+          } finally {
+            cleanup();
+          }
+        }
+      } catch {
+        // Fall through to offline guidance error below
+      }
+    }
+
+    throw new Error(
+      'Thiết bị đang ngoại tuyến. Vui lòng kết nối mạng, tải model Chrome Built-in AI (Gemini Nano), hoặc chuyển sang Ollama cục bộ.'
+    );
   }
 
   const secret =

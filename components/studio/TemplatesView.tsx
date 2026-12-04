@@ -86,8 +86,23 @@ import { useI18n } from '@/lib/i18n/I18nProvider';
 import { BasePage, BentoCard, CompactButton, PageHeader } from '@/components/ui/BasePage';
 import { TextArea, TextInput } from '@/components/ui/FormControls';
 import { AppSelect } from '@/components/ui/select';
+import dynamic from 'next/dynamic';
 import { ConfirmModal, DropdownActions, Modal } from '@/components/ui/Overlays';
-import { TemplateWordTiptapEditor } from '@/components/studio/templates/TemplateWordTiptapEditor';
+
+const TemplateWordTiptapEditor = dynamic(
+  () =>
+    import('@/components/studio/templates/TemplateWordTiptapEditor').then(
+      (m) => m.TemplateWordTiptapEditor
+    ),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="rounded-lg border border-slate-200 dark:border-slate-700/60 bg-white/60 dark:bg-slate-900/40 p-6 text-xs text-slate-500">
+        Đang tải trình soạn mẫu Word trực quan...
+      </div>
+    ),
+  }
+);
 
 interface TemplatesViewProps {
   aiProviders?: UserAiProvider[];

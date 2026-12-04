@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Files,
   Scissors,
@@ -41,12 +41,24 @@ import { usePageOptions } from '@/lib/storage/page-options';
 import { TextInput } from '@/components/ui/FormControls';
 import { AppSelect } from '@/components/ui/select';
 import { AiPromptPanel, type AiPromptBatch } from '@/components/ai/AiPromptPanel';
+import dynamic from 'next/dynamic';
 import {
   BatchProgressPanel,
   type BatchProgressItem,
   type BatchProgressState,
 } from '@/components/ui/BatchProgressPanel';
-import { PdfSignStampPanel } from '@/components/studio/pdf/PdfSignStampPanel';
+
+const PdfSignStampPanel = dynamic(
+  () => import('@/components/studio/pdf/PdfSignStampPanel').then((m) => m.PdfSignStampPanel),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="rounded-lg border border-slate-200 dark:border-slate-700/60 bg-white/60 dark:bg-slate-900/40 p-6 text-xs text-slate-500">
+        Đang tải công cụ Ký &amp; Đóng dấu PDF...
+      </div>
+    ),
+  }
+);
 
 type PdfTab =
   | 'merge'
@@ -132,10 +144,25 @@ interface PdfOutputItem {
   filename: string;
   blob: Blob;
   detail: string;
+  sourceKey: string;
+  sourceFileName: string;
+  sourceBaseName: string;
   previewUrl?: string;
   width?: number;
   height?: number;
   pageNum?: number;
+}
+
+interface PdfOutputGroup {
+  sourceKey: string;
+  sourceFileName: string;
+  sourceBaseName: string;
+  items: PdfOutputItem[];
+}
+
+function stripFileExtension(filename: string): string {
+  const cleaned = filename.trim().replace(/\.[^.]+$/, '').trim();
+  return cleaned || 'tai-lieu';
 }
 
 interface PdfToolsViewProps {
@@ -143,6 +170,7 @@ interface PdfToolsViewProps {
   selectedProviderId?: string;
   selectedModel?: string;
   isOnline?: boolean;
+  initialTab?: string;
   onDataChanged: () => Promise<void>;
 }
 
@@ -171,6 +199,7 @@ export function PdfToolsView({
   selectedProviderId,
   selectedModel,
   isOnline = true,
+  initialTab,
   onDataChanged,
 }: PdfToolsViewProps) {
   const { t, locale } = useI18n();
@@ -180,6 +209,11 @@ export function PdfToolsView({
     DEFAULT_PDF_OPTIONS,
     validatePdfOptions
   );
+  useEffect(() => {
+    if (initialTab && VALID_PDF_TABS.includes(initialTab as PdfTab)) {
+      setPdfOpt('tab', initialTab as PdfTab);
+    }
+  }, [initialTab, setPdfOpt]);
   const {
     tab,
     rangeStr,
@@ -255,13 +289,71 @@ export function PdfToolsView({
     window.setTimeout(() => URL.revokeObjectURL(url), 3000);
   };
 
+  const groupedOutputs = useMemo<PdfOutputGroup[]>(() => {
+    const map = new Map<string, PdfOutputGroup>();
+    for (const item of outputs) {
+      const existing = map.get(item.sourceKey);
+      if (existing) {
+        existing.items.push(item);
+      } else {
+        map.set(item.sourceKey, {
+          sourceKey: item.sourceKey,
+          sourceFileName: item.sourceFileName,
+          sourceBaseName: item.sourceBaseName,
+          items: [item],
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [outputs]);
+
+  const handleDownloadGroupZip = async (group: PdfOutputGroup) => {
+    if (group.items.length === 0) return;
+    const zipBlob = await packageFilesAsZip(
+      group.items.map((o) => ({ filename: o.filename, blob: o.blob }))
+    );
+    downloadBlob(zipBlob, `${group.sourceBaseName}.zip`);
+  };
+
   const handleDownloadAllZip = async () => {
     if (outputs.length === 0) return;
-    const zipBlob = await packageFilesAsZip(
-      outputs.map((o) => ({ filename: o.filename, blob: o.blob }))
-    );
-    const prefix = tab === 'pdf2img' ? `tm-pdf-images-${pdf2ImgFormat}` : `tm-pdf-${tab}`;
+    if (groupedOutputs.length === 1) {
+      await handleDownloadGroupZip(groupedOutputs[0]);
+      return;
+    }
+    // Multiple source files: organize per-file folders inside the combined ZIP when any group has multiple items
+    const useFolders = groupedOutputs.some((g) => g.items.length > 1);
+    const seenFolders = new Map<string, number>();
+    const entries: Array<{ filename: string; blob: Blob }> = [];
+    for (const group of groupedOutputs) {
+      const folderKey = group.sourceBaseName.toLowerCase();
+      const dupCount = seenFolders.get(folderKey) ?? 0;
+      seenFolders.set(folderKey, dupCount + 1);
+      const folderName =
+        dupCount > 0 ? `${group.sourceBaseName}-${dupCount + 1}` : group.sourceBaseName;
+      for (const item of group.items) {
+        entries.push({
+          filename: useFolders ? `${folderName}/${item.filename}` : item.filename,
+          blob: item.blob,
+        });
+      }
+    }
+    const zipBlob = await packageFilesAsZip(entries);
+    const prefix =
+      tab === 'pdf2img'
+        ? `pdf-to-images-${pdf2ImgFormat}-${groupedOutputs.length}-files`
+        : `tm-pdf-${tab}-${groupedOutputs.length}-files`;
     downloadBlob(zipBlob, `${prefix}.zip`);
+  };
+
+  const handleDownloadEachGroupZip = async () => {
+    if (groupedOutputs.length === 0) return;
+    for (let i = 0; i < groupedOutputs.length; i++) {
+      await handleDownloadGroupZip(groupedOutputs[i]);
+      if (i < groupedOutputs.length - 1) {
+        await new Promise((resolve) => window.setTimeout(resolve, 260));
+      }
+    }
   };
 
   const handleRun = async () => {
@@ -355,7 +447,14 @@ export function PdfToolsView({
                   orientation === 'portrait' ? t.pdf.portraitWord : t.pdf.landscapeWord
                 );
 
-        collected.push({ blob: res.blob, filename, detail });
+        collected.push({
+          blob: res.blob,
+          filename,
+          detail,
+          sourceKey: `${tab}-combined`,
+          sourceFileName: filename,
+          sourceBaseName: stripFileExtension(filename),
+        });
         const artifact = await saveLibraryFile({
           root: 'output',
           folder: 'PDF & DOCX',
@@ -410,11 +509,16 @@ export function PdfToolsView({
                 },
               });
 
+              const sourceKey = `file-${i}-${f.name}`;
+              const sourceBaseName = stripFileExtension(f.name);
               for (const img of res.images) {
                 const previewUrl = URL.createObjectURL(img.blob);
                 collected.push({
                   filename: img.filename,
                   blob: img.blob,
+                  sourceKey,
+                  sourceFileName: f.name,
+                  sourceBaseName,
                   previewUrl,
                   width: img.width,
                   height: img.height,
@@ -451,12 +555,20 @@ export function PdfToolsView({
               opId = 'pdf.split';
               label = t.pdf.tabSplit;
               const res = await splitPdfFile(f, rangeStr);
-              const filename = `${f.name.replace(/\.pdf$/i, '')}-tach.pdf`;
+              const sourceBaseName = stripFileExtension(f.name);
+              const filename = `${sourceBaseName}-tach.pdf`;
               const detail = t.pdf.splitDetail
                 .replace('{pages}', String(res.pageCount))
                 .replace('{total}', String(res.totalOriginal))
                 .replace('{range}', rangeStr);
-              collected.push({ blob: res.blob, filename, detail });
+              collected.push({
+                blob: res.blob,
+                filename,
+                detail,
+                sourceKey: `file-${i}-${f.name}`,
+                sourceFileName: f.name,
+                sourceBaseName,
+              });
               const artifact = await saveLibraryFile({
                 root: 'output',
                 folder: 'PDF & DOCX',
@@ -484,11 +596,19 @@ export function PdfToolsView({
                 stampText,
                 addPageNumbers: addPageNums,
               });
-              const filename = `${f.name.replace(/\.pdf$/i, '')}-dong-dau.pdf`;
+              const sourceBaseName = stripFileExtension(f.name);
+              const filename = `${sourceBaseName}-dong-dau.pdf`;
               const detail = t.pdf.rotateDetail
                 .replace('{pages}', String(res.pageCount))
                 .replace('{deg}', String(rotateDeg));
-              collected.push({ blob: res.blob, filename, detail });
+              collected.push({
+                blob: res.blob,
+                filename,
+                detail,
+                sourceKey: `file-${i}-${f.name}`,
+                sourceFileName: f.name,
+                sourceBaseName,
+              });
               const artifact = await saveLibraryFile({
                 root: 'output',
                 folder: 'PDF & DOCX',
@@ -510,13 +630,21 @@ export function PdfToolsView({
               }));
             } else {
               const isDocx = f.name.toLowerCase().endsWith('.docx');
+              const sourceBaseName = stripFileExtension(f.name);
               if (isDocx) {
                 opId = 'doc.remove-watermark';
                 label = t.pdf.docxCleanLabel;
                 const res = await removeDocxWatermarks(f);
-                const filename = `${f.name.replace(/\.docx$/i, '')}-sach.docx`;
+                const filename = `${sourceBaseName}-sach.docx`;
                 const detail = t.pdf.docxCleanDetail.replace('{count}', String(res.removedShapes));
-                collected.push({ blob: res.blob, filename, detail });
+                collected.push({
+                  blob: res.blob,
+                  filename,
+                  detail,
+                  sourceKey: `file-${i}-${f.name}`,
+                  sourceFileName: f.name,
+                  sourceBaseName,
+                });
                 const artifact = await saveLibraryFile({
                   root: 'output',
                   folder: 'PDF & DOCX',
@@ -540,11 +668,18 @@ export function PdfToolsView({
                 opId = 'pdf.clean-watermark';
                 label = t.pdf.pdfCleanLabel;
                 const res = await cleanPdfWatermarks(f);
-                const filename = `${f.name.replace(/\.pdf$/i, '')}-sach.pdf`;
+                const filename = `${sourceBaseName}-sach.pdf`;
                 const detail = t.pdf.pdfCleanDetail
                   .replace('{pages}', String(res.pageCount))
                   .replace('{count}', String(res.removedCount));
-                collected.push({ blob: res.blob, filename, detail });
+                collected.push({
+                  blob: res.blob,
+                  filename,
+                  detail,
+                  sourceKey: `file-${i}-${f.name}`,
+                  sourceFileName: f.name,
+                  sourceBaseName,
+                });
                 const artifact = await saveLibraryFile({
                   root: 'output',
                   folder: 'PDF & DOCX',
@@ -1242,24 +1377,58 @@ export function PdfToolsView({
 
           {outputs.length > 0 && (
             <div className="rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/30 p-4 space-y-3">
-              <div className="flex items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex items-center gap-2 min-w-0">
                   <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                   <span className="font-medium text-slate-900 dark:text-slate-100 truncate">
                     {outputs.length === 1
                       ? outputs[0].filename
+                      : groupedOutputs.length > 1
+                      ? `${groupedOutputs.length} ${isEn ? 'source files' : 'tệp nguồn'} · ${outputs.length} ${isEn ? 'outputs' : 'kết quả'}`
                       : t.pdf.batchOutputsTitle.replace('{count}', String(outputs.length))}
                   </span>
                 </div>
                 {outputs.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={handleDownloadAllZip}
-                    className="btn-glass-primary h-7 px-2.5 shrink-0"
-                  >
-                    <Archive className="h-3.5 w-3.5" />
-                    <span>{t.pdf.downloadZipAll}</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleDownloadAllZip}
+                      className="btn-glass-primary h-7 px-2.5"
+                      title={
+                        groupedOutputs.length === 1
+                          ? `${groupedOutputs[0].sourceBaseName}.zip`
+                          : isEn
+                          ? 'Download all outputs in one ZIP'
+                          : 'Tải toàn bộ kết quả vào 1 tệp ZIP'
+                      }
+                    >
+                      <Archive className="h-3.5 w-3.5" />
+                      <span>
+                        {groupedOutputs.length === 1
+                          ? isEn
+                            ? 'Download ZIP'
+                            : 'Tải ZIP'
+                          : isEn
+                          ? 'ZIP All'
+                          : 'ZIP toàn bộ'}
+                      </span>
+                    </button>
+                    {groupedOutputs.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={handleDownloadEachGroupZip}
+                        className="btn-glass h-7 px-2.5"
+                        title={
+                          isEn
+                            ? 'Download one ZIP per source file (named after each file)'
+                            : 'Tải riêng từng tệp ZIP theo tên từng tệp gốc'
+                        }
+                      >
+                        <Archive className="h-3.5 w-3.5" />
+                        <span>{isEn ? 'ZIP per file' : 'ZIP từng file'}</span>
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
 
@@ -1276,27 +1445,58 @@ export function PdfToolsView({
                   </button>
                 </>
               ) : (
-                <div className="max-h-44 overflow-y-auto space-y-1.5">
-                  {outputs.map((item, idx) => (
+                <div className="max-h-56 overflow-y-auto space-y-2">
+                  {groupedOutputs.map((group) => (
                     <div
-                      key={`${item.filename}-${idx}`}
-                      className="flex items-center justify-between gap-2 rounded-md bg-white/75 dark:bg-slate-900/70 px-2.5 py-1.5 text-xs"
+                      key={group.sourceKey}
+                      className="rounded-lg border border-emerald-200/70 dark:border-emerald-900/60 bg-white/75 dark:bg-slate-900/70 p-2 space-y-1.5"
                     >
-                      <div className="min-w-0">
-                        <p className="truncate font-medium text-slate-800 dark:text-slate-200">
-                          {item.filename}
-                        </p>
-                        <p className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400 truncate">
-                          {item.detail}
-                        </p>
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <div className="min-w-0">
+                          <p className="truncate font-medium text-slate-900 dark:text-slate-100">
+                            {group.sourceFileName}
+                          </p>
+                          <p className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400">
+                            {group.items.length === 1
+                              ? group.items[0].detail
+                              : `${group.items.length} ${isEn ? 'output files' : 'tệp kết quả'} · ${group.sourceBaseName}.zip`}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {group.items.length === 1 ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  downloadBlob(group.items[0].blob, group.items[0].filename)
+                                }
+                                className="btn-glass h-7 px-2"
+                                title={group.items[0].filename}
+                              >
+                                <Download className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDownloadGroupZip(group)}
+                                className="btn-glass h-7 px-2"
+                                title={`${group.sourceBaseName}.zip`}
+                              >
+                                <Archive className="h-3 w-3" />
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleDownloadGroupZip(group)}
+                              className="btn-glass h-7 px-2 text-[11px]"
+                              title={`${group.sourceBaseName}.zip`}
+                            >
+                              <Archive className="h-3 w-3" />
+                              <span>.zip</span>
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => downloadBlob(item.blob, item.filename)}
-                        className="btn-glass h-7 px-2 shrink-0"
-                      >
-                        <Download className="h-3 w-3" />
-                      </button>
                     </div>
                   ))}
                 </div>
@@ -1308,59 +1508,134 @@ export function PdfToolsView({
       </div>
       )}
 
-      {tab === 'pdf2img' && outputs.length > 0 && (
+      {tab === 'pdf2img' && groupedOutputs.length > 0 && (
         <div className="glass-surface rounded-2xl p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100">
-              {t.pdf.pdf2ImgPreviewTitle.replace('{count}', String(outputs.length))}
-            </h2>
+            <div>
+              <h2 className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100">
+                {t.pdf.pdf2ImgPreviewTitle.replace('{count}', String(outputs.length))}
+                {groupedOutputs.length > 1
+                  ? ` (${groupedOutputs.length} ${isEn ? 'PDF files' : 'tệp PDF'})`
+                  : ''}
+              </h2>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {groupedOutputs.length > 1
+                  ? isEn
+                    ? 'Results are grouped per PDF file. Download all in one ZIP (with folders) or download separate ZIPs named after each file.'
+                    : 'Kết quả đã được chia riêng theo từng tệp PDF. Bạn có thể tải ZIP toàn bộ (chia thư mục) hoặc tải ZIP riêng theo tên từng tệp.'
+                  : `${isEn ? 'Default ZIP name:' : 'Tên tệp ZIP mặc định:'} ${groupedOutputs[0].sourceBaseName}.zip`}
+              </p>
+            </div>
             {outputs.length > 1 && (
-              <button
-                type="button"
-                onClick={handleDownloadAllZip}
-                className="btn-glass-primary h-8 px-3"
-              >
-                <Archive className="h-3.5 w-3.5" />
-                <span>{t.pdf.downloadZipAll}</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleDownloadAllZip}
+                  className="btn-glass-primary h-8 px-3"
+                >
+                  <Archive className="h-3.5 w-3.5" />
+                  <span>
+                    {groupedOutputs.length > 1
+                      ? isEn
+                        ? 'Download All ZIP'
+                        : 'Tải ZIP toàn bộ'
+                      : `${isEn ? 'Download ZIP' : 'Tải ZIP'} (${groupedOutputs[0].sourceBaseName}.zip)`}
+                  </span>
+                </button>
+                {groupedOutputs.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={handleDownloadEachGroupZip}
+                    className="btn-glass h-8 px-3"
+                  >
+                    <Archive className="h-3.5 w-3.5" />
+                    <span>{isEn ? 'Download ZIP per File' : 'Tải ZIP từng file'}</span>
+                  </button>
+                )}
+              </div>
             )}
           </div>
 
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-            {outputs.map((img, idx) => (
+          <div className="space-y-4">
+            {groupedOutputs.map((group) => (
               <div
-                key={`${img.filename}-${idx}`}
-                className="rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-white/70 dark:bg-slate-950/60 overflow-hidden flex flex-col"
+                key={group.sourceKey}
+                className="rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-white/45 dark:bg-slate-950/35 p-3.5 sm:p-4 space-y-3"
               >
-                {img.previewUrl && (
-                  <div className="aspect-[3/4] bg-slate-100 dark:bg-slate-900 flex items-center justify-center overflow-hidden p-2">
-                    <img
-                      src={img.previewUrl}
-                      alt={img.filename}
-                      className="max-h-full max-w-full object-contain shadow-xs"
-                      referrerPolicy="no-referrer"
-                    />
-                  </div>
-                )}
-                <div className="p-2.5 flex items-center justify-between gap-2 border-t border-slate-200/70 dark:border-slate-800/80">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-200/70 dark:border-slate-800/70">
                   <div className="min-w-0">
-                    <p className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
-                      {img.pageNum
-                        ? t.pdf.pageLabel.replace('{num}', String(img.pageNum))
-                        : img.filename}
-                    </p>
-                    <p className="text-[10px] font-mono-tabular text-slate-500 dark:text-slate-400 truncate">
-                      {img.detail}
+                    <h3 className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate">
+                      {group.sourceFileName}
+                    </h3>
+                    <p className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400">
+                      {group.items.length} {isEn ? 'page(s)' : 'ảnh'} · {pdf2ImgFormat.toUpperCase()} ·{' '}
+                      {group.sourceBaseName}.zip
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => downloadBlob(img.blob, img.filename)}
-                    className="btn-glass h-7 px-2 shrink-0"
-                    aria-label={t.common.download}
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {group.items.length === 1 ? (
+                      <button
+                        type="button"
+                        onClick={() => downloadBlob(group.items[0].blob, group.items[0].filename)}
+                        className="btn-glass h-7 px-2.5"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        <span>{t.common.download}</span>
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadGroupZip(group)}
+                      className="btn-glass h-7 px-2.5"
+                      title={`${group.sourceBaseName}.zip`}
+                    >
+                      <Archive className="h-3.5 w-3.5" />
+                      <span>
+                        {isEn ? 'Download ZIP' : 'Tải ZIP file này'} ({group.sourceBaseName}.zip)
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+                  {group.items.map((img, idx) => (
+                    <div
+                      key={`${img.filename}-${idx}`}
+                      className="rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-white/80 dark:bg-slate-950/70 overflow-hidden flex flex-col"
+                    >
+                      {img.previewUrl && (
+                        <div className="aspect-[3/4] bg-slate-100 dark:bg-slate-900 flex items-center justify-center overflow-hidden p-2">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={img.previewUrl}
+                            alt={img.filename}
+                            className="max-h-full max-w-full object-contain shadow-xs"
+                            referrerPolicy="no-referrer"
+                          />
+                        </div>
+                      )}
+                      <div className="p-2.5 flex items-center justify-between gap-2 border-t border-slate-200/70 dark:border-slate-800/80">
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
+                            {img.pageNum
+                              ? t.pdf.pageLabel.replace('{num}', String(img.pageNum))
+                              : img.filename}
+                          </p>
+                          <p className="text-[10px] font-mono-tabular text-slate-500 dark:text-slate-400 truncate">
+                            {img.detail}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => downloadBlob(img.blob, img.filename)}
+                          className="btn-glass h-7 px-2 shrink-0"
+                          aria-label={t.common.download}
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
             ))}

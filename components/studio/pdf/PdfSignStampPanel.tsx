@@ -37,6 +37,7 @@ import { useI18n } from '@/lib/i18n/I18nProvider';
 import { BentoCard, CompactButton } from '@/components/ui/BasePage';
 import { TextInput } from '@/components/ui/FormControls';
 import { AppSelect } from '@/components/ui/select';
+import { consumePendingPdfHandoff } from '@/lib/contracts/pdf-handoff';
 
 interface PdfSignStampPanelProps {
   onDataChanged: () => Promise<void>;
@@ -123,19 +124,33 @@ export function PdfSignStampPanel({ onDataChanged }: PdfSignStampPanelProps) {
   );
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Load saved signature/stamp assets
+  // Load saved signature/stamp assets & any pending PDF handoff from Contract Studio
   useEffect(() => {
     let active = true;
     Promise.resolve()
       .then(async () => {
-        const list = await getKvValue<SavedStampAsset[]>(SAVED_STAMPS_KV_KEY, []);
-        if (active && Array.isArray(list)) setSavedAssets(list);
+        const [list, handoff] = await Promise.all([
+          getKvValue<SavedStampAsset[]>(SAVED_STAMPS_KV_KEY, []),
+          consumePendingPdfHandoff(),
+        ]);
+        if (!active) return;
+        if (Array.isArray(list)) setSavedAssets(list);
+        if (handoff) {
+          setPdfFile(handoff.file);
+          setCurrentPage(1);
+          setStatusBanner({
+            type: 'ok',
+            text: isEn
+              ? `Loaded "${handoff.sourceLabel}" from Contract Studio — ready to sign & stamp.`
+              : `Đã tự động nạp "${handoff.sourceLabel}" từ Bộ Hợp đồng — sẵn sàng ký tên & đóng dấu đỏ.`,
+          });
+        }
       })
       .catch(() => undefined);
     return () => {
       active = false;
     };
-  }, []);
+  }, [isEn]);
 
   // Render current PDF page preview whenever file or page changes
   useEffect(() => {

@@ -38,6 +38,8 @@ import {
   Scale,
   Maximize2,
   Minimize2,
+  FileSignature,
+  Eye,
 } from 'lucide-react';
 import {
   ensureSeededData,
@@ -96,55 +98,142 @@ function StudioViewFallback() {
   );
 }
 
+function isChunkLoadError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const name = 'name' in err ? String((err as { name?: unknown }).name) : '';
+  const msg = 'message' in err ? String((err as { message?: unknown }).message) : '';
+  return (
+    name === 'ChunkLoadError' ||
+    msg.includes('ChunkLoadError') ||
+    msg.includes('Loading chunk') ||
+    msg.includes('Failed to fetch dynamically imported module')
+  );
+}
+
+async function loadWithChunkRetry<T>(loader: () => Promise<T>): Promise<T> {
+  try {
+    return await loader();
+  } catch (firstErr) {
+    if (!isChunkLoadError(firstErr)) throw firstErr;
+    await new Promise((resolve) => window.setTimeout(resolve, 650));
+    try {
+      return await loader();
+    } catch (secondErr) {
+      if (typeof window !== 'undefined' && isChunkLoadError(secondErr)) {
+        const key = 'tm_doc_chunk_reload_ts';
+        const lastTs = Number(window.sessionStorage.getItem(key) || '0');
+        const now = Date.now();
+        if (now - lastTs > 15_000) {
+          window.sessionStorage.setItem(key, String(now));
+          window.location.reload();
+        }
+      }
+      throw secondErr;
+    }
+  }
+}
+
 const DocumentEditorView = dynamic(
-  () => import('@/components/studio/DocumentEditorView').then((m) => m.DocumentEditorView),
+  () =>
+    loadWithChunkRetry(() =>
+      import('@/components/studio/DocumentEditorView').then((m) => m.DocumentEditorView)
+    ),
   { ssr: false, loading: StudioViewFallback }
 );
 const ConverterStudioView = dynamic(
-  () => import('@/components/studio/ConverterStudioView').then((m) => m.ConverterStudioView),
+  () =>
+    loadWithChunkRetry(() =>
+      import('@/components/studio/ConverterStudioView').then((m) => m.ConverterStudioView)
+    ),
   { ssr: false, loading: StudioViewFallback }
 );
 const PdfToolsView = dynamic(
-  () => import('@/components/studio/PdfToolsView').then((m) => m.PdfToolsView),
+  () =>
+    loadWithChunkRetry(() =>
+      import('@/components/studio/PdfToolsView').then((m) => m.PdfToolsView)
+    ),
   { ssr: false, loading: StudioViewFallback }
 );
 const ImageStudioView = dynamic(
-  () => import('@/components/studio/ImageStudioView').then((m) => m.ImageStudioView),
+  () =>
+    loadWithChunkRetry(() =>
+      import('@/components/studio/ImageStudioView').then((m) => m.ImageStudioView)
+    ),
   { ssr: false, loading: StudioViewFallback }
 );
 const LibraryActivityView = dynamic(
-  () => import('@/components/studio/LibraryActivityView').then((m) => m.LibraryActivityView),
+  () =>
+    loadWithChunkRetry(() =>
+      import('@/components/studio/LibraryActivityView').then((m) => m.LibraryActivityView)
+    ),
   { ssr: false, loading: StudioViewFallback }
 );
 const ProfilesView = dynamic(
-  () => import('@/components/studio/ProfilesView').then((m) => m.ProfilesView),
+  () =>
+    loadWithChunkRetry(() =>
+      import('@/components/studio/ProfilesView').then((m) => m.ProfilesView)
+    ),
+  { ssr: false, loading: StudioViewFallback }
+);
+const ContractStudioView = dynamic(
+  () =>
+    loadWithChunkRetry(() =>
+      import('@/components/studio/contracts/ContractStudioView').then((m) => m.ContractStudioView)
+    ),
   { ssr: false, loading: StudioViewFallback }
 );
 const TemplatesView = dynamic(
-  () => import('@/components/studio/TemplatesView').then((m) => m.TemplatesView),
+  () =>
+    loadWithChunkRetry(() =>
+      import('@/components/studio/TemplatesView').then((m) => m.TemplatesView)
+    ),
   { ssr: false, loading: StudioViewFallback }
 );
 const CompareView = dynamic(
-  () => import('@/components/studio/CompareView').then((m) => m.CompareView),
+  () =>
+    loadWithChunkRetry(() =>
+      import('@/components/studio/CompareView').then((m) => m.CompareView)
+    ),
   { ssr: false, loading: StudioViewFallback }
 );
 const ExcelToolsView = dynamic(
-  () => import('@/components/studio/ExcelToolsView').then((m) => m.ExcelToolsView),
+  () =>
+    loadWithChunkRetry(() =>
+      import('@/components/studio/ExcelToolsView').then((m) => m.ExcelToolsView)
+    ),
   { ssr: false, loading: StudioViewFallback }
 );
 const SettingsPwaView = dynamic(
-  () => import('@/components/studio/SettingsPwaView').then((m) => m.SettingsPwaView),
+  () =>
+    loadWithChunkRetry(() =>
+      import('@/components/studio/SettingsPwaView').then((m) => m.SettingsPwaView)
+    ),
   { ssr: false, loading: StudioViewFallback }
 );
 const UtilitiesStudioView = dynamic(
   () =>
-    import('@/components/studio/utilities/UtilitiesStudioView').then((m) => m.UtilitiesStudioView),
+    loadWithChunkRetry(() =>
+      import('@/components/studio/utilities/UtilitiesStudioView').then(
+        (m) => m.UtilitiesStudioView
+      )
+    ),
+  { ssr: false, loading: StudioViewFallback }
+);
+const UniversalFileViewerStudio = dynamic(
+  () =>
+    loadWithChunkRetry(() =>
+      import('@/components/studio/viewer/UniversalFileViewerStudio').then(
+        (m) => m.UniversalFileViewerStudio
+      )
+    ),
   { ssr: false, loading: StudioViewFallback }
 );
 
 export type ViewId =
   | 'dashboard'
   | 'editor'
+  | 'viewer'
+  | 'contracts'
   | 'templates'
   | 'compare'
   | 'excel'
@@ -160,6 +249,8 @@ export type ViewId =
 const VALID_VIEWS: ViewId[] = [
   'dashboard',
   'editor',
+  'viewer',
+  'contracts',
   'templates',
   'compare',
   'excel',
@@ -291,6 +382,16 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
     () => [
       { id: 'dashboard', label: t.nav.dashboard, icon: LayoutGrid },
       { id: 'editor', label: t.nav.editor, icon: FileText },
+      {
+        id: 'viewer',
+        label: isEn ? 'Viewer & PDF Signer' : 'Xem, Sửa & Ký số',
+        icon: Eye,
+      },
+      {
+        id: 'contracts',
+        label: isEn ? 'Contract Studio' : 'Bộ Hợp đồng',
+        icon: FileSignature,
+      },
       {
         id: 'templates',
         label: isEn ? 'Templates (Word/Excel)' : 'Mẫu Word & Excel',
@@ -528,13 +629,21 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
       savedSidebar === 'rail' || savedSidebar === 'hidden' ? savedSidebar : 'expanded';
 
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker
-        .register('/sw.js', { scope: '/' })
-        .then((reg) => {
-          reg.update().catch(() => undefined);
-          scheduleIdleOfflineWarmup();
-        })
-        .catch(() => undefined);
+      if (process.env.NODE_ENV === 'production') {
+        navigator.serviceWorker
+          .register('/sw.js', { scope: '/' })
+          .then((reg) => {
+            reg.update().catch(() => undefined);
+            scheduleIdleOfflineWarmup();
+          })
+          .catch(() => undefined);
+      } else {
+        // In development, unregister any lingering SW so next dev never serves stale chunks or triggers 14-route OOM warmup
+        navigator.serviceWorker
+          .getRegistrations()
+          .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+          .catch(() => undefined);
+      }
 
       navigator.serviceWorker.addEventListener('message', (event) => {
         if (event.data?.type === 'NOTIFICATION_NAVIGATE' && typeof event.data.url === 'string') {
@@ -749,7 +858,8 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
         (target === 'library' ||
           target === 'settings' ||
           target === 'utilities' ||
-          target === 'convert') &&
+          target === 'convert' ||
+          target === 'pdf') &&
         opts?.subTab &&
         !(target === 'convert' && opts.subTab === 'convert')
       ) {
@@ -784,6 +894,8 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
       ? t.nav.settings
       : navItems.find((n) => n.id === activeView)?.label || t.nav.dashboard;
   const isSecondaryMobileView =
+    activeView === 'viewer' ||
+    activeView === 'contracts' ||
     activeView === 'templates' ||
     activeView === 'compare' ||
     activeView === 'excel' ||
@@ -900,6 +1012,7 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
             <HoverPopover enabled={sidebarMode === 'rail'} label={t.nav.guide} fullWidth>
               <Link
                 href="/guide"
+                prefetch={false}
                 aria-label={t.nav.guide}
                 title={sidebarMode === 'rail' ? undefined : t.nav.guide}
                 className={`flex w-full items-center rounded-md border text-xs font-normal text-slate-600 dark:text-slate-400 border-transparent hover:bg-slate-200/50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100 transition-colors ${
@@ -1222,6 +1335,7 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
               <HoverPopover enabled side="top" label={isEn ? 'Privacy Policy' : 'Chính sách bảo mật'}>
                 <Link
                   href="/privacy"
+                  prefetch={false}
                   aria-label={t.nav.privacyShort}
                   className="btn-glass h-6 w-6 p-0"
                 >
@@ -1231,6 +1345,7 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
               <HoverPopover enabled side="top" label={isEn ? 'Terms of Service' : 'Điều khoản sử dụng'}>
                 <Link
                   href="/terms"
+                  prefetch={false}
                   aria-label={t.nav.termsShort}
                   className="btn-glass h-6 w-6 p-0"
                 >
@@ -1244,11 +1359,11 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
                 {isOnline ? t.common.onlineCacheSynced : t.common.offlineLocalMode}
               </p>
               <div className="flex items-center justify-center gap-3 text-[10px] text-slate-400 dark:text-slate-500">
-                <Link href="/privacy" className="hover:text-slate-700 dark:hover:text-slate-300">
+                <Link href="/privacy" prefetch={false} className="hover:text-slate-700 dark:hover:text-slate-300">
                   {t.nav.privacyShort}
                 </Link>
                 <span aria-hidden="true">·</span>
-                <Link href="/terms" className="hover:text-slate-700 dark:hover:text-slate-300">
+                <Link href="/terms" prefetch={false} className="hover:text-slate-700 dark:hover:text-slate-300">
                   {t.nav.termsShort}
                 </Link>
               </div>
@@ -1501,6 +1616,22 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
                   onDataChanged={loadWorkspaceData}
                 />
               )}
+              {activeView === 'viewer' && (
+                <UniversalFileViewerStudio
+                  libraryFiles={files}
+                  onDataChanged={loadWorkspaceData}
+                />
+              )}
+              {activeView === 'contracts' && (
+                <ContractStudioView
+                  aiProviders={aiProviders}
+                  selectedProviderId={effectiveProviderId}
+                  selectedModel={effectiveModel}
+                  isOnline={isOnline}
+                  onNavigate={navigate}
+                  onDataChanged={loadWorkspaceData}
+                />
+              )}
               {activeView === 'templates' && (
                 <TemplatesView
                   aiProviders={aiProviders}
@@ -1534,6 +1665,7 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
                   selectedProviderId={effectiveProviderId}
                   selectedModel={effectiveModel}
                   isOnline={isOnline}
+                  initialTab={querySubTab}
                   onDataChanged={loadWorkspaceData}
                 />
               )}
@@ -1765,6 +1897,16 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
               {(
                 [
                   {
+                    id: 'viewer',
+                    label: isEn ? 'Viewer & Signer' : 'Xem, Sửa & Ký số',
+                    icon: Eye,
+                  },
+                  {
+                    id: 'contracts',
+                    label: isEn ? 'Contract Studio' : 'Bộ Hợp đồng',
+                    icon: FileSignature,
+                  },
+                  {
                     id: 'templates',
                     label: isEn ? 'Templates' : 'Mẫu Word & Excel',
                     icon: FileSpreadsheet,
@@ -1839,6 +1981,7 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
           <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800/80 space-y-2">
             <Link
               href="/guide"
+              prefetch={false}
               onClick={() => setMobileMoreOpen(false)}
               className="btn-glass h-8 px-3 w-full justify-start"
             >

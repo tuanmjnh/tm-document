@@ -9,6 +9,8 @@ export default defineConfig([
         "dist/**",
         "build/**",
         "node_modules/**",
+        "public/**",
+        "scripts/**",
         "next-env.d.ts",
     ]),
 ]);

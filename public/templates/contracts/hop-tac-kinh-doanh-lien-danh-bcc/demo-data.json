@@ -1,0 +1,15 @@
+{
+  "packSlug": "hop-tac-kinh-doanh-lien-danh-bcc",
+  "note": "100% synthetic demo data — zero real PII",
+  "so_hop_dong": "08/2026/HĐBCC-DEMO",
+  "ten_goi_thau": "Hợp tác phân phối & triển khai giải pháp Số hóa Tài liệu Doanh nghiệp (Demo)",
+  "loai_hop_dong": "Hợp tác BCC",
+  "ben_a_ten": "Công ty Cổ phần Thương mại Sao Việt (Demo)",
+  "ben_b_ten": "Công ty TNHH Giải pháp Thiết bị Minh Khang (Demo)",
+  "templates": [
+    "01-thoa-thuan-bao-mat-thong-tin-nda.docx",
+    "02-hop-dong-hop-tac-kinh-doanh-bcc.docx",
+    "03-phu-luc-phan-chia-doanh-thu-bcc.docx",
+    "04-bien-ban-quyet-toan-thanh-ly-bcc.docx"
+  ]
+}

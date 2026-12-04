@@ -1,0 +1,15 @@
+{
+  "packSlug": "bao-tri-van-hanh-sla-dinh-ky",
+  "note": "100% synthetic demo data — zero real PII",
+  "so_hop_dong": "09/2026/HĐBT-DEMO",
+  "ten_goi_thau": "Dịch vụ Bảo trì Hệ thống Mạng, Máy chủ & Thiết bị Văn phòng 12 tháng (Demo)",
+  "loai_hop_dong": "Bảo trì định kỳ SLA",
+  "ben_a_ten": "Công ty Cổ phần Thương mại Sao Việt (Demo)",
+  "ben_b_ten": "Công ty TNHH Giải pháp Thiết bị Minh Khang (Demo)",
+  "templates": [
+    "01-hop-dong-bao-tri-van-hanh-dinh-ky.docx",
+    "02-phu-luc-cam-ket-chat-luong-sla.docx",
+    "03-bien-ban-nghiem-thu-bao-tri-dinh-ky.docx",
+    "04-bien-ban-thanh-ly-bao-tri.docx"
+  ]
+}

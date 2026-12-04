@@ -7,8 +7,10 @@ import {
 } from '@/shared/docmodel/schema';
 import { SYSTEM_PROFILES, type StyleProfile } from '@/shared/profiles/vn-profiles';
 import {
+  createChromeLocalDefaultProvider,
   createDefaultAiProviders,
   createDefaultStorageProviders,
+  isChromeLocalProvider,
   isLoopbackUrl,
   type UserAiProvider,
   type UserStorageProvider,
@@ -810,12 +812,29 @@ function normalizeStoredProvider(provider: UserAiProvider): UserAiProvider {
   return { ...provider, baseUrl: alias, mode: 'browser_local' };
 }
 
+const CHROME_AI_MIGRATION_KEY = 'tm_ai_chrome_local_seeded_v1';
+
 export async function listAiProviders(): Promise<UserAiProvider[]> {
   const existing = await getKvValue<UserAiProvider[] | null>(AI_PROVIDERS_KEY, null);
   if (existing && Array.isArray(existing) && existing.length > 0) {
-    return existing.map(normalizeStoredProvider);
+    const normalized = existing.map(normalizeStoredProvider);
+    const alreadyMigrated = await getKvValue<boolean>(CHROME_AI_MIGRATION_KEY, false);
+    if (!alreadyMigrated) {
+      await setKvValue(CHROME_AI_MIGRATION_KEY, true);
+      if (!normalized.some((p) => isChromeLocalProvider(p))) {
+        const withChrome = [
+          normalized[0],
+          createChromeLocalDefaultProvider(),
+          ...normalized.slice(1),
+        ];
+        await setKvValue(AI_PROVIDERS_KEY, withChrome);
+        return withChrome;
+      }
+    }
+    return normalized;
   }
   const seeded = createDefaultAiProviders();
+  await setKvValue(CHROME_AI_MIGRATION_KEY, true);
   await setKvValue(AI_PROVIDERS_KEY, seeded);
   return seeded;
 }

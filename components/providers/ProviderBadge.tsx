@@ -71,6 +71,8 @@ function renderProviderIcon(kind: 'ai' | 'storage', key: string, className: stri
   switch (key) {
     case 'google_ai':
       return <Sparkles className={className} />;
+    case 'chrome_local':
+      return <Cpu className={className} />;
     case 'openai':
       return <Bot className={className} />;
     case 'anthropic':

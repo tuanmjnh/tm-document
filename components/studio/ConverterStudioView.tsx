@@ -13,6 +13,9 @@ import {
   Archive,
   Workflow,
   ScanText,
+  Printer,
+  Eye,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   DOC_OUTPUT_FORMATS,
@@ -25,6 +28,12 @@ import {
   parseTextToDocModel,
 } from '@/shared/engine/parsers';
 import { renderDocModel, type RenderResult } from '@/shared/engine/renderers';
+import {
+  buildPrintFidelityHtmlForSource,
+  convertSourcePreservingFormat,
+  openNativePrintDialogForHtml,
+  renderHtmlToPrintFidelityPdf,
+} from '@/lib/convert/print-fidelity-engine';
 import {
   detectRecommendedDocxPreset,
   getDocxPreset,
@@ -47,12 +56,39 @@ import { usePageOptions } from '@/lib/storage/page-options';
 import { TextArea } from '@/components/ui/FormControls';
 import { AppSelect } from '@/components/ui/select';
 import { AiPromptPanel } from '@/components/ai/AiPromptPanel';
+import dynamic from 'next/dynamic';
 import {
   BatchProgressPanel,
   type BatchProgressState,
 } from '@/components/ui/BatchProgressPanel';
-import { BatchWorkflowPipelinePanel } from '@/components/studio/converter/BatchWorkflowPipelinePanel';
-import { OcrToExcelPanel } from '@/components/studio/converter/OcrToExcelPanel';
+
+const BatchWorkflowPipelinePanel = dynamic(
+  () =>
+    import('@/components/studio/converter/BatchWorkflowPipelinePanel').then(
+      (m) => m.BatchWorkflowPipelinePanel
+    ),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="rounded-lg border border-slate-200 dark:border-slate-700/60 bg-white/60 dark:bg-slate-900/40 p-6 text-xs text-slate-500">
+        Đang tải quy trình xử lý hàng loạt...
+      </div>
+    ),
+  }
+);
+
+const OcrToExcelPanel = dynamic(
+  () =>
+    import('@/components/studio/converter/OcrToExcelPanel').then((m) => m.OcrToExcelPanel),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="rounded-lg border border-slate-200 dark:border-slate-700/60 bg-white/60 dark:bg-slate-900/40 p-6 text-xs text-slate-500">
+        Đang tải phân hệ OCR sang Excel...
+      </div>
+    ),
+  }
+);
 
 export type ConverterSubTab = 'convert' | 'workflow' | 'ocr-excel';
 
@@ -150,11 +186,11 @@ export function ConverterStudioView({
     onChangeSubTab?.(next);
   };
   const { options: convOpts, setOption: setConvOpt } = usePageOptions<ConverterPageOptions>(
-    'convert',
+    'convert-v2',
     {
       pasteFormat: 'md',
-      targetFormat: 'docx',
-      applyVnProfile: true,
+      targetFormat: 'pdf',
+      applyVnProfile: false,
       selectedProfileId: profiles[0]?.id || 'vn-nd30-2020',
       xlsxLayout: 'smart',
       docxOrientation: 'auto',
@@ -271,6 +307,18 @@ export function ConverterStudioView({
     setError(null);
     try {
       const activeProfile = profiles.find((p) => p.id === selectedProfileId) || profiles[0];
+      if (!applyVnProfile) {
+        const built = await buildPrintFidelityHtmlForSource({
+          file: sourceFiles[0] || null,
+          text: pasteText,
+          format: sourceFiles[0] ? detectFormatFromFilename(sourceFiles[0].name) : pasteFormat,
+          title: sourceFiles[0]?.name || 'Preview',
+        });
+        setA4PreviewHtml(built.html);
+        setA4PreviewOpen(true);
+        return;
+      }
+
       let model: DocModel;
       if (sourceFiles.length > 0) {
         model = await parseFileToDocModel(sourceFiles[0], undefined, { layout: xlsxLayout });
@@ -300,6 +348,24 @@ export function ConverterStudioView({
     }
   };
 
+  const handleNativePrintToPdf = async () => {
+    setA4PreviewLoading(true);
+    setError(null);
+    try {
+      const built = await buildPrintFidelityHtmlForSource({
+        file: sourceFiles[0] || null,
+        text: pasteText,
+        format: sourceFiles[0] ? detectFormatFromFilename(sourceFiles[0].name) : pasteFormat,
+        title: sourceFiles[0]?.name || 'tai-lieu',
+      });
+      openNativePrintDialogForHtml(built.html);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t.converter.convertError);
+    } finally {
+      setA4PreviewLoading(false);
+    }
+  };
+
   const downloadBlob = (blob: Blob, filename: string) => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -309,12 +375,36 @@ export function ConverterStudioView({
     window.setTimeout(() => URL.revokeObjectURL(url), 3000);
   };
 
+  const stripExt = (name: string) => name.trim().replace(/\.[^.]+$/, '').trim() || 'tai-lieu';
+
+  const handleDownloadItemZip = async (item: BatchConvertedItem) => {
+    const base = stripExt(item.result.filename);
+    const zipBlob = await packageFilesAsZip([
+      { filename: item.result.filename, blob: item.result.blob },
+    ]);
+    downloadBlob(zipBlob, `${base}.zip`);
+  };
+
   const handleDownloadAllZip = async () => {
     if (results.length === 0) return;
+    if (results.length === 1) {
+      await handleDownloadItemZip(results[0]);
+      return;
+    }
     const zipBlob = await packageFilesAsZip(
       results.map((r) => ({ filename: r.result.filename, blob: r.result.blob }))
     );
-    downloadBlob(zipBlob, `tm-document-converted-${targetFormat}.zip`);
+    downloadBlob(zipBlob, `tm-document-converted-${targetFormat}-${results.length}-files.zip`);
+  };
+
+  const handleDownloadEachZip = async () => {
+    if (results.length === 0) return;
+    for (let i = 0; i < results.length; i++) {
+      await handleDownloadItemZip(results[i]);
+      if (i < results.length - 1) {
+        await new Promise((resolve) => window.setTimeout(resolve, 260));
+      }
+    }
   };
 
   const handleConvert = async () => {
@@ -374,45 +464,111 @@ export function ConverterStudioView({
         await new Promise((r) => window.requestAnimationFrame(() => r(undefined)));
 
         try {
-          let model: DocModel;
+          const sourceFmt: FormatId = entry.file
+            ? detectFormatFromFilename(entry.file.name)
+            : pasteFormat;
+
           if (entry.file) {
-            model = await parseFileToDocModel(entry.file, undefined, { layout: xlsxLayout });
             await saveLibraryFile({
               root: 'input',
               folder: t.converter.folderName,
               name: entry.file.name,
               mime: entry.file.type || 'application/octet-stream',
               size: entry.file.size,
-              format: detectFormatFromFilename(entry.file.name),
+              format: sourceFmt,
               blob: entry.file,
             });
-          } else {
-            model = parseTextToDocModel(pasteText, pasteFormat, 'tai-lieu-chuyen-doi');
           }
 
+          let rendered: RenderResult | null = null;
+          let blocksCount = 1;
           let fixCount = 0;
-          if (applyVnProfile && profile) {
-            const fixed = autoFixDocModel(model, profile);
-            model = fixed.model;
-            fixCount = fixed.applied.length;
+
+          // Print-Fidelity / Format-Preserving direct pipeline (DEFAULT when VN Profile is OFF)
+          const canUseDirectPreserve =
+            !applyVnProfile &&
+            !(targetFormat === 'docx' && (spellcheckEnabled || aiPolishEnabled));
+
+          if (canUseDirectPreserve) {
+            rendered = await convertSourcePreservingFormat({
+              file: entry.file,
+              text: entry.file ? undefined : pasteText,
+              sourceFormat: sourceFmt,
+              targetFormat,
+              title: entry.file ? entry.file.name.replace(/\.[^.]+$/, '') : 'tai-lieu-chuyen-doi',
+              orientation: docxOrientation,
+            });
           }
 
-          if (targetFormat === 'docx' && spellcheckEnabled) {
-            const spellRes = autoFixSpellcheckInDocModel(model);
-            model = spellRes.model;
-            fixCount += spellRes.fixedCount;
-          }
+          if (!rendered) {
+            let model: DocModel;
+            if (entry.file) {
+              model = await parseFileToDocModel(entry.file, undefined, { layout: xlsxLayout });
+            } else {
+              model = parseTextToDocModel(pasteText, pasteFormat, 'tai-lieu-chuyen-doi');
+            }
+            blocksCount = model.body.length;
 
-          if (targetFormat === 'docx' && aiPolishEnabled && isOnline && resolveActiveAiProvider(aiProviders, selectedProviderId)) {
-            model = await polishDocModelHeadingsWithAi(model);
-          }
+            if (applyVnProfile && profile) {
+              const fixed = autoFixDocModel(model, profile);
+              model = fixed.model;
+              fixCount = fixed.applied.length;
+            }
 
-          const rendered = await renderDocModel(
-            model,
-            targetFormat,
-            applyVnProfile ? profile : undefined,
-            { orientation: docxOrientation, tableStyle: docxTableStyle }
-          );
+            if (targetFormat === 'docx' && spellcheckEnabled) {
+              const spellRes = autoFixSpellcheckInDocModel(model);
+              model = spellRes.model;
+              fixCount += spellRes.fixedCount;
+            }
+
+            if (
+              targetFormat === 'docx' &&
+              aiPolishEnabled &&
+              isOnline &&
+              resolveActiveAiProvider(aiProviders, selectedProviderId)
+            ) {
+              model = await polishDocModelHeadingsWithAi(model);
+            }
+
+            if (targetFormat === 'pdf') {
+              // Render VN-styled HTML -> Print-Fidelity PDF (full tables, zero 32-char truncation)
+              const htmlRendered = await renderDocModel(
+                model,
+                'html',
+                applyVnProfile ? profile : undefined,
+                { orientation: docxOrientation, tableStyle: docxTableStyle }
+              );
+              const pdfMargins =
+                (applyVnProfile ? profile?.page.marginsMm : undefined) || model.page.marginsMm;
+              const pdfBlob = await renderHtmlToPrintFidelityPdf(
+                htmlRendered.previewText || '',
+                model.meta.title || 'tai-lieu',
+                {
+                  orientation:
+                    docxOrientation === 'landscape'
+                      ? 'landscape'
+                      : docxOrientation === 'portrait'
+                      ? 'portrait'
+                      : model.page.orientation === 'landscape'
+                      ? 'landscape'
+                      : 'portrait',
+                  marginsMm: pdfMargins,
+                }
+              );
+              rendered = {
+                blob: pdfBlob,
+                filename: htmlRendered.filename.replace(/\.html$/i, '.pdf'),
+                mime: 'application/pdf',
+              };
+            } else {
+              rendered = await renderDocModel(
+                model,
+                targetFormat,
+                applyVnProfile ? profile : undefined,
+                { orientation: docxOrientation, tableStyle: docxTableStyle }
+              );
+            }
+          }
 
           const artifact = await saveLibraryFile({
             root: 'output',
@@ -427,7 +583,7 @@ export function ConverterStudioView({
 
           converted.push({
             result: rendered,
-            blocksCount: model.body.length,
+            blocksCount,
             appliedFixCount: fixCount,
           });
           completed++;
@@ -773,6 +929,76 @@ export function ConverterStudioView({
           </div>
 
           <div className="space-y-3 border-t border-slate-200/80 dark:border-slate-800/80 pt-4">
+            {/* Print-Fidelity Original Mode Banner */}
+            {!applyVnProfile && (
+              <div className="rounded-lg border border-emerald-500/30 bg-emerald-50/70 dark:bg-emerald-950/25 px-3 py-2.5 space-y-1.5">
+                <div className="flex items-center gap-1.5 text-xs font-medium text-emerald-800 dark:text-emerald-300">
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    {isEn
+                      ? 'Print-Fidelity Original Mode (Active)'
+                      : 'Chế độ chuẩn In gốc (Print-Fidelity — Đang bật)'}
+                  </span>
+                </div>
+                <p className="text-[11px] leading-relaxed text-emerald-700/90 dark:text-emerald-300/80">
+                  {isEn
+                    ? 'Preserves original Word/Excel/HTML/CSV/Code layout, fonts, borders, colors, merged cells, and page setup exactly like Print-to-PDF without reformatting.'
+                    : 'Giữ nguyên 100% bố cục, phông chữ, màu nền, đường viền, ô gộp (colSpan/rowSpan), độ rộng cột và khổ giấy của file Word/Excel/HTML/CSV/Code giống hệt chế độ Print to PDF.'}
+                </p>
+              </div>
+            )}
+
+            {targetFormat === 'pdf' && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    {isEn ? 'Page Orientation' : 'Khổ giấy PDF'}
+                  </label>
+                  <AppSelect
+                    value={docxOrientation}
+                    onChange={(e) =>
+                      setDocxOrientation(e.target.value as 'auto' | 'portrait' | 'landscape')
+                    }
+                    className="w-48 h-7"
+                  >
+                    <option value="auto">
+                      {isEn ? 'Auto (Match Original File)' : 'Tự động theo file gốc'}
+                    </option>
+                    <option value="portrait">{isEn ? 'Portrait (A4)' : 'Trang dọc (A4 Portrait)'}</option>
+                    <option value="landscape">{isEn ? 'Landscape (A4)' : 'Trang ngang (A4 Landscape)'}</option>
+                  </AppSelect>
+                </div>
+
+                {(sourceFiles.length > 0 || Boolean(pasteText.trim())) && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={a4PreviewLoading || busy}
+                      onClick={handleOpenA4Preview}
+                      className="btn-glass h-7 px-2.5 text-xs flex-1"
+                    >
+                      <Eye className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                      <span>{isEn ? 'Print Preview' : 'Xem trước bản In'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={a4PreviewLoading || busy}
+                      onClick={handleNativePrintToPdf}
+                      className="btn-glass h-7 px-2.5 text-xs flex-1"
+                      title={
+                        isEn
+                          ? 'Open browser Print dialog to save as 100% selectable Vector PDF'
+                          : 'Mở hộp thoại In trình duyệt để lưu PDF Vector (chọn được chữ 100%)'
+                      }
+                    >
+                      <Printer className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                      <span>{isEn ? 'Native Print / Vector PDF' : 'In / Lưu PDF Vector'}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
             <label className="flex items-center gap-2.5 text-xs font-medium text-slate-800 dark:text-slate-200 cursor-pointer">
               <input
                 type="checkbox"
@@ -781,7 +1007,11 @@ export function ConverterStudioView({
                 className="h-4 w-4 rounded border-slate-300 text-blue-600"
               />
               <Wand2 className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
-              <span>{t.converter.applyVnStyle}</span>
+              <span>
+                {isEn
+                  ? 'Reformat with VN Administrative Profile (Decree 30/2020)'
+                  : 'Định dạng lại theo Thể thức NĐ 30/2020 (chỉ bật khi muốn chuẩn hóa lại)'}
+              </span>
             </label>
 
             {applyVnProfile && (
@@ -852,14 +1082,24 @@ export function ConverterStudioView({
                   </span>
                 </div>
                 {results.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={handleDownloadAllZip}
-                    className="btn-glass-primary h-7 px-2.5 shrink-0"
-                  >
-                    <Archive className="h-3.5 w-3.5" />
-                    <span>{t.converter.downloadAllZip}</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleDownloadAllZip}
+                      className="btn-glass-primary h-7 px-2.5"
+                    >
+                      <Archive className="h-3.5 w-3.5" />
+                      <span>{isEn ? 'ZIP All' : 'ZIP toàn bộ'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDownloadEachZip}
+                      className="btn-glass h-7 px-2.5"
+                    >
+                      <Archive className="h-3.5 w-3.5" />
+                      <span>{isEn ? 'ZIP per file' : 'ZIP từng file'}</span>
+                    </button>
+                  </div>
                 )}
               </div>
 
@@ -885,35 +1125,50 @@ export function ConverterStudioView({
                   </button>
                 </>
               ) : (
-                <div className="max-h-44 overflow-y-auto space-y-1.5">
-                  {results.map((item, idx) => (
-                    <div
-                      key={`${item.result.filename}-${idx}`}
-                      className="flex items-center justify-between gap-2 rounded-md bg-white/75 dark:bg-slate-900/70 px-2.5 py-1.5 text-xs"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setPreviewIdx(idx)}
-                        className="min-w-0 text-left flex-1"
+                <div className="max-h-48 overflow-y-auto space-y-1.5">
+                  {results.map((item, idx) => {
+                    const base = stripExt(item.result.filename);
+                    return (
+                      <div
+                        key={`${item.result.filename}-${idx}`}
+                        className="flex items-center justify-between gap-2 rounded-md bg-white/75 dark:bg-slate-900/70 px-2.5 py-1.5 text-xs"
                       >
-                        <p className="truncate font-medium text-slate-800 dark:text-slate-200">
-                          {item.result.filename}
-                        </p>
-                        <p className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400">
-                          {(item.result.blob.size / 1024).toFixed(1)} KB · {item.blocksCount}{' '}
-                          {t.converter.blocks}
-                        </p>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => downloadBlob(item.result.blob, item.result.filename)}
-                        className="btn-glass h-7 px-2 shrink-0"
-                        aria-label={t.common.download}
-                      >
-                        <Download className="h-3 w-3" />
-                      </button>
-                    </div>
-                  ))}
+                        <button
+                          type="button"
+                          onClick={() => setPreviewIdx(idx)}
+                          className="min-w-0 text-left flex-1"
+                        >
+                          <p className="truncate font-medium text-slate-800 dark:text-slate-200">
+                            {item.result.filename}
+                          </p>
+                          <p className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400">
+                            {(item.result.blob.size / 1024).toFixed(1)} KB · {item.blocksCount}{' '}
+                            {t.converter.blocks}
+                          </p>
+                        </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => downloadBlob(item.result.blob, item.result.filename)}
+                            className="btn-glass h-7 px-2"
+                            aria-label={t.common.download}
+                            title={item.result.filename}
+                          >
+                            <Download className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadItemZip(item)}
+                            className="btn-glass h-7 px-2"
+                            aria-label={`${base}.zip`}
+                            title={`${base}.zip`}
+                          >
+                            <Archive className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -1017,15 +1272,42 @@ export function ConverterStudioView({
       <Modal
         open={a4PreviewOpen}
         onClose={() => setA4PreviewOpen(false)}
-        title={isEn ? 'A4 Word Layout Preview' : 'Xem trước bố cục trang A4'}
+        title={
+          applyVnProfile
+            ? isEn
+              ? 'A4 Decree 30/2020 Layout Preview'
+              : 'Xem trước bố cục trang A4 (NĐ 30/2020)'
+            : isEn
+            ? 'Print-Fidelity Original Preview'
+            : 'Xem trước chuẩn In gốc (Print-Fidelity)'
+        }
         subtitle={sourceFiles[0]?.name || 'Preview'}
-        maxWidthClass="max-w-4xl"
+        maxWidthClass="max-w-5xl"
+        footer={
+          <div className="flex items-center justify-end gap-2 w-full">
+            <button
+              type="button"
+              onClick={() => openNativePrintDialogForHtml(a4PreviewHtml)}
+              className="btn-glass-primary h-8 px-3 text-xs"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              <span>{isEn ? 'Print / Save Vector PDF' : 'In / Lưu PDF Vector'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setA4PreviewOpen(false)}
+              className="btn-glass h-8 px-3 text-xs"
+            >
+              {isEn ? 'Close' : 'Đóng'}
+            </button>
+          </div>
+        }
       >
         <iframe
-          title="Word A4 Preview"
+          title="Print Fidelity Preview"
           srcDoc={a4PreviewHtml}
           sandbox=""
-          className="h-[70vh] w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-white"
+          className="h-[72vh] w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-white"
         />
       </Modal>
         </>

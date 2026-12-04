@@ -70,6 +70,8 @@ export interface TmBackupCounts {
   templates?: number;
   vnJsonTemplates?: number;
   autoSaveDrafts?: number;
+  contractLibrary?: number;
+  contractCases?: number;
   profiles: number;
   aiPresets: number;
   aiProviders: number;
@@ -111,6 +113,8 @@ const TmBackupSchema = new Schema<TmBackupDoc>(
       templates: { type: Number, default: 0 },
       vnJsonTemplates: { type: Number, default: 0 },
       autoSaveDrafts: { type: Number, default: 0 },
+      contractLibrary: { type: Number, default: 0 },
+      contractCases: { type: Number, default: 0 },
       profiles: { type: Number, default: 0 },
       aiPresets: { type: Number, default: 0 },
       aiProviders: { type: Number, default: 0 },
@@ -131,9 +135,37 @@ const TmBackupSchema = new Schema<TmBackupDoc>(
 
 TmBackupSchema.index({ uid: 1, createdAt: -1 });
 
+// --- Contract Studio Per-User Workspace Schema (tm_contract_workspaces) ---
+export interface TmContractWorkspaceDoc {
+  uid: string;
+  email: string;
+  library: Record<string, unknown>;
+  cases: unknown[];
+  sizeBytes: number;
+  lastSyncedAt: Date;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const TmContractWorkspaceSchema = new Schema<TmContractWorkspaceDoc>(
+  {
+    uid: { type: String, required: true, unique: true, index: true, maxlength: 128 },
+    email: { type: String, default: '', maxlength: 256 },
+    library: { type: Schema.Types.Mixed, default: () => ({}) },
+    cases: { type: Schema.Types.Mixed, default: () => [] },
+    sizeBytes: { type: Number, default: 0 },
+    lastSyncedAt: { type: Date, default: () => new Date() },
+  },
+  {
+    collection: 'tm_contract_workspaces',
+    timestamps: true,
+  }
+);
+
 export function getMongoModels(conn: Connection): {
   Account: Model<TmAccountDoc>;
   Backup: Model<TmBackupDoc>;
+  ContractWorkspace: Model<TmContractWorkspaceDoc>;
 } {
   const Account =
     (conn.models.TmAccount as Model<TmAccountDoc> | undefined) ||
@@ -141,6 +173,9 @@ export function getMongoModels(conn: Connection): {
   const Backup =
     (conn.models.TmBackup as Model<TmBackupDoc> | undefined) ||
     conn.model<TmBackupDoc>('TmBackup', TmBackupSchema);
+  const ContractWorkspace =
+    (conn.models.TmContractWorkspace as Model<TmContractWorkspaceDoc> | undefined) ||
+    conn.model<TmContractWorkspaceDoc>('TmContractWorkspace', TmContractWorkspaceSchema);
 
-  return { Account, Backup };
+  return { Account, Backup, ContractWorkspace };
 }

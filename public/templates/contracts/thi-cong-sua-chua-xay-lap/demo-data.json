@@ -1,0 +1,16 @@
+{
+  "packSlug": "thi-cong-sua-chua-xay-lap",
+  "note": "100% synthetic demo data — zero real PII",
+  "so_hop_dong": "03/2026/HĐTC-DEMO",
+  "ten_goi_thau": "Cải tạo, sơn sửa phòng làm việc và hệ thống chiếu sáng Trụ sở Demo (Demo)",
+  "loai_hop_dong": "Trọn gói",
+  "ben_a_ten": "Công ty Cổ phần Thương mại Sao Việt (Demo)",
+  "ben_b_ten": "Công ty TNHH Giải pháp Thiết bị Minh Khang (Demo)",
+  "templates": [
+    "01-bien-ban-thuong-thao-thi-cong.docx",
+    "02-hop-dong-thi-cong-xay-lap.docx",
+    "03-bien-ban-nghiem-thu-khoi-luong.docx",
+    "04-bien-ban-thanh-ly-thi-cong.docx",
+    "05-bang-quyet-toan-gia-tri-a-b.docx"
+  ]
+}

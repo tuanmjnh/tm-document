@@ -95,7 +95,9 @@ export function AiTransferModal({
   const exportRows = useMemo<AiTransferRow[]>(() => {
     return aiProviders.map((p) => {
       const secret =
-        includeSecrets && p.adapterType !== 'google_gemini_server'
+        includeSecrets &&
+        p.adapterType !== 'google_gemini_server' &&
+        p.adapterType !== 'chrome_local'
           ? getSessionSecret(p.id) || ''
           : '';
       return {
@@ -143,6 +145,8 @@ export function AiTransferModal({
         const resolvedBase =
           def.adapterType === 'google_gemini_server'
             ? '/api/v1/ai/tasks'
+            : def.adapterType === 'chrome_local'
+            ? 'chrome://ai'
             : row.baseUrl.trim() || def.baseUrlDefault;
         const resolvedName = row.name.trim() || def.name;
         const existing = aiProviders.find(
@@ -153,7 +157,11 @@ export function AiTransferModal({
         );
 
         const id = existing?.id || `ai-${def.key}-${crypto.randomUUID().slice(0, 8)}`;
-        if (def.adapterType !== 'google_gemini_server' && row.apiKey.trim()) {
+        if (
+          def.adapterType !== 'google_gemini_server' &&
+          def.adapterType !== 'chrome_local' &&
+          row.apiKey.trim()
+        ) {
           setSessionSecret(id, row.apiKey.trim());
           keysLoaded += 1;
         }
@@ -179,7 +187,7 @@ export function AiTransferModal({
           isActive: row.enabled,
           isDefault: existing?.isDefault ?? false,
           hasKeyConfigured:
-            def.adapterType === 'google_gemini_server'
+            def.adapterType === 'google_gemini_server' || def.adapterType === 'chrome_local'
               ? true
               : !def.requiresKey || hasSessionSecret(id) || Boolean(row.apiKey.trim()),
           models: mergedModels,

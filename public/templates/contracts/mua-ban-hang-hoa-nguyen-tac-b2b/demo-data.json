@@ -1,0 +1,15 @@
+{
+  "packSlug": "mua-ban-hang-hoa-nguyen-tac-b2b",
+  "note": "100% synthetic demo data — zero real PII",
+  "so_hop_dong": "07/2026/HĐNT-DEMO",
+  "ten_goi_thau": "Cung ứng thiết bị văn phòng phẩm & vật tư tiêu hao định kỳ năm 2026 (Demo)",
+  "loai_hop_dong": "Nguyên tắc B2B",
+  "ben_a_ten": "Công ty Cổ phần Thương mại Sao Việt (Demo)",
+  "ben_b_ten": "Công ty TNHH Giải pháp Thiết bị Minh Khang (Demo)",
+  "templates": [
+    "01-hop-dong-nguyen-tac-mua-ban-b2b.docx",
+    "02-phu-luc-bang-gia-don-hang-b2b.docx",
+    "03-bien-ban-giao-nhan-hang-hoa.docx",
+    "04-bien-ban-doi-chieu-cong-no-thanh-ly.docx"
+  ]
+}

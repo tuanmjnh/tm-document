@@ -129,7 +129,9 @@ export function ImageStudioView({
   const [batchFiles, setBatchFiles] = useState<File[]>([]);
   const [isDragOver, setIsDragOver] = useState(false);
   const [batchBusy, setBatchBusy] = useState(false);
-  const [batchOutputs, setBatchOutputs] = useState<Array<{ filename: string; blob: Blob }>>([]);
+  const [batchOutputs, setBatchOutputs] = useState<
+    Array<{ filename: string; blob: Blob; sourceBaseName: string }>
+  >([]);
   const [batchProgress, setBatchProgress] = useState<BatchProgressState>({
     active: false,
     finished: false,
@@ -217,7 +219,7 @@ export function ImageStudioView({
       })),
     });
 
-    const results: Array<{ filename: string; blob: Blob }> = [];
+    const results: Array<{ filename: string; blob: Blob; sourceBaseName: string }> = [];
     let completed = 0;
     let failed = 0;
 
@@ -240,7 +242,8 @@ export function ImageStudioView({
             quality: quality / 100,
             maxWidth: mw,
           });
-          results.push(res);
+          const sourceBaseName = f.name.trim().replace(/\.[^.]+$/, '').trim() || 'image';
+          results.push({ ...res, sourceBaseName });
           await saveLibraryFile({
             root: 'output',
             folder: t.image.folderName,
@@ -324,10 +327,35 @@ export function ImageStudioView({
     window.setTimeout(() => URL.revokeObjectURL(url), 3000);
   };
 
+  const handleDownloadItemZip = async (item: {
+    filename: string;
+    blob: Blob;
+    sourceBaseName: string;
+  }) => {
+    const zipBlob = await packageFilesAsZip([{ filename: item.filename, blob: item.blob }]);
+    downloadBlob(zipBlob, `${item.sourceBaseName}.zip`);
+  };
+
   const handleDownloadZip = async () => {
     if (batchOutputs.length === 0) return;
-    const zipBlob = await packageFilesAsZip(batchOutputs);
-    downloadBlob(zipBlob, `tm-document-images-${target}.zip`);
+    if (batchOutputs.length === 1) {
+      await handleDownloadItemZip(batchOutputs[0]);
+      return;
+    }
+    const zipBlob = await packageFilesAsZip(
+      batchOutputs.map((o) => ({ filename: o.filename, blob: o.blob }))
+    );
+    downloadBlob(zipBlob, `tm-document-images-${target}-${batchOutputs.length}-files.zip`);
+  };
+
+  const handleDownloadEachZip = async () => {
+    if (batchOutputs.length === 0) return;
+    for (let i = 0; i < batchOutputs.length; i++) {
+      await handleDownloadItemZip(batchOutputs[i]);
+      if (i < batchOutputs.length - 1) {
+        await new Promise((resolve) => window.setTimeout(resolve, 260));
+      }
+    }
   };
 
   const handleCanvasClickEyedropper = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -819,36 +847,57 @@ export function ImageStudioView({
 
             {batchOutputs.length > 0 && (
               <div className="space-y-2.5 border-t border-slate-200/80 dark:border-slate-800/80 pt-4">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
                     <CheckCircle2 className="h-4 w-4" />
                     {t.image.completedFiles} {batchOutputs.length} {t.image.files}
                   </span>
                   {batchOutputs.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={handleDownloadZip}
-                      className="btn-glass h-8 px-3"
-                    >
-                      <Archive className="h-3.5 w-3.5" />
-                      <span>{t.image.downloadZip}</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleDownloadZip}
+                        className="btn-glass-primary h-7 px-2.5"
+                      >
+                        <Archive className="h-3.5 w-3.5" />
+                        <span>{isEn ? 'ZIP All' : 'ZIP toàn bộ'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleDownloadEachZip}
+                        className="btn-glass h-7 px-2.5"
+                      >
+                        <Archive className="h-3.5 w-3.5" />
+                        <span>{isEn ? 'ZIP per file' : 'ZIP từng file'}</span>
+                      </button>
+                    </div>
                   )}
                 </div>
-                <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                <div className="space-y-1.5 max-h-48 overflow-y-auto">
                   {batchOutputs.map((o, idx) => (
                     <div
                       key={idx}
-                      className="flex items-center justify-between text-xs rounded-lg bg-slate-100/80 dark:bg-slate-800/70 px-3 py-1.5"
+                      className="flex items-center justify-between gap-2 text-xs rounded-lg bg-slate-100/80 dark:bg-slate-800/70 px-3 py-1.5"
                     >
                       <span className="truncate">{o.filename}</span>
-                      <button
-                        type="button"
-                        onClick={() => downloadBlob(o.blob, o.filename)}
-                        className="text-blue-600 dark:text-blue-400 font-normal hover:underline shrink-0 ml-2"
-                      >
-                        {t.common.download}
-                      </button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => downloadBlob(o.blob, o.filename)}
+                          className="btn-glass h-7 px-2"
+                          title={o.filename}
+                        >
+                          <Download className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadItemZip(o)}
+                          className="btn-glass h-7 px-2"
+                          title={`${o.sourceBaseName}.zip`}
+                        >
+                          <Archive className="h-3 w-3" />
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>

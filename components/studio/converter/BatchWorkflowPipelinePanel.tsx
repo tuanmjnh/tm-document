@@ -52,8 +52,18 @@ const CUSTOM_WORKFLOWS_STORAGE_KEY = 'tm_doc_workflow_presets_v1';
 
 const BUILTIN_WORKFLOWS: WorkflowConfig[] = [
   {
+    id: 'builtin-dossier-pdf-original',
+    name: 'Hồ sơ tổng hợp PDF (Giữ nguyên định dạng gốc + Gộp + Số trang)',
+    applyVnProfile: false,
+    outputMode: 'merge-pdf',
+    addPageNumbers: true,
+    watermarkText: '',
+    rotateDeg: 0,
+    imageOrientation: 'portrait',
+  },
+  {
     id: 'builtin-dossier-pdf',
-    name: 'Hồ sơ tổng hợp PDF (Chuẩn NĐ 30 + Gộp + Đánh số trang)',
+    name: 'Hồ sơ tổng hợp PDF (Chuẩn hóa NĐ 30 + Gộp + Số trang)',
     applyVnProfile: true,
     outputMode: 'merge-pdf',
     addPageNumbers: true,
@@ -107,7 +117,7 @@ function isPdfFile(file: File): boolean {
 }
 
 function isDocLikeFile(file: File): boolean {
-  return /\.(docx|md|markdown|html?|txt|csv|json|xml)$/i.test(file.name);
+  return /\.(docx|xlsx|md|markdown|html?|txt|csv|json|xml)$/i.test(file.name);
 }
 
 function formatBytes(bytes: number): string {
@@ -141,7 +151,38 @@ export function BatchWorkflowPipelinePanel({
     filename: string;
     blob: Blob;
     summary: string;
+    items?: Array<{ sourceBaseName: string; filename: string; blob: Blob }>;
   } | null>(null);
+
+  const stripExt = (name: string) => name.trim().replace(/\.[^.]+$/, '').trim() || 'tai-lieu';
+
+  const triggerDownloadBlob = (blob: Blob, filename: string) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 2500);
+  };
+
+  const handleDownloadSingleItemZip = async (item: {
+    sourceBaseName: string;
+    filename: string;
+    blob: Blob;
+  }) => {
+    const zipBlob = await packageFilesAsZip([{ filename: item.filename, blob: item.blob }]);
+    triggerDownloadBlob(zipBlob, `${item.sourceBaseName}.zip`);
+  };
+
+  const handleDownloadEachItemZip = async () => {
+    const list = outputArtifact?.items || [];
+    for (let i = 0; i < list.length; i++) {
+      await handleDownloadSingleItemZip(list[i]);
+      if (i < list.length - 1) {
+        await new Promise((resolve) => window.setTimeout(resolve, 260));
+      }
+    }
+  };
 
   const appendLog = (msg: string) => {
     setLogs((prev) => [...prev, msg]);
@@ -224,6 +265,7 @@ export function BatchWorkflowPipelinePanel({
           );
         }
 
+        const renderedItems: Array<{ sourceBaseName: string; filename: string; blob: Blob }> = [];
         for (let i = 0; i < docFiles.length; i++) {
           const f = docFiles[i];
           appendLog(
@@ -235,13 +277,22 @@ export function BatchWorkflowPipelinePanel({
             model = fixed.model;
           }
           const rendered = await renderDocModel(model, 'docx', activeProfile);
-          renderedEntries.push({ filename: rendered.filename, blob: rendered.blob });
+          const entry = {
+            sourceBaseName: stripExt(f.name),
+            filename: rendered.filename,
+            blob: rendered.blob,
+          };
+          renderedEntries.push({ filename: entry.filename, blob: entry.blob });
+          renderedItems.push(entry);
           setProgressPct(Math.round(((i + 1) / docFiles.length) * 85));
         }
 
         appendLog(isEn ? 'Packaging DOCX outputs into ZIP archive...' : 'Đang đóng gói toàn bộ tệp DOCX vào file .zip...');
         const zipBlob = await packageFilesAsZip(renderedEntries);
-        const filename = `tm-workflow-docx-${Date.now()}.zip`;
+        const filename =
+          renderedItems.length === 1
+            ? `${renderedItems[0].sourceBaseName}.zip`
+            : `tm-workflow-docx-${renderedItems.length}-files.zip`;
         const saved = await saveLibraryFile({
           root: 'output',
           folder: 'Workflow',
@@ -272,6 +323,7 @@ export function BatchWorkflowPipelinePanel({
           summary: isEn
             ? `Packaged ${renderedEntries.length} DOCX file(s) (${formatBytes(zipBlob.size)})`
             : `Đã đóng gói ${renderedEntries.length} tệp DOCX (${formatBytes(zipBlob.size)})`,
+          items: renderedItems,
         });
         appendLog(isEn ? 'Pipeline completed successfully.' : 'Hoàn tất chuỗi xử lý tự động!');
         return;
@@ -297,18 +349,38 @@ export function BatchWorkflowPipelinePanel({
         } else if (isDocLikeFile(f)) {
           appendLog(
             isEn
-              ? `[${i + 1}/${files.length}] Converting document -> PDF: ${f.name}`
-              : `[${i + 1}/${files.length}] Chuyển đổi tài liệu sang PDF: ${f.name}`
+              ? `[${i + 1}/${files.length}] Converting document -> PDF (Print-Fidelity): ${f.name}`
+              : `[${i + 1}/${files.length}] Chuyển đổi tài liệu sang PDF (chuẩn In gốc): ${f.name}`
           );
-          let model = await parseFileToDocModel(f);
-          if (config.applyVnProfile && activeProfile) {
-            const fixed = autoFixDocModel(model, activeProfile);
-            model = fixed.model;
+          const { convertFileToPdfPrintFidelity, renderHtmlToPrintFidelityPdf } = await import(
+            '@/lib/convert/print-fidelity-engine'
+          );
+          if (!config.applyVnProfile) {
+            const rendered = await convertFileToPdfPrintFidelity(f);
+            pdfUnits.push(
+              new File([rendered.blob], rendered.filename, { type: 'application/pdf' })
+            );
+          } else {
+            let model = await parseFileToDocModel(f);
+            if (activeProfile) {
+              const fixed = autoFixDocModel(model, activeProfile);
+              model = fixed.model;
+            }
+            const htmlRendered = await renderDocModel(model, 'html', activeProfile);
+            const pdfBlob = await renderHtmlToPrintFidelityPdf(
+              htmlRendered.previewText || '',
+              model.meta.title || f.name,
+              {
+                orientation: model.page.orientation === 'landscape' ? 'landscape' : 'portrait',
+                marginsMm: activeProfile?.page.marginsMm || model.page.marginsMm,
+              }
+            );
+            pdfUnits.push(
+              new File([pdfBlob], htmlRendered.filename.replace(/\.html$/i, '.pdf'), {
+                type: 'application/pdf',
+              })
+            );
           }
-          const rendered = await renderDocModel(model, 'pdf', activeProfile);
-          pdfUnits.push(
-            new File([rendered.blob], rendered.filename, { type: 'application/pdf' })
-          );
         }
         setProgressPct(baseStep);
       }
@@ -396,6 +468,7 @@ export function BatchWorkflowPipelinePanel({
       } else {
         // zip-pdf: optionally stamp each individual PDF, then pack all into ZIP
         const entries: Array<{ filename: string; blob: Blob }> = [];
+        const renderedItems: Array<{ sourceBaseName: string; filename: string; blob: Blob }> = [];
         for (let i = 0; i < pdfUnits.length; i++) {
           const unit = pdfUnits[i];
           let outBlob: Blob = unit;
@@ -408,12 +481,20 @@ export function BatchWorkflowPipelinePanel({
             outBlob = stamped.blob;
           }
           entries.push({ filename: unit.name, blob: outBlob });
+          renderedItems.push({
+            sourceBaseName: stripExt(unit.name),
+            filename: unit.name,
+            blob: outBlob,
+          });
           setProgressPct(65 + Math.round(((i + 1) / pdfUnits.length) * 25));
         }
 
         appendLog(isEn ? 'Packaging processed PDFs into ZIP...' : 'Đang nén tất cả tệp PDF đã xử lý thành .zip...');
         const zipBlob = await packageFilesAsZip(entries);
-        const filename = `tm-workflow-pdfs-${Date.now()}.zip`;
+        const filename =
+          renderedItems.length === 1
+            ? `${renderedItems[0].sourceBaseName}.zip`
+            : `tm-workflow-pdfs-${renderedItems.length}-files.zip`;
         const saved = await saveLibraryFile({
           root: 'output',
           folder: 'Workflow',
@@ -444,6 +525,7 @@ export function BatchWorkflowPipelinePanel({
           summary: isEn
             ? `Packaged ${entries.length} PDF file(s) (${formatBytes(zipBlob.size)})`
             : `Đã đóng gói ${entries.length} tệp PDF (${formatBytes(zipBlob.size)})`,
+          items: renderedItems,
         });
         appendLog(isEn ? 'Pipeline completed successfully.' : 'Hoàn tất chuỗi xử lý tự động!');
       }
@@ -553,8 +635,8 @@ export function BatchWorkflowPipelinePanel({
             <Upload className="h-6 w-6 text-blue-600 dark:text-blue-400 mb-2" />
             <span className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100">
               {isEn
-                ? 'Drop mixed files (PDF, Word, Markdown, HTML, Images)'
-                : 'Kéo thả nhiều tệp bất kỳ (PDF, Word, Ảnh chụp, HTML, MD, TXT)'}
+                ? 'Drop mixed files (PDF, Word, Excel, Markdown, HTML, CSV, Images)'
+                : 'Kéo thả nhiều tệp bất kỳ (PDF, Word, Excel, Ảnh chụp, HTML, MD, CSV, TXT)'}
             </span>
             <span className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
               {isEn
@@ -564,7 +646,7 @@ export function BatchWorkflowPipelinePanel({
             <input
               type="file"
               multiple
-              accept=".pdf,.docx,.md,.markdown,.html,.htm,.txt,.png,.jpg,.jpeg,.webp"
+              accept=".pdf,.docx,.xlsx,.md,.markdown,.html,.htm,.txt,.csv,.json,.xml,.png,.jpg,.jpeg,.webp"
               className="sr-only"
               onChange={(e) => {
                 handleAddFiles(Array.from(e.target.files || []));
@@ -875,18 +957,70 @@ export function BatchWorkflowPipelinePanel({
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={handleDownloadOutput}
-                className="btn-glass-primary h-8 w-full justify-center"
-              >
-                {outputArtifact.filename.endsWith('.zip') ? (
-                  <FileArchive className="h-3.5 w-3.5" />
-                ) : (
-                  <Download className="h-3.5 w-3.5" />
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleDownloadOutput}
+                  className="btn-glass-primary h-8 flex-1 justify-center"
+                >
+                  {outputArtifact.filename.endsWith('.zip') ? (
+                    <FileArchive className="h-3.5 w-3.5" />
+                  ) : (
+                    <Download className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {outputArtifact.items && outputArtifact.items.length > 1
+                      ? isEn
+                        ? 'Download All ZIP'
+                        : 'Tải ZIP toàn bộ'
+                      : isEn
+                      ? 'Download Output'
+                      : 'Tải tệp kết quả'}
+                  </span>
+                </button>
+                {outputArtifact.items && outputArtifact.items.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={handleDownloadEachItemZip}
+                    className="btn-glass h-8 px-2.5 justify-center"
+                  >
+                    <FileArchive className="h-3.5 w-3.5" />
+                    <span>{isEn ? 'ZIP per file' : 'ZIP từng file'}</span>
+                  </button>
                 )}
-                <span>{isEn ? 'Download Output' : 'Tải tệp kết quả'}</span>
-              </button>
+              </div>
+              {outputArtifact.items && outputArtifact.items.length > 1 && (
+                <div className="max-h-40 overflow-y-auto space-y-1.5 pt-1 border-t border-emerald-200/70 dark:border-emerald-900/60">
+                  {outputArtifact.items.map((item, idx) => (
+                    <div
+                      key={`${item.filename}-${idx}`}
+                      className="flex items-center justify-between gap-2 rounded bg-white/80 dark:bg-slate-900/70 px-2 py-1 text-[11px]"
+                    >
+                      <span className="truncate text-slate-800 dark:text-slate-200">
+                        {item.filename}
+                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => triggerDownloadBlob(item.blob, item.filename)}
+                          className="btn-glass h-6 px-1.5"
+                          title={item.filename}
+                        >
+                          <Download className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadSingleItemZip(item)}
+                          className="btn-glass h-6 px-1.5"
+                          title={`${item.sourceBaseName}.zip`}
+                        >
+                          <FileArchive className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>

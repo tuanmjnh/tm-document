@@ -1,9 +1,11 @@
 import {
+  isChromeLocalProvider,
   isLoopbackUrl,
   type ProviderHealthStatus,
   type UserAiProvider,
   type UserStorageProvider,
 } from '@/shared/providers/catalog';
+import { getChromeLocalStatus, getChromeSystemHealth } from '@/lib/ai/chrome-ai-service';
 import { getProviderCredentials, getSessionSecret } from '@/lib/providers/session-vault';
 import { getStorageQuotaEstimate } from '@/lib/cache/offline-db';
 
@@ -34,6 +36,51 @@ export async function fetchAiProviderModels(
 ): Promise<ProviderTestOutput> {
   const checkedAt = new Date().toISOString();
   const started = performance.now();
+
+  if (isChromeLocalProvider(provider)) {
+    try {
+      const health = await getChromeSystemHealth();
+      const latencyMs = Math.max(1, Math.round(performance.now() - started));
+      if (health.overallStatus === 'READY') {
+        return {
+          status: 'healthy',
+          message: `Chrome Built-in AI sẵn sàng (${health.readyTasks.length}/7 API khả dụng · 100% offline).`,
+          latencyMs,
+          models: ['gemini-nano'],
+          checkedAt,
+        };
+      }
+      if (health.overallStatus === 'NEEDS_DOWNLOAD' || health.overallStatus === 'DOWNLOADING') {
+        return {
+          status: 'idle',
+          message:
+            health.overallStatus === 'DOWNLOADING'
+              ? 'Chrome đang tải model Gemini Nano cục bộ xuống thiết bị.'
+              : 'Trình duyệt hỗ trợ Chrome AI nhưng chưa tải model Gemini Nano. Bấm "Tải model Chrome AI" ở thẻ phía trên.',
+          latencyMs,
+          models: ['gemini-nano'],
+          checkedAt,
+        };
+      }
+      return {
+        status: 'error',
+        message:
+          health.reason ||
+          'Trình duyệt hiện tại chưa hỗ trợ Chrome Built-in AI (yêu cầu Chrome Desktop 138+).',
+        latencyMs,
+        models: ['gemini-nano'],
+        checkedAt,
+      };
+    } catch {
+      return {
+        status: 'error',
+        message: 'Không kiểm tra được trạng thái Chrome Built-in AI trên trình duyệt này.',
+        latencyMs: Math.round(performance.now() - started),
+        models: ['gemini-nano'],
+        checkedAt,
+      };
+    }
+  }
 
   if (provider.mode === 'browser_local' || isLoopbackUrl(provider.baseUrl)) {
     const cleanBase = stripLocalBase(provider.baseUrl);
@@ -213,6 +260,50 @@ export async function testAiProviderConnection(
   const checkedAt = new Date().toISOString();
   const started = performance.now();
   const targetModel = provider.selectedModel?.trim() || provider.models[0] || '';
+
+  // 0. Chrome Built-in AI (Gemini Nano on-device)
+  if (isChromeLocalProvider(provider)) {
+    try {
+      const status = await getChromeLocalStatus(true);
+      const latencyMs = Math.max(1, Math.round(performance.now() - started));
+      if (status.overallStatus === 'READY') {
+        return {
+          status: 'healthy',
+          message: `Gemini Nano cục bộ sẵn sàng (${latencyMs} ms · Hỗ trợ tiếng Việt: ${
+            status.supportsVietnamesePipeline ? 'Có' : 'Tiếng Anh trực tiếp'
+          }).`,
+          latencyMs,
+          checkedAt,
+        };
+      }
+      if (status.overallStatus === 'NEEDS_DOWNLOAD' || status.overallStatus === 'DOWNLOADING') {
+        return {
+          status: 'idle',
+          message:
+            status.overallStatus === 'DOWNLOADING'
+              ? 'Chrome đang tải gói model Gemini Nano xuống thiết bị...'
+              : 'Model Gemini Nano chưa được tải về máy. Hãy bấm "Tải model Chrome AI" ở bảng trạng thái phía trên.',
+          latencyMs,
+          checkedAt,
+        };
+      }
+      return {
+        status: 'error',
+        message:
+          status.reason ||
+          'Trình duyệt này chưa bật Chrome Built-in AI (cần Chrome Desktop 138+). Bạn có thể dùng Gemini hoặc Ollama.',
+        latencyMs,
+        checkedAt,
+      };
+    } catch {
+      return {
+        status: 'error',
+        message: 'Không thể kiểm tra Chrome Built-in AI trên thiết bị.',
+        latencyMs: Math.round(performance.now() - started),
+        checkedAt,
+      };
+    }
+  }
 
   // 1. Browser-direct loopback provider (Ollama, LM Studio, local OpenAI-compatible)
   if (provider.mode === 'browser_local' || isLoopbackUrl(provider.baseUrl)) {

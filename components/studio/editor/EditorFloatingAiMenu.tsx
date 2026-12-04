@@ -18,8 +18,9 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import type { UserAiProvider } from '@/shared/providers/catalog';
-import { executeAiPrompt } from '@/lib/ai/execute-ai-prompt';
+import { isChromeLocalProvider, type UserAiProvider } from '@/shared/providers/catalog';
+import { executeAiPrompt, resolveActiveAiProvider } from '@/lib/ai/execute-ai-prompt';
+import { streamChromeLocalChat } from '@/lib/ai/chrome-ai-service';
 import { TextArea } from '@/components/ui/FormControls';
 import { CompactButton } from '@/components/ui/BasePage';
 import { DropdownActions } from '@/components/ui/Overlays';
@@ -116,6 +117,42 @@ export function EditorFloatingAiMenu({
     setErrorMsg(null);
     setResult(null);
     try {
+      const activeProvider = resolveActiveAiProvider(aiProviders, selectedProviderId || undefined);
+
+      if (activeProvider && isChromeLocalProvider(activeProvider)) {
+        setResult({
+          title: label,
+          model: 'Chrome Built-in AI · gemini-nano (stream)',
+          text: '',
+          canReplaceBody,
+        });
+        const streamRes = await streamChromeLocalChat({
+          systemPrompt: prompt,
+          userPrompt: docPlainText.slice(0, 12_000),
+          outputLanguage: 'vi',
+          onChunk: (_delta, accumulated) => {
+            setResult({
+              title: label,
+              model: 'Chrome Built-in AI · gemini-nano (stream)',
+              text: accumulated,
+              canReplaceBody,
+            });
+          },
+        });
+        if (!streamRes.outputText) {
+          setResult(null);
+          setErrorMsg('Chrome Built-in AI không trả về nội dung. Vui lòng thử lại.');
+        } else {
+          setResult({
+            title: label,
+            model: `Chrome Built-in AI · ${streamRes.modelUsed}`,
+            text: streamRes.outputText,
+            canReplaceBody,
+          });
+        }
+        return;
+      }
+
       const res = await executeAiPrompt({
         aiProviders,
         providerId: selectedProviderId || undefined,

@@ -6,7 +6,11 @@ import {
 } from '@tuanmjnh/tm-ai-client';
 import type { HubStorageProviderKey } from '@tuanmjnh/tm-hub-client';
 
-export type AiAdapterType = 'google_gemini_server' | 'openai_compatible' | 'anthropic';
+export type AiAdapterType =
+  | 'google_gemini_server'
+  | 'openai_compatible'
+  | 'anthropic'
+  | 'chrome_local';
 
 export type ProviderHealthStatus =
   | 'idle'
@@ -24,7 +28,7 @@ export interface AiProviderDefinition {
   adapterType: AiAdapterType;
   baseUrlDefault: string;
   capabilitiesSupported: string[];
-  modelDiscoveryStrategy: 'gemini_builtin' | 'openai_models' | 'anthropic_models';
+  modelDiscoveryStrategy: 'gemini_builtin' | 'openai_models' | 'anthropic_models' | 'chrome_builtin';
   docsUrl: string | null;
   isBuiltin: boolean;
   isLocalOnly: boolean;
@@ -163,6 +167,23 @@ export const AI_PROVIDER_DEFINITIONS: AiProviderDefinition[] = [
     accentHex: '#2563EB',
     monogram: 'G',
     sampleModels: ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'],
+  },
+  {
+    id: '4f3f6c9a-94cb-49db-a5b7-67f9a8ce1e91',
+    key: 'chrome_local',
+    name: 'Chrome Built-in AI (Gemini Nano)',
+    shortLabel: 'Chrome AI',
+    adapterType: 'chrome_local',
+    baseUrlDefault: 'chrome://ai',
+    capabilitiesSupported: ['chat', 'summarize', 'rewrite', 'proofread', 'translate'],
+    modelDiscoveryStrategy: 'chrome_builtin',
+    docsUrl: 'https://developer.chrome.com/docs/ai/built-in',
+    isBuiltin: true,
+    isLocalOnly: true,
+    requiresKey: false,
+    accentHex: '#0F9D58',
+    monogram: 'CA',
+    sampleModels: ['gemini-nano'],
   },
   {
     id: 'fb23803f-b77e-490c-bb1c-67c0700cb63f',
@@ -1157,22 +1178,33 @@ export function getAiDefinition(key: string): AiProviderDefinition {
   if (existing) return existing;
   const tmInfo = tmProviderInfo(key);
   if (tmInfo) {
+    const isChrome = tmInfo.key === 'chrome_local' || tmInfo.family === 'chrome-local';
     return {
       id: tmInfo.key,
       key: tmInfo.key,
       name: tmInfo.name,
-      shortLabel: tmInfo.name,
-      adapterType: tmInfo.family === 'anthropic' ? 'anthropic' : 'openai_compatible',
-      baseUrlDefault: tmInfo.defaultBaseUrl || 'https://api.openai.com/v1',
-      capabilitiesSupported: ['chat'],
-      modelDiscoveryStrategy: tmInfo.family === 'anthropic' ? 'anthropic_models' : 'openai_models',
+      shortLabel: isChrome ? 'Chrome AI' : tmInfo.name,
+      adapterType: isChrome
+        ? 'chrome_local'
+        : tmInfo.family === 'anthropic'
+        ? 'anthropic'
+        : 'openai_compatible',
+      baseUrlDefault: isChrome ? 'chrome://ai' : tmInfo.defaultBaseUrl || 'https://api.openai.com/v1',
+      capabilitiesSupported: isChrome
+        ? ['chat', 'summarize', 'rewrite', 'proofread', 'translate']
+        : ['chat'],
+      modelDiscoveryStrategy: isChrome
+        ? 'chrome_builtin'
+        : tmInfo.family === 'anthropic'
+        ? 'anthropic_models'
+        : 'openai_models',
       docsUrl: tmInfo.docsUrl,
       isBuiltin: true,
-      isLocalOnly: tmIsLocalEndpoint(tmInfo.defaultBaseUrl || ''),
+      isLocalOnly: isChrome || tmIsLocalEndpoint(tmInfo.defaultBaseUrl || ''),
       requiresKey: !tmInfo.keyless,
-      accentHex: '#2563EB',
-      monogram: tmInfo.name.slice(0, 2).toUpperCase(),
-      sampleModels: [],
+      accentHex: isChrome ? '#0F9D58' : '#2563EB',
+      monogram: isChrome ? 'CA' : tmInfo.name.slice(0, 2).toUpperCase(),
+      sampleModels: isChrome ? ['gemini-nano'] : [],
     };
   }
   return AI_PROVIDER_DEFINITIONS[AI_PROVIDER_DEFINITIONS.length - 1];
@@ -1201,6 +1233,41 @@ export function isLoopbackUrl(rawUrl: string): boolean {
   }
 }
 
+export function isChromeLocalProvider(
+  provider?: Pick<UserAiProvider, 'adapterType' | 'definitionKey' | 'baseUrl'> | null
+): boolean {
+  if (!provider) return false;
+  return (
+    provider.adapterType === 'chrome_local' ||
+    provider.definitionKey === 'chrome_local' ||
+    provider.baseUrl.trim().toLowerCase().startsWith('chrome://ai')
+  );
+}
+
+export function createChromeLocalDefaultProvider(): UserAiProvider {
+  const now = new Date().toISOString();
+  return {
+    id: 'ai-chrome-local',
+    definitionKey: 'chrome_local',
+    name: 'Chrome Built-in AI (Gemini Nano · Offline)',
+    adapterType: 'chrome_local',
+    baseUrl: 'chrome://ai',
+    mode: 'browser_local',
+    isActive: true,
+    isDefault: false,
+    hasKeyConfigured: true,
+    models: ['gemini-nano'],
+    selectedModel: 'gemini-nano',
+    capabilities: ['chat', 'summarize', 'rewrite', 'proofread', 'translate'],
+    health: {
+      status: 'idle',
+      message: 'Chạy 100% cục bộ trên trình duyệt Chrome · Miễn phí, không cần API Key',
+    },
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
 export function createDefaultAiProviders(): UserAiProvider[] {
   const now = new Date().toISOString();
   return [
@@ -1221,6 +1288,7 @@ export function createDefaultAiProviders(): UserAiProvider[] {
       createdAt: now,
       updatedAt: now,
     },
+    createChromeLocalDefaultProvider(),
     {
       id: 'ai-local-ollama',
       definitionKey: 'ollama',
