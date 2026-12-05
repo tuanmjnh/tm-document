@@ -6,11 +6,16 @@ export default defineConfig([
     globalIgnores([
         ".next/**",
         ".open-next/**",
+        ".wrangler/**",
+        ".vercel/**",
+        ".netlify/**",
         "dist/**",
         "build/**",
         "node_modules/**",
         "public/**",
+        "private/**",
         "scripts/**",
+        "docs/**",
         "next-env.d.ts",
     ]),
 ]);

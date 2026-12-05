@@ -14,6 +14,7 @@
 - **Bộ quy chuẩn VN (`/profiles`)**: Quản lý các bộ quy chuẩn JSON mặc định và nhân bản thành profile tùy biến.
 - **AI, Storage & PWA (`/settings`)**: Quản lý đa nhà cung cấp AI (Google Gemini Server, OpenAI-compatible, Anthropic, Ollama cục bộ), kiểm tra kết nối & quota (`HTTP 429`), Storage (IndexedDB / S3 / R2), thông báo đẩy và sao lưu dữ liệu.
 - **Hướng dẫn sử dụng (`/guide`) & Pháp lý (`/privacy`, `/terms`)**: Đọc trực tiếp từ nguồn `.md` trong `docs/`.
+- **Bộ Hợp đồng & Chứng từ Tự động (`/contracts`)**: Tạo nhanh trọn bộ hợp đồng đa ngành (`.docx` / `.zip` / PDF Ký đóng dấu), hỗ trợ tùy chỉnh định dạng ngày (`dd/mm/yyyy`), đa loại tiền tệ (`VNĐ`, `USD`, `EUR`, `JPY`...), ngày tháng để trống hiển thị `...`.
 
 ---
 
@@ -86,8 +87,15 @@ docs/
 │   ├── 02-document-editor.md      # Soạn thảo & Thể thức NĐ 30/2020
 │   ├── 03-converter-and-pdf.md    # Chuyển đổi tài liệu & Công cụ PDF
 │   ├── 04-image-studio.md         # Studio Ảnh & Tạo Icon
-│   └── 05-ai-and-storage.md       # Cấu hình AI, Storage & PWA
+│   ├── 05-ai-and-storage.md       # Cấu hình AI, Storage & PWA
+│   └── 06-contract-studio.md      # Bộ Hợp đồng & Chứng từ Tự động (/contracts)
 └── legal/
     ├── privacy.md                 # Chính sách Bảo mật (/privacy)
     └── terms.md                   # Điều khoản Dịch vụ (/terms)
 ```
+
+---
+
+## Giấy phép (License)
+
+Dự án **TM Document** được phát hành theo giấy phép **Apache License 2.0** — xem chi tiết tại [LICENSE](LICENSE).

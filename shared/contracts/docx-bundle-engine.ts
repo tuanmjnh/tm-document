@@ -336,6 +336,17 @@ export async function fillContractDocxXml(
     // 4. Replace scalar variables (`{{key}}`)
     xml = replaceXmlPlaceholders(xml, payload.scalars);
 
+    // 5. Adapt currency unit labels in XML templates if user chose a currency other than "đồng"
+    const customUnit = payload.scalars.don_vi_tien_te;
+    if (customUnit && customUnit !== 'đồng') {
+      xml = xml.replace(/(<w:t(?:\s[^>]*)?>)([\s\S]*?)(<\/w:t>)/g, (full, open, inner, close) => {
+        const nextInner = inner
+          .replace(/ĐVT:\s*đồng/gi, `ĐVT: ${escapeXml(customUnit)}`)
+          .replace(/(\d[\d.,]*\s*)đồng(\b|[.)])/gi, `$1${escapeXml(customUnit)}$2`);
+        return nextInner === inner ? full : `${open}${nextInner}${close}`;
+      });
+    }
+
     const plain = stripXmlTags(xml);
     const leftovers = plain.match(/\{\{[^{}]+\}\}/g) || [];
     for (const token of leftovers) remainingSet.add(token);
@@ -391,16 +402,17 @@ function escapeHtml(text: string): string {
 
 function buildItemsHtmlTable(payload: ContractRenderPayload): string {
   const is6 = payload.tableLayoutMode === '6-col';
+  const curSym = escapeHtml(payload.scalars.ky_hieu_tien_te || 'đ');
   const headers = is6
-    ? ['STT', 'Tên hàng hóa / Hạng mục công việc', 'ĐVT', 'SL', 'Đơn giá (đ)', 'Thành tiền (đ)']
+    ? ['STT', 'Tên hàng hóa / Hạng mục công việc', 'ĐVT', 'SL', `Đơn giá (${curSym})`, `Thành tiền (${curSym})`]
     : [
         'STT',
         'Tên hàng hóa / Hạng mục',
         'Thông số kỹ thuật / Mô tả',
         'ĐVT',
         'SL',
-        'Đơn giá (đ)',
-        'Thành tiền (đ)',
+        `Đơn giá (${curSym})`,
+        `Thành tiền (${curSym})`,
       ];
 
   const rowsHtml = payload.items
@@ -534,9 +546,9 @@ export function buildContractDocumentPreviewHtml(
       <p>Hôm nay, ngày ${escapeHtml(s.ngay_thanh_ly_ngay)} tháng ${escapeHtml(s.ngay_thanh_ly_thang)} năm ${escapeHtml(s.ngay_thanh_ly_nam)}, tại ${escapeHtml(s.dia_diem_thuc_hien)}, hai bên gồm:</p>
       ${partiesHtml}
       <p><strong>Điều 1. Giá trị thực hiện và thanh toán:</strong></p>
-      <p>- Tổng giá trị hợp đồng đã nghiệm thu hoàn thành: <strong>${escapeHtml(s.tong_gia_tri)} đồng</strong> (<em>${escapeHtml(s.tong_gia_tri_bang_chu)}</em>).</p>
-      <p>- Giá trị Bên A đã thanh toán cho Bên B: <strong>${escapeHtml(s.da_thanh_toan)} đồng</strong>.</p>
-      <p>- Giá trị Bên A còn phải thanh toán cho Bên B: <strong>${escapeHtml(s.con_phai_thanh_toan)} đồng</strong> (<em>${escapeHtml(s.con_phai_thanh_toan_bang_chu)}</em>).</p>
+      <p>- Tổng giá trị hợp đồng đã nghiệm thu hoàn thành: <strong>${escapeHtml(s.tong_gia_tri)} ${escapeHtml(s.don_vi_tien_te || 'đồng')}</strong> (<em>${escapeHtml(s.tong_gia_tri_bang_chu)}</em>).</p>
+      <p>- Giá trị Bên A đã thanh toán cho Bên B: <strong>${escapeHtml(s.da_thanh_toan)} ${escapeHtml(s.don_vi_tien_te || 'đồng')}</strong>.</p>
+      <p>- Giá trị Bên A còn phải thanh toán cho Bên B: <strong>${escapeHtml(s.con_phai_thanh_toan)} ${escapeHtml(s.don_vi_tien_te || 'đồng')}</strong> (<em>${escapeHtml(s.con_phai_thanh_toan_bang_chu)}</em>).</p>
       <p><strong>Điều 2. Kết luận thanh lý:</strong> Sau khi Bên A thanh toán đầy đủ số tiền còn lại nêu trên, Hợp đồng số ${escapeHtml(s.so_hop_dong)} coi như được thanh lý hoàn toàn; Bên B vẫn tiếp tục thực hiện nghĩa vụ bảo hành theo quy định. Biên bản lập thành ${escapeHtml(s.so_ban_thanh_ly)} bản, mỗi bên giữ ${escapeHtml(s.so_ban_thanh_ly_moi_ben)} bản.</p>
       ${signatureHtml}`;
   }
@@ -544,12 +556,12 @@ export function buildContractDocumentPreviewHtml(
   if (docTpl.archetype === 'payment-08a') {
     return `${quocHieu}
       <h2 style="text-align:center;text-transform:uppercase">${escapeHtml(docTpl.title)}</h2>
-      <p style="text-align:center"><em>Mẫu số: ${escapeHtml(s.mau_08a_ma_hieu)} — Số: ${escapeHtml(s.mau_08a_so)} | Ngày ${escapeHtml(s.ngay_08a_ngay)}/${escapeHtml(s.ngay_08a_thang)}/${escapeHtml(s.ngay_08a_nam)}</em></p>
+      <p style="text-align:center"><em>Mẫu số: ${escapeHtml(s.mau_08a_ma_hieu)} — Số: ${escapeHtml(s.mau_08a_so)} | Ngày ${escapeHtml(s.ngay_08a_full)}</em></p>
       <p><strong>Đơn vị thụ hưởng / Chủ đầu tư:</strong> ${escapeHtml(s.ben_a_ten)} (Mã ĐVQHNS: ${escapeHtml(s.ma_don_vi_kbnn)} | Mã nguồn: ${escapeHtml(s.ma_nguon_ns)} | CTMTQG: ${escapeHtml(s.ma_ctmtqg)})</p>
       <p><strong>Đơn vị thực hiện:</strong> ${escapeHtml(s.ben_b_ten)} | Hợp đồng số: ${escapeHtml(s.so_hop_dong)} ngày ${escapeHtml(s.ngay_ky_full)}</p>
       ${buildItemsHtmlTable(payload)}
-      <p>- Giá trị lũy kế thanh toán kỳ trước: <strong>${escapeHtml(s.luy_ke_ky_truoc)} đồng</strong> | Số dư tạm ứng: <strong>${escapeHtml(s.so_du_tam_ung)} đồng</strong></p>
-      <p>- <strong>Đề nghị thanh toán kỳ này: ${escapeHtml(s.de_nghi_thanh_toan_ky_nay)} đồng</strong> (Trong đó thanh toán trực tiếp: ${escapeHtml(s.de_nghi_truc_tiep)} đồng, thu hồi/tạm ứng: ${escapeHtml(s.de_nghi_tam_ung)} đồng).</p>
+      <p>- Giá trị lũy kế thanh toán kỳ trước: <strong>${escapeHtml(s.luy_ke_ky_truoc)} ${escapeHtml(s.don_vi_tien_te || 'đồng')}</strong> | Số dư tạm ứng: <strong>${escapeHtml(s.so_du_tam_ung)} ${escapeHtml(s.don_vi_tien_te || 'đồng')}</strong></p>
+      <p>- <strong>Đề nghị thanh toán kỳ này: ${escapeHtml(s.de_nghi_thanh_toan_ky_nay)} ${escapeHtml(s.don_vi_tien_te || 'đồng')}</strong> (Trong đó thanh toán trực tiếp: ${escapeHtml(s.de_nghi_truc_tiep)} ${escapeHtml(s.don_vi_tien_te || 'đồng')}, thu hồi/tạm ứng: ${escapeHtml(s.de_nghi_tam_ung)} ${escapeHtml(s.don_vi_tien_te || 'đồng')}).</p>
       ${signatureHtml}`;
   }
 
@@ -842,10 +854,11 @@ export async function buildStructuredContractDocx(
         }
       });
     } else if (docTpl.archetype === 'liquidation') {
+      const unitLbl = s.don_vi_tien_te || 'đồng';
       const liqLines = [
-        `Tổng giá trị hợp đồng đã nghiệm thu hoàn thành: ${s.tong_gia_tri} đồng (${s.tong_gia_tri_bang_chu}).`,
-        `Giá trị Bên A đã thanh toán: ${s.da_thanh_toan} đồng.`,
-        `Giá trị Bên A còn phải thanh toán: ${s.con_phai_thanh_toan} đồng (${s.con_phai_thanh_toan_bang_chu}).`,
+        `Tổng giá trị hợp đồng đã nghiệm thu hoàn thành: ${s.tong_gia_tri} ${unitLbl} (${s.tong_gia_tri_bang_chu}).`,
+        `Giá trị Bên A đã thanh toán: ${s.da_thanh_toan} ${unitLbl}.`,
+        `Giá trị Bên A còn phải thanh toán: ${s.con_phai_thanh_toan} ${unitLbl} (${s.con_phai_thanh_toan_bang_chu}).`,
         `Hai bên thống nhất thanh lý Hợp đồng số ${s.so_hop_dong} lập ngày ${s.ngay_ky_full}. Biên bản lập thành ${s.so_ban_thanh_ly} bản, mỗi bên giữ ${s.so_ban_thanh_ly_moi_ben} bản.`,
       ];
       for (const l of liqLines) {
@@ -858,10 +871,11 @@ export async function buildStructuredContractDocx(
         );
       }
     } else if (docTpl.archetype === 'payment-08a') {
+      const unitLbl = s.don_vi_tien_te || 'đồng';
       const payLines = [
-        `Mã hiệu biểu mẫu: ${s.mau_08a_ma_hieu} — Số: ${s.mau_08a_so} (Ngày ${s.ngay_08a_ngay}/${s.ngay_08a_thang}/${s.ngay_08a_nam}).`,
-        `Lũy kế thanh toán kỳ trước: ${s.luy_ke_ky_truoc} đồng | Số dư tạm ứng: ${s.so_du_tam_ung} đồng.`,
-        `Đề nghị thanh toán kỳ này: ${s.de_nghi_thanh_toan_ky_nay} đồng (Thanh toán trực tiếp: ${s.de_nghi_truc_tiep} đồng; Tạm ứng: ${s.de_nghi_tam_ung} đồng).`,
+        `Mã hiệu biểu mẫu: ${s.mau_08a_ma_hieu} — Số: ${s.mau_08a_so} (Ngày ${s.ngay_08a_full}).`,
+        `Lũy kế thanh toán kỳ trước: ${s.luy_ke_ky_truoc} ${unitLbl} | Số dư tạm ứng: ${s.so_du_tam_ung} ${unitLbl}.`,
+        `Đề nghị thanh toán kỳ này: ${s.de_nghi_thanh_toan_ky_nay} ${unitLbl} (Thanh toán trực tiếp: ${s.de_nghi_truc_tiep} ${unitLbl}; Tạm ứng: ${s.de_nghi_tam_ung} ${unitLbl}).`,
       ];
       for (const l of payLines) {
         children.push(

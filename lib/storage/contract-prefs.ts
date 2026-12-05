@@ -1,6 +1,12 @@
 'use client';
 
-import type { ContractIndustry, TableLayoutMode } from '@/shared/contracts/schema';
+import type {
+  ContractCurrencyCode,
+  ContractDateFormat,
+  ContractIndustry,
+  ContractNumberFormat,
+  TableLayoutMode,
+} from '@/shared/contracts/schema';
 
 export const CONTRACT_PREFS_STORAGE_KEY = 'tm_doc_contract_prefs_v1';
 
@@ -9,6 +15,12 @@ export interface ContractStudioPrefs {
   defaultPackId: string;
   defaultTableLayout: TableLayoutMode;
   industryFilter: ContractIndustry | 'all';
+  defaultDateFormat: ContractDateFormat;
+  defaultNumberFormat: ContractNumberFormat;
+  defaultCurrencyCode: ContractCurrencyCode;
+  defaultCurrencyUnitLabel: string;
+  defaultCurrencyShortSymbol: string;
+  defaultCurrencyWordUnit: string;
   autoCloudSync: boolean;
   lastSyncedAt: string | null;
 }
@@ -18,6 +30,12 @@ export const DEFAULT_CONTRACT_PREFS: ContractStudioPrefs = {
   defaultPackId: 'mua-sam-thiet-bi-tron-goi',
   defaultTableLayout: '7-col',
   industryFilter: 'all',
+  defaultDateFormat: 'dd/mm/yyyy',
+  defaultNumberFormat: 'auto',
+  defaultCurrencyCode: 'VND',
+  defaultCurrencyUnitLabel: 'đồng',
+  defaultCurrencyShortSymbol: 'đ',
+  defaultCurrencyWordUnit: 'đồng',
   autoCloudSync: true,
   lastSyncedAt: null,
 };
@@ -36,6 +54,36 @@ export function readContractPrefs(): ContractStudioPrefs {
           : DEFAULT_CONTRACT_PREFS.defaultPackId,
       defaultTableLayout: parsed.defaultTableLayout === '6-col' ? '6-col' : '7-col',
       industryFilter: parsed.industryFilter || 'all',
+      defaultDateFormat:
+        parsed.defaultDateFormat === 'mm/dd/yyyy' || parsed.defaultDateFormat === 'yyyy-mm-dd'
+          ? parsed.defaultDateFormat
+          : 'dd/mm/yyyy',
+      defaultNumberFormat:
+        parsed.defaultNumberFormat === 'comma-dot' ||
+        parsed.defaultNumberFormat === 'dot-comma' ||
+        parsed.defaultNumberFormat === 'space-comma'
+          ? parsed.defaultNumberFormat
+          : 'auto',
+      defaultCurrencyCode:
+        parsed.defaultCurrencyCode === 'USD' ||
+        parsed.defaultCurrencyCode === 'EUR' ||
+        parsed.defaultCurrencyCode === 'JPY' ||
+        parsed.defaultCurrencyCode === 'CUSTOM'
+          ? parsed.defaultCurrencyCode
+          : 'VND',
+      defaultCurrencyUnitLabel:
+        typeof parsed.defaultCurrencyUnitLabel === 'string' && parsed.defaultCurrencyUnitLabel.trim()
+          ? parsed.defaultCurrencyUnitLabel.trim()
+          : DEFAULT_CONTRACT_PREFS.defaultCurrencyUnitLabel,
+      defaultCurrencyShortSymbol:
+        typeof parsed.defaultCurrencyShortSymbol === 'string' &&
+        parsed.defaultCurrencyShortSymbol.trim()
+          ? parsed.defaultCurrencyShortSymbol.trim()
+          : DEFAULT_CONTRACT_PREFS.defaultCurrencyShortSymbol,
+      defaultCurrencyWordUnit:
+        typeof parsed.defaultCurrencyWordUnit === 'string' && parsed.defaultCurrencyWordUnit.trim()
+          ? parsed.defaultCurrencyWordUnit.trim()
+          : DEFAULT_CONTRACT_PREFS.defaultCurrencyWordUnit,
       autoCloudSync:
         typeof parsed.autoCloudSync === 'boolean'
           ? parsed.autoCloudSync

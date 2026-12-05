@@ -26,9 +26,13 @@ registerHooks({
 const {
   buildContractRenderPayload,
   computeContractTotals,
+  formatContractMoney,
   formatLegalCitationsTextarea,
   normalizeLegalCitationLine,
+  parseContractDateParts,
+  parseContractNumberInput,
   parseLegalCitationsText,
+  serializeContractDateParts,
   splitIsoDate,
 } = await import('../shared/contracts/schema.ts');
 const { SYSTEM_CONTRACT_PACKS, createDemoContractCaseForPack } = await import(
@@ -218,23 +222,58 @@ test('all 9 multi-industry contract packs have real XML DOCX templates that fill
   assert.equal(checkedTemplates, 37, 'Expected all 37 real DOCX templates across 9 packs to pass');
 });
 
-test('blank contract dates format cleanly as .../.../...... with zero completeness warnings', () => {
+test('blank & partial contract dates format cleanly with ... and respect dateFormat settings', () => {
   assert.deepEqual(splitIsoDate(''), {
     day: '...',
     month: '...',
-    year: '......',
-    full: '.../.../......',
+    year: '...',
+    full: '.../.../...',
+  });
+
+  // Partial date: blank day, filled month + year
+  const partialStored = serializeContractDateParts({ day: '', month: '12', year: '2026' });
+  assert.equal(partialStored, '2026-12-...');
+  assert.deepEqual(splitIsoDate(partialStored, 'dd/mm/yyyy'), {
+    day: '...',
+    month: '12',
+    year: '2026',
+    full: '.../12/2026',
+  });
+  assert.deepEqual(splitIsoDate(partialStored, 'mm/dd/yyyy'), {
+    day: '...',
+    month: '12',
+    year: '2026',
+    full: '12/.../2026',
+  });
+  assert.deepEqual(splitIsoDate(partialStored, 'yyyy-mm-dd'), {
+    day: '...',
+    month: '12',
+    year: '2026',
+    full: '2026-12-...',
+  });
+
+  // Parse dd/mm/yyyy input cleanly into canonical parts
+  assert.deepEqual(parseContractDateParts('05/12/2026', 'dd/mm/yyyy'), {
+    day: '05',
+    month: '12',
+    year: '2026',
+  });
+  assert.deepEqual(parseContractDateParts('.../12/2026', 'dd/mm/yyyy'), {
+    day: '',
+    month: '12',
+    year: '2026',
   });
 
   const pack = SYSTEM_CONTRACT_PACKS[0];
   const demoCase = createDemoContractCaseForPack(pack);
+  demoCase.meta.dateFormat = 'dd/mm/yyyy';
   demoCase.dates = {
     ...demoCase.dates,
     negotiationDate: '',
-    signDate: '',
+    signDate: '2026-12-...',
     startDate: '',
     endDate: '',
-    handoverDate: '',
+    handoverDate: '2026-...-...',
     liquidationDate: '',
     payment08aDate: '',
   };
@@ -242,18 +281,90 @@ test('blank contract dates format cleanly as .../.../...... with zero completene
   assert.equal(checkContractCompleteness(demoCase).length, 0);
 
   const payload = buildContractRenderPayload(demoCase);
-  assert.equal(payload.scalars.ngay_bbtt_full, '.../.../......');
-  assert.equal(payload.scalars.ngay_ky_full, '.../.../......');
-  assert.equal(payload.scalars.ngay_bat_dau_full, '.../.../......');
-  assert.equal(payload.scalars.ngay_hoan_thanh_full, '.../.../......');
-  assert.equal(payload.scalars.ngay_bbnt_full, '.../.../......');
-  assert.equal(payload.scalars.ngay_thanh_ly_full, '.../.../......');
-  assert.equal(payload.scalars.ngay_08a_full, '.../.../......');
-  assert.equal(payload.scalars.ngay_ky_nam, '......');
+  assert.equal(payload.scalars.ngay_bbtt_full, '.../.../...');
+  assert.equal(payload.scalars.ngay_ky_ngay, '...');
+  assert.equal(payload.scalars.ngay_ky_thang, '12');
+  assert.equal(payload.scalars.ngay_ky_nam, '2026');
+  assert.equal(payload.scalars.ngay_ky_full, '.../12/2026');
+  assert.equal(payload.scalars.ngay_bbnt_ngay, '...');
+  assert.equal(payload.scalars.ngay_bbnt_thang, '...');
+  assert.equal(payload.scalars.ngay_bbnt_nam, '2026');
+  assert.equal(payload.scalars.ngay_08a_full, '.../.../...');
 
   const paymentDoc = pack.documents.find((d) => d.archetype === 'payment-08a');
   const html = buildContractDocumentPreviewHtml(paymentDoc, demoCase);
-  assert.ok(html.includes('.../.../......'), 'Preview HTML must render blank dates as .../.../......');
+  assert.ok(html.includes('.../.../...'), 'Preview HTML must render blank dates as .../.../...');
+});
+
+test('currency settings (USD / custom) format amounts, words, and DOCX XML cleanly', async () => {
+  const pack = SYSTEM_CONTRACT_PACKS[0];
+  const demoCase = createDemoContractCaseForPack(pack, undefined, undefined, {
+    dateFormat: 'mm/dd/yyyy',
+    currencyCode: 'USD',
+    currencyUnitLabel: 'USD',
+    currencyShortSymbol: '$',
+    currencyWordUnit: 'đô la Mỹ',
+  });
+  demoCase.items = [
+    {
+      id: 'usd-1',
+      stt: 1,
+      name: 'Cloud License (Demo)',
+      spec: 'Annual plan',
+      unit: 'Year',
+      quantity: 2,
+      unitPrice: 1250.25,
+    },
+  ];
+
+  const payload = buildContractRenderPayload(demoCase);
+  assert.equal(payload.scalars.tong_gia_tri, '2,500.5');
+  assert.equal(payload.scalars.don_vi_tien_te, 'USD');
+  assert.equal(payload.scalars.ky_hieu_tien_te, '$');
+  assert.ok(payload.scalars.tong_gia_tri_bang_chu.includes('đô la Mỹ'));
+  assert.equal(payload.scalars.ngay_ky_full, '11/20/2026');
+
+  const buf = fs.readFileSync(path.join(TEMPLATE_DIR, '02-hop-dong-kinh-te.docx'));
+  const filled = await fillContractDocxXml(buf, payload);
+  const extracted = await mammoth.extractRawText({ buffer: Buffer.from(filled.bytes) });
+  assert.ok(extracted.value.includes('2,500.5 USD'), 'DOCX must render USD unit cleanly');
+  assert.ok(extracted.value.includes('ĐVT: USD'), 'DOCX table unit must switch to USD');
+});
+
+test('numberFormat settings (comma-dot / dot-comma / space-comma) format thousands and decimals cleanly', () => {
+  // VND with comma-dot (3-digit comma, dot decimal)
+  assert.equal(
+    formatContractMoney(50_000_000, { currencyCode: 'VND', numberFormat: 'comma-dot' }),
+    '50,000,000'
+  );
+  // Custom / USD with comma-dot (comma thousands, dot decimal)
+  assert.equal(
+    formatContractMoney(1250.75, { currencyCode: 'USD', numberFormat: 'comma-dot' }),
+    '1,250.75'
+  );
+  // USD with dot-comma (dot thousands, comma decimal)
+  assert.equal(
+    formatContractMoney(2500.5, { currencyCode: 'USD', numberFormat: 'dot-comma' }),
+    '2.500,5'
+  );
+  // Space thousands
+  assert.equal(
+    formatContractMoney(50_000_000, { currencyCode: 'VND', numberFormat: 'space-comma' }),
+    '50 000 000'
+  );
+  // Parse input respecting numberFormat
+  assert.equal(parseContractNumberInput('1,250.75', true, 'comma-dot'), 1250.75);
+  assert.equal(parseContractNumberInput('1.250,75', true, 'dot-comma'), 1250.75);
+
+  const pack = SYSTEM_CONTRACT_PACKS[0];
+  const commaCase = createDemoContractCaseForPack(pack, undefined, undefined, {
+    dateFormat: 'dd/mm/yyyy',
+    numberFormat: 'comma-dot',
+    currencyCode: 'VND',
+  });
+  const payload = buildContractRenderPayload(commaCase);
+  assert.equal(payload.scalars.tong_gia_tri, '50,000,000');
+  assert.equal(payload.items[0].don_gia, '2,500,000');
 });
 
 test('legal citation textarea helpers normalize prefixes, bullets, and newline formatting', () => {

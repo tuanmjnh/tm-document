@@ -81,3 +81,7 @@
   - Kiểm tra live route `/contracts`, `/guide/06-contract-studio`, chunk `ContractStudioView`, và bảo mật API `/api/v1/contracts/sync` (từ chối 401 khi chưa đăng nhập).
 - [x] **4.3. Cập nhật tài liệu người dùng** (`docs/guide/06-contract-studio.md`)
   - Thêm bài hướng dẫn sử dụng Contract Studio trong mục `/guide` của ứng dụng.
+- [x] **4.4. Hoàn thiện Ngày tháng tách phần (`...`), Cài đặt Tiền tệ/Ngày & Apache License 2.0**
+  - Hỗ trợ nhập tách phần `Ngày / Tháng / Năm` theo chuẩn `dd/mm/yyyy` (mặc định), `mm/dd/yyyy`, `yyyy-mm-dd`; bỏ trống phần nào tự hiển thị `...` (`ngày ... tháng ... năm ...`).
+  - Thêm Modal cài đặt Loại tiền tệ (`VNĐ`, `USD`, `EUR`, `JPY`, tùy chỉnh) & Định dạng ngày tháng, lưu `localStorage` và theo từng hồ sơ hợp đồng.
+  - Bổ sung giấy phép mã nguồn mở **Apache License 2.0** (`LICENSE`, `package.json`, `README.md`, `docs/legal/terms.md`).

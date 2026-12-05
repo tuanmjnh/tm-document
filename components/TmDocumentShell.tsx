@@ -40,6 +40,7 @@ import {
   Minimize2,
   FileSignature,
   Eye,
+  SlidersHorizontal,
 } from 'lucide-react';
 import {
   ensureSeededData,
@@ -313,12 +314,14 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
     querySubTab === 'jobs' ? 'jobs' : 'files'
   );
   const [settingsSubTab, setSettingsSubTab] = useState<SettingsTab>(
-    querySubTab === 'storage' ||
+    querySubTab === 'general' ||
+      querySubTab === 'ai' ||
+      querySubTab === 'storage' ||
       querySubTab === 'backup' ||
       querySubTab === 'pwa' ||
       querySubTab === 'notifications'
       ? querySubTab
-      : 'ai'
+      : 'general'
   );
 
   const [utilitiesTab, setUtilitiesTab] = useState<UtilityTabId>(
@@ -359,7 +362,8 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
       ? 'ai'
       : !isOnline || offlineViewOverride !== null
       ? settingsSubTab
-      : querySubTab === 'ai' ||
+      : querySubTab === 'general' ||
+        querySubTab === 'ai' ||
         querySubTab === 'storage' ||
         querySubTab === 'backup' ||
         querySubTab === 'pwa' ||
@@ -675,7 +679,12 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
       setOfflineViewOverride(nextView);
       if (
         nextView === 'settings' &&
-        (tab === 'ai' || tab === 'storage' || tab === 'backup' || tab === 'pwa' || tab === 'notifications')
+        (tab === 'general' ||
+          tab === 'ai' ||
+          tab === 'storage' ||
+          tab === 'backup' ||
+          tab === 'pwa' ||
+          tab === 'notifications')
       ) {
         setSettingsSubTab(tab);
       }
@@ -702,7 +711,7 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
       settingsSubTab: SettingsTab;
     }>('shell', {
       utilitiesTab: 'text',
-      settingsSubTab: 'ai',
+      settingsSubTab: 'general',
     });
 
     const hasInitialQueryTab = Boolean(new URLSearchParams(window.location.search).get('tab'));
@@ -728,7 +737,8 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
         }
         if (
           !hasInitialQueryTab &&
-          (savedShellOpts.settingsSubTab === 'ai' ||
+          (savedShellOpts.settingsSubTab === 'general' ||
+            savedShellOpts.settingsSubTab === 'ai' ||
             savedShellOpts.settingsSubTab === 'storage' ||
             savedShellOpts.settingsSubTab === 'backup' ||
             savedShellOpts.settingsSubTab === 'pwa' ||
@@ -1951,6 +1961,11 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
             <div className="grid grid-cols-2 gap-2">
               {(
                 [
+                  {
+                    subTab: 'general',
+                    label: isEn ? 'General & Formats' : 'Cài đặt chung',
+                    icon: SlidersHorizontal,
+                  },
                   { subTab: 'ai', label: t.settings.tabAi, icon: Cpu },
                   { subTab: 'storage', label: t.settings.tabStorage, icon: Database },
                   {
@@ -2010,7 +2025,7 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
         selectedModel={effectiveModel}
         onSelectModel={handleSelectModel}
         onTestAiProvider={handleTestAiProvider}
-        onOpenFullSettings={(subTab) => navigate('settings', { subTab: subTab || 'ai' })}
+        onOpenFullSettings={(subTab) => navigate('settings', { subTab: subTab || 'general' })}
         onDataChanged={loadWorkspaceData}
       />
 

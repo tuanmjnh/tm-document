@@ -2,7 +2,10 @@ import type {
   CatalogItem,
   ClauseBlock,
   ContractCase,
+  ContractCurrencyCode,
+  ContractDateFormat,
   ContractIndustry,
+  ContractNumberFormat,
   ContractPack,
   LegalCitation,
   PartyProfile,
@@ -1505,10 +1508,20 @@ export function getClausesForPreset(
   return result;
 }
 
+export interface ContractCaseFormatPrefs {
+  dateFormat?: ContractDateFormat;
+  numberFormat?: ContractNumberFormat;
+  currencyCode?: ContractCurrencyCode;
+  currencyUnitLabel?: string;
+  currencyShortSymbol?: string;
+  currencyWordUnit?: string;
+}
+
 export function createDemoContractCaseForPack(
   pack: ContractPack,
   selfParty?: PartyProfile,
-  clientParty?: PartyProfile
+  clientParty?: PartyProfile,
+  formatPrefs?: ContractCaseFormatPrefs
 ): ContractCase {
   const nowIso = new Date().toISOString();
   const defaultSelf = selfParty || DEMO_PARTY_PROFILES[0];
@@ -1756,6 +1769,12 @@ export function createDemoContractCaseForPack(
       prevDirectPaid: 0,
       advanceBalance: 0,
       requestAdvance: 0,
+      dateFormat: formatPrefs?.dateFormat || 'dd/mm/yyyy',
+      numberFormat: formatPrefs?.numberFormat || 'auto',
+      currencyCode: formatPrefs?.currencyCode || 'VND',
+      currencyUnitLabel: formatPrefs?.currencyUnitLabel || 'đồng',
+      currencyShortSymbol: formatPrefs?.currencyShortSymbol || 'đ',
+      currencyWordUnit: formatPrefs?.currencyWordUnit || 'đồng',
     },
     citations: packCitations,
     items,

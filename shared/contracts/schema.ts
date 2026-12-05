@@ -31,6 +31,129 @@ export type ContractDocEngineMode = z.infer<typeof ContractDocEngineModeSchema>;
 export const ContractCaseStatusSchema = z.enum(['draft', 'ready', 'exported']);
 export type ContractCaseStatus = z.infer<typeof ContractCaseStatusSchema>;
 
+export const ContractDateFormatSchema = z.enum(['dd/mm/yyyy', 'mm/dd/yyyy', 'yyyy-mm-dd']);
+export type ContractDateFormat = z.infer<typeof ContractDateFormatSchema>;
+
+export const ContractCurrencyCodeSchema = z.enum(['VND', 'USD', 'EUR', 'JPY', 'CUSTOM']);
+export type ContractCurrencyCode = z.infer<typeof ContractCurrencyCodeSchema>;
+
+export const ContractNumberFormatSchema = z.enum([
+  'auto',
+  'comma-dot',
+  'dot-comma',
+  'space-comma',
+]);
+export type ContractNumberFormat = z.infer<typeof ContractNumberFormatSchema>;
+
+export interface ContractNumberFormatMeta {
+  id: ContractNumberFormat;
+  labelVi: string;
+  labelEn: string;
+  thousandsSep: '.' | ',' | ' ';
+  decimalSep: ',' | '.';
+}
+
+export const CONTRACT_NUMBER_FORMAT_OPTIONS: ContractNumberFormatMeta[] = [
+  {
+    id: 'comma-dot',
+    labelVi: '50,000,000.50 — Phẩy (,) ngăn 3 số, Chấm (.) thập phân',
+    labelEn: '50,000,000.50 — Comma (,) thousands, Dot (.) decimal',
+    thousandsSep: ',',
+    decimalSep: '.',
+  },
+  {
+    id: 'dot-comma',
+    labelVi: '50.000.000,50 — Chấm (.) ngăn 3 số, Phẩy (,) thập phân',
+    labelEn: '50.000.000,50 — Dot (.) thousands, Comma (,) decimal',
+    thousandsSep: '.',
+    decimalSep: ',',
+  },
+  {
+    id: 'space-comma',
+    labelVi: '50 000 000,50 — Khoảng trắng ngăn 3 số, Phẩy (,) thập phân',
+    labelEn: '50 000 000,50 — Space thousands, Comma (,) decimal',
+    thousandsSep: ' ',
+    decimalSep: ',',
+  },
+  {
+    id: 'auto',
+    labelVi: 'Tự động theo loại tiền tệ (VNĐ: 50.000.000 · USD: 2,500.50)',
+    labelEn: 'Auto by currency (VND: dot/comma · USD: comma/dot)',
+    thousandsSep: '.',
+    decimalSep: ',',
+  },
+];
+
+export interface ContractCurrencyPreset {
+  code: ContractCurrencyCode;
+  labelVi: string;
+  labelEn: string;
+  unitLabel: string;
+  shortSymbol: string;
+  wordUnit: string;
+  decimals: number;
+  thousandsSep: '.' | ',' | ' ';
+  decimalSep: ',' | '.';
+}
+
+export const CONTRACT_CURRENCY_PRESETS: Record<ContractCurrencyCode, ContractCurrencyPreset> = {
+  VND: {
+    code: 'VND',
+    labelVi: 'VNĐ (Việt Nam Đồng)',
+    labelEn: 'VND (Vietnamese Dong)',
+    unitLabel: 'đồng',
+    shortSymbol: 'đ',
+    wordUnit: 'đồng',
+    decimals: 0,
+    thousandsSep: '.',
+    decimalSep: ',',
+  },
+  USD: {
+    code: 'USD',
+    labelVi: 'USD (Đô la Mỹ)',
+    labelEn: 'USD (US Dollar)',
+    unitLabel: 'USD',
+    shortSymbol: '$',
+    wordUnit: 'đô la Mỹ',
+    decimals: 2,
+    thousandsSep: ',',
+    decimalSep: '.',
+  },
+  EUR: {
+    code: 'EUR',
+    labelVi: 'EUR (Euro)',
+    labelEn: 'EUR (Euro)',
+    unitLabel: 'EUR',
+    shortSymbol: '€',
+    wordUnit: 'euro',
+    decimals: 2,
+    thousandsSep: '.',
+    decimalSep: ',',
+  },
+  JPY: {
+    code: 'JPY',
+    labelVi: 'JPY (Yên Nhật)',
+    labelEn: 'JPY (Japanese Yen)',
+    unitLabel: 'JPY',
+    shortSymbol: '¥',
+    wordUnit: 'yên Nhật',
+    decimals: 0,
+    thousandsSep: ',',
+    decimalSep: '.',
+  },
+  CUSTOM: {
+    code: 'CUSTOM',
+    labelVi: 'Tiền tệ tùy chỉnh...',
+    labelEn: 'Custom Currency...',
+    unitLabel: 'đồng',
+    shortSymbol: 'đ',
+    wordUnit: 'đồng',
+    decimals: 2,
+    thousandsSep: '.',
+    decimalSep: ',',
+  },
+};
+
 // ============================================================================
 // LAYER 1: MASTER DATA SCHEMAS
 // ============================================================================
@@ -206,6 +329,13 @@ export const ContractCaseMetaSchema = z.object({
   prevDirectPaid: z.number().min(0).default(0),
   advanceBalance: z.number().min(0).default(0),
   requestAdvance: z.number().min(0).default(0),
+  // Date format, Number format & Currency settings
+  dateFormat: ContractDateFormatSchema.default('dd/mm/yyyy'),
+  numberFormat: ContractNumberFormatSchema.default('auto'),
+  currencyCode: ContractCurrencyCodeSchema.default('VND'),
+  currencyUnitLabel: z.string().max(40).default('đồng'),
+  currencyShortSymbol: z.string().max(20).default('đ'),
+  currencyWordUnit: z.string().max(60).default('đồng'),
 });
 export type ContractCaseMeta = z.infer<typeof ContractCaseMetaSchema>;
 
@@ -241,30 +371,263 @@ export function formatVnNumber(value: number): string {
   return safe.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 }
 
+export function resolveCurrencyConfig(
+  meta?: Partial<
+    Pick<
+      ContractCaseMeta,
+      | 'numberFormat'
+      | 'currencyCode'
+      | 'currencyUnitLabel'
+      | 'currencyShortSymbol'
+      | 'currencyWordUnit'
+    >
+  >
+): ContractCurrencyPreset {
+  const code: ContractCurrencyCode =
+    meta?.currencyCode && meta.currencyCode in CONTRACT_CURRENCY_PRESETS
+      ? meta.currencyCode
+      : 'VND';
+  const preset = CONTRACT_CURRENCY_PRESETS[code];
+
+  const numFmt: ContractNumberFormat = meta?.numberFormat || 'auto';
+  let thousandsSep: '.' | ',' | ' ' = preset.thousandsSep;
+  let decimalSep: ',' | '.' = preset.decimalSep;
+  if (numFmt === 'comma-dot') {
+    thousandsSep = ',';
+    decimalSep = '.';
+  } else if (numFmt === 'dot-comma') {
+    thousandsSep = '.';
+    decimalSep = ',';
+  } else if (numFmt === 'space-comma') {
+    thousandsSep = ' ';
+    decimalSep = ',';
+  }
+
+  return {
+    ...preset,
+    thousandsSep,
+    decimalSep,
+    unitLabel: meta?.currencyUnitLabel?.trim() || preset.unitLabel,
+    shortSymbol: meta?.currencyShortSymbol?.trim() || preset.shortSymbol,
+    wordUnit:
+      meta?.currencyWordUnit?.trim() ||
+      (code === 'CUSTOM' ? meta?.currencyUnitLabel?.trim() : undefined) ||
+      preset.wordUnit,
+  };
+}
+
+export function formatNumberWithSeparators(
+  value: number,
+  thousandsSep: '.' | ',' | ' ',
+  decimalSep: ',' | '.',
+  maxDecimals = 2
+): string {
+  const safe = Number.isFinite(value) ? value : 0;
+  const scale = Math.pow(10, maxDecimals);
+  const rounded = maxDecimals > 0 ? Math.round(safe * scale) / scale : Math.round(safe);
+  const isNeg = rounded < 0;
+  const abs = Math.abs(rounded);
+  const fixed = maxDecimals > 0 ? abs.toFixed(maxDecimals) : String(abs);
+  const [intPart, decPart] = fixed.split('.');
+  const formattedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, thousandsSep);
+
+  if (maxDecimals > 0 && decPart && Number(decPart) > 0) {
+    const trimmedDec = decPart.replace(/0+$/, '');
+    return `${isNeg ? '-' : ''}${formattedInt}${decimalSep}${trimmedDec}`;
+  }
+  return `${isNeg ? '-' : ''}${formattedInt}`;
+}
+
+export function formatContractMoney(
+  value: number,
+  meta?: Partial<
+    Pick<
+      ContractCaseMeta,
+      | 'numberFormat'
+      | 'currencyCode'
+      | 'currencyUnitLabel'
+      | 'currencyShortSymbol'
+      | 'currencyWordUnit'
+    >
+  >
+): string {
+  const cfg = resolveCurrencyConfig(meta);
+  return formatNumberWithSeparators(value, cfg.thousandsSep, cfg.decimalSep, cfg.decimals);
+}
+
+export function formatContractQuantity(
+  value: number,
+  meta?: Partial<
+    Pick<
+      ContractCaseMeta,
+      | 'numberFormat'
+      | 'currencyCode'
+      | 'currencyUnitLabel'
+      | 'currencyShortSymbol'
+      | 'currencyWordUnit'
+    >
+  >
+): string {
+  const cfg = resolveCurrencyConfig(meta);
+  return formatNumberWithSeparators(value, cfg.thousandsSep, cfg.decimalSep, 2);
+}
+
+export function formatContractCurrencyWords(
+  value: number,
+  meta?: Partial<
+    Pick<
+      ContractCaseMeta,
+      | 'numberFormat'
+      | 'currencyCode'
+      | 'currencyUnitLabel'
+      | 'currencyShortSymbol'
+      | 'currencyWordUnit'
+    >
+  >
+): string {
+  const cfg = resolveCurrencyConfig(meta);
+  const safe = Number.isFinite(value) ? value : 0;
+  if (cfg.decimals > 0) {
+    const rounded = Math.round(safe * 100) / 100;
+    const intPart = Math.trunc(rounded);
+    const cents = Math.round((Math.abs(rounded) - Math.abs(intPart)) * 100);
+    const mainWords = vietnameseCurrencyToWords(intPart, cfg.wordUnit);
+    if (cents > 0) {
+      const centUnit = cfg.code === 'EUR' ? 'xu euro' : 'xu';
+      const centPhrase = vietnameseCurrencyToWords(cents, centUnit);
+      return `${mainWords} lẻ ${centPhrase.charAt(0).toLowerCase()}${centPhrase.slice(1)}`;
+    }
+    return mainWords;
+  }
+  return vietnameseCurrencyToWords(Math.round(safe), cfg.wordUnit);
+}
+
 export const EMPTY_CONTRACT_DATE_PARTS = {
   day: '...',
   month: '...',
-  year: '......',
-  full: '.../.../......',
+  year: '...',
+  full: '.../.../...',
 } as const;
 
-export function splitIsoDate(iso: string): { day: string; month: string; year: string; full: string } {
-  const clean = (iso || '').trim();
-  const isoMatch = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(clean);
-  if (isoMatch) {
-    const year = isoMatch[1];
-    const month = isoMatch[2].padStart(2, '0');
-    const day = isoMatch[3].padStart(2, '0');
-    return { day, month, year, full: `${day}/${month}/${year}` };
+export function getEmptyDateFullByFormat(format: ContractDateFormat = 'dd/mm/yyyy'): string {
+  return format === 'yyyy-mm-dd' ? '...-...-...' : '.../.../...';
+}
+
+function cleanDatePartToken(raw: string | undefined, maxLen: number): string {
+  const digits = String(raw || '').replace(/[^\d]/g, '').slice(0, maxLen);
+  if (!digits) return '';
+  if (maxLen === 2) return digits.padStart(2, '0');
+  return digits;
+}
+
+/**
+ * Parses full or partial date strings (ISO `YYYY-MM-DD`, canonical partial `YYYY-MM-...`,
+ * slash formats `DD/MM/YYYY`, `.../MM/YYYY`, `MM/YYYY`, or standalone 4-digit year `YYYY`).
+ * Empty/unentered segments return `""`.
+ */
+export function parseContractDateParts(
+  raw: string,
+  inputFormat: ContractDateFormat = 'dd/mm/yyyy'
+): { day: string; month: string; year: string } {
+  const clean = (raw || '').trim();
+  if (!clean) return { day: '', month: '', year: '' };
+
+  // Canonical ISO or partial ISO with hyphen: YYYY-MM-DD, 2026-12-..., ...-12-05, 2026--
+  if (clean.includes('-')) {
+    const parts = clean.split('-').map((s) => s.trim());
+    if (parts.length === 3) {
+      const p0Digits = parts[0].replace(/[^\d]/g, '');
+      const p2Digits = parts[2].replace(/[^\d]/g, '');
+      const isYmd =
+        p0Digits.length === 4 ||
+        (parts[0] === '...' && p2Digits.length <= 2) ||
+        parts[0] === '......' ||
+        parts[0] === '....';
+      if (isYmd) {
+        return {
+          year: cleanDatePartToken(parts[0], 4),
+          month: cleanDatePartToken(parts[1], 2),
+          day: cleanDatePartToken(parts[2], 2),
+        };
+      }
+      // Fallback: DD-MM-YYYY or MM-DD-YYYY
+      const d = cleanDatePartToken(inputFormat === 'mm/dd/yyyy' ? parts[1] : parts[0], 2);
+      const m = cleanDatePartToken(inputFormat === 'mm/dd/yyyy' ? parts[0] : parts[1], 2);
+      const y = cleanDatePartToken(parts[2], 4);
+      return { day: d, month: m, year: y };
+    }
   }
-  const vnMatch = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(clean);
-  if (vnMatch) {
-    const day = vnMatch[1].padStart(2, '0');
-    const month = vnMatch[2].padStart(2, '0');
-    const year = vnMatch[3];
-    return { day, month, year, full: `${day}/${month}/${year}` };
+
+  // Slash formats: DD/MM/YYYY, MM/DD/YYYY, .../MM/YYYY, MM/YYYY
+  if (clean.includes('/')) {
+    const parts = clean.split('/').map((s) => s.trim());
+    if (parts.length === 3) {
+      if (inputFormat === 'mm/dd/yyyy') {
+        return {
+          month: cleanDatePartToken(parts[0], 2),
+          day: cleanDatePartToken(parts[1], 2),
+          year: cleanDatePartToken(parts[2], 4),
+        };
+      }
+      return {
+        day: cleanDatePartToken(parts[0], 2),
+        month: cleanDatePartToken(parts[1], 2),
+        year: cleanDatePartToken(parts[2], 4),
+      };
+    }
+    if (parts.length === 2) {
+      // MM/YYYY
+      return {
+        day: '',
+        month: cleanDatePartToken(parts[0], 2),
+        year: cleanDatePartToken(parts[1], 4),
+      };
+    }
   }
-  return { ...EMPTY_CONTRACT_DATE_PARTS };
+
+  // Year only (e.g. "2026")
+  if (/^\d{4}$/.test(clean)) {
+    return { day: '', month: '', year: clean };
+  }
+
+  return { day: '', month: '', year: '' };
+}
+
+/**
+ * Serializes `{ day, month, year }` into canonical storage (`""`, `YYYY-MM-DD`, or `YYYY-MM-...`).
+ */
+export function serializeContractDateParts(parts: {
+  day?: string;
+  month?: string;
+  year?: string;
+}): string {
+  const d = String(parts.day || '').replace(/[^\d]/g, '').slice(0, 2);
+  const m = String(parts.month || '').replace(/[^\d]/g, '').slice(0, 2);
+  const y = String(parts.year || '').replace(/[^\d]/g, '').slice(0, 4);
+
+  if (!d && !m && !y) return '';
+  if (d && m && y.length === 4) {
+    return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+  }
+  return `${y || '...'}-${m ? m.padStart(2, '0') : '...'}-${d ? d.padStart(2, '0') : '...'}`;
+}
+
+export function splitIsoDate(
+  iso: string,
+  format: ContractDateFormat = 'dd/mm/yyyy'
+): { day: string; month: string; year: string; full: string } {
+  const parsed = parseContractDateParts(iso, format);
+  const day = parsed.day || '...';
+  const month = parsed.month || '...';
+  const year = parsed.year || '...';
+
+  let full = `${day}/${month}/${year}`;
+  if (format === 'mm/dd/yyyy') {
+    full = `${month}/${day}/${year}`;
+  } else if (format === 'yyyy-mm-dd') {
+    full = `${year}-${month}-${day}`;
+  }
+  return { day, month, year, full };
 }
 
 /**
@@ -324,9 +687,11 @@ export function formatLegalCitationsTextarea(rawText: string): string {
 }
 
 export function addDaysToIsoDate(iso: string, days: number): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((iso || '').trim());
-  if (!m) return iso;
-  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  const parsed = parseContractDateParts(iso);
+  if (!parsed.day || !parsed.month || parsed.year.length !== 4) return iso;
+  const d = new Date(
+    Date.UTC(Number(parsed.year), Number(parsed.month) - 1, Number(parsed.day))
+  );
   d.setUTCDate(d.getUTCDate() + Math.max(0, Math.round(days)));
   const yyyy = d.getUTCFullYear();
   const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
@@ -355,6 +720,14 @@ export interface ComputedContractTotals {
   remainingWords: string;
   requestThisPeriod: number;
   requestDirect: number;
+  currencyCode: ContractCurrencyCode;
+  numberFormat: ContractNumberFormat;
+  currencyUnitLabel: string;
+  currencyShortSymbol: string;
+  currencyWordUnit: string;
+  currencyDecimals: number;
+  thousandsSep: '.' | ',' | ' ';
+  decimalSep: ',' | '.';
   itemRows: Array<{
     stt: string;
     ten_hang_hoa: string;
@@ -368,39 +741,52 @@ export interface ComputedContractTotals {
 }
 
 export function computeContractTotals(c: Pick<ContractCase, 'items' | 'meta'>): ComputedContractTotals {
+  const currencyCfg = resolveCurrencyConfig(c.meta);
+  const scale = Math.pow(10, currencyCfg.decimals);
+  const roundAmt = (n: number) =>
+    currencyCfg.decimals > 0 ? Math.round(n * scale) / scale : Math.round(n);
+
   const itemRows = c.items.map((item, idx) => {
     const qty = Number.isFinite(item.quantity) ? Math.max(0, item.quantity) : 0;
     const price = Number.isFinite(item.unitPrice) ? Math.max(0, item.unitPrice) : 0;
-    const lineTotal = Math.round(qty * price);
+    const lineTotal = roundAmt(qty * price);
     return {
       stt: String(idx + 1),
       ten_hang_hoa: item.name || '',
       thong_so_ky_thuat: item.spec || '',
       dvt: item.unit || '',
-      so_luong: formatVnNumber(qty),
-      don_gia: formatVnNumber(price),
-      thanh_tien: formatVnNumber(lineTotal),
+      so_luong: formatContractQuantity(qty, c.meta),
+      don_gia: formatContractMoney(price, c.meta),
+      thanh_tien: formatContractMoney(lineTotal, c.meta),
       lineTotal,
     };
   });
 
-  const totalValue = itemRows.reduce((sum, row) => sum + row.lineTotal, 0);
-  const paidAmount = Math.max(0, Math.round(c.meta.paidAmount || 0));
-  const remainingAmount = Math.max(0, totalValue - paidAmount);
-  const requestAdvance = Math.max(0, Math.round(c.meta.requestAdvance || 0));
+  const totalValue = roundAmt(itemRows.reduce((sum, row) => sum + row.lineTotal, 0));
+  const paidAmount = roundAmt(Math.max(0, c.meta.paidAmount || 0));
+  const remainingAmount = roundAmt(Math.max(0, totalValue - paidAmount));
+  const requestAdvance = roundAmt(Math.max(0, c.meta.requestAdvance || 0));
   const requestThisPeriod = remainingAmount;
-  const requestDirect = Math.max(0, requestThisPeriod - requestAdvance);
+  const requestDirect = roundAmt(Math.max(0, requestThisPeriod - requestAdvance));
 
   return {
     totalValue,
-    totalValueFormatted: formatVnNumber(totalValue),
-    totalValueWords: vietnameseCurrencyToWords(totalValue),
+    totalValueFormatted: formatContractMoney(totalValue, c.meta),
+    totalValueWords: formatContractCurrencyWords(totalValue, c.meta),
     paidAmount,
     remainingAmount,
-    remainingFormatted: formatVnNumber(remainingAmount),
-    remainingWords: vietnameseCurrencyToWords(remainingAmount),
+    remainingFormatted: formatContractMoney(remainingAmount, c.meta),
+    remainingWords: formatContractCurrencyWords(remainingAmount, c.meta),
     requestThisPeriod,
     requestDirect,
+    currencyCode: currencyCfg.code,
+    numberFormat: c.meta.numberFormat || 'auto',
+    currencyUnitLabel: currencyCfg.unitLabel,
+    currencyShortSymbol: currencyCfg.shortSymbol,
+    currencyWordUnit: currencyCfg.wordUnit,
+    currencyDecimals: currencyCfg.decimals,
+    thousandsSep: currencyCfg.thousandsSep,
+    decimalSep: currencyCfg.decimalSep,
     itemRows,
   };
 }
@@ -427,13 +813,14 @@ export interface ContractRenderPayload {
  */
 export function buildContractRenderPayload(contractCase: ContractCase): ContractRenderPayload {
   const totals = computeContractTotals(contractCase);
-  const bbtt = splitIsoDate(contractCase.dates.negotiationDate);
-  const sign = splitIsoDate(contractCase.dates.signDate);
-  const start = splitIsoDate(contractCase.dates.startDate);
-  const end = splitIsoDate(contractCase.dates.endDate);
-  const bbnt = splitIsoDate(contractCase.dates.handoverDate);
-  const tl = splitIsoDate(contractCase.dates.liquidationDate);
-  const m08 = splitIsoDate(contractCase.dates.payment08aDate);
+  const dateFormat: ContractDateFormat = contractCase.meta.dateFormat || 'dd/mm/yyyy';
+  const bbtt = splitIsoDate(contractCase.dates.negotiationDate, dateFormat);
+  const sign = splitIsoDate(contractCase.dates.signDate, dateFormat);
+  const start = splitIsoDate(contractCase.dates.startDate, dateFormat);
+  const end = splitIsoDate(contractCase.dates.endDate, dateFormat);
+  const bbnt = splitIsoDate(contractCase.dates.handoverDate, dateFormat);
+  const tl = splitIsoDate(contractCase.dates.liquidationDate, dateFormat);
+  const m08 = splitIsoDate(contractCase.dates.payment08aDate, dateFormat);
 
   const scalars: Record<string, string> = {
     ten_goi_thau: contractCase.meta.packageName || contractCase.title,
@@ -441,6 +828,8 @@ export function buildContractRenderPayload(contractCase: ContractCase): Contract
     so_hop_dong_slug: slugifyContractFilePart(contractCase.meta.contractNumber),
     dia_diem_thuc_hien: contractCase.meta.location || contractCase.partyA.address || '',
     thoi_gian_thuc_hien_ngay: String(contractCase.dates.durationDays ?? 15),
+    dinh_dang_ngay: dateFormat,
+    dinh_dang_so: contractCase.meta.numberFormat || 'auto',
     ngay_bat_dau_full: start.full,
     ngay_hoan_thanh_full: end.full,
     ngay_bbtt_ngay: bbtt.day,
@@ -492,6 +881,9 @@ export function buildContractRenderPayload(contractCase: ContractCase): Contract
       contractCase.partyB.additionalAttendees ||
       `${contractCase.partyB.representativeName || 'Đại diện Bên B'} — ${contractCase.partyB.representativeTitle || 'Phụ trách thực hiện'}`,
 
+    ma_tien_te: totals.currencyCode,
+    don_vi_tien_te: totals.currencyUnitLabel,
+    ky_hieu_tien_te: totals.currencyShortSymbol,
     tong_gia_tri: totals.totalValueFormatted,
     tong_gia_tri_bang_chu: totals.totalValueWords,
     ghi_chu_gia_hop_dong: contractCase.meta.priceNote,
@@ -499,7 +891,7 @@ export function buildContractRenderPayload(contractCase: ContractCase): Contract
     phuong_thuc_thanh_toan: contractCase.meta.paymentMethod,
     hinh_thuc_hop_dong: contractCase.meta.contractTypeLabel,
     thoi_han_thanh_toan_ngay: String(contractCase.meta.paymentTermDays ?? 30),
-    da_thanh_toan: formatVnNumber(totals.paidAmount),
+    da_thanh_toan: formatContractMoney(totals.paidAmount, contractCase.meta),
     con_phai_thanh_toan: totals.remainingFormatted,
     con_phai_thanh_toan_bang_chu: totals.remainingWords,
 
@@ -520,13 +912,19 @@ export function buildContractRenderPayload(contractCase: ContractCase): Contract
     ma_don_vi_kbnn: contractCase.partyA.treasuryUnitCode || '1000001',
     ma_nguon_ns: contractCase.partyA.budgetSourceCode || '12',
     ma_ctmtqg: contractCase.partyA.programCode || '00001',
-    luy_ke_ky_truoc: formatVnNumber(contractCase.meta.prevAccumulated || 0),
-    thanh_toan_tam_ung_ky_truoc: formatVnNumber(contractCase.meta.prevAdvancePaid || 0),
-    thanh_toan_truc_tiep_ky_truoc: formatVnNumber(contractCase.meta.prevDirectPaid || 0),
-    so_du_tam_ung: formatVnNumber(contractCase.meta.advanceBalance || 0),
-    de_nghi_thanh_toan_ky_nay: formatVnNumber(totals.requestThisPeriod),
-    de_nghi_tam_ung: formatVnNumber(contractCase.meta.requestAdvance || 0),
-    de_nghi_truc_tiep: formatVnNumber(totals.requestDirect),
+    luy_ke_ky_truoc: formatContractMoney(contractCase.meta.prevAccumulated || 0, contractCase.meta),
+    thanh_toan_tam_ung_ky_truoc: formatContractMoney(
+      contractCase.meta.prevAdvancePaid || 0,
+      contractCase.meta
+    ),
+    thanh_toan_truc_tiep_ky_truoc: formatContractMoney(
+      contractCase.meta.prevDirectPaid || 0,
+      contractCase.meta
+    ),
+    so_du_tam_ung: formatContractMoney(contractCase.meta.advanceBalance || 0, contractCase.meta),
+    de_nghi_thanh_toan_ky_nay: formatContractMoney(totals.requestThisPeriod, contractCase.meta),
+    de_nghi_tam_ung: formatContractMoney(contractCase.meta.requestAdvance || 0, contractCase.meta),
+    de_nghi_truc_tiep: formatContractMoney(totals.requestDirect, contractCase.meta),
   };
 
   const can_cu = contractCase.citations
@@ -557,7 +955,48 @@ export function buildContractRenderPayload(contractCase: ContractCase): Contract
 /**
  * Helper to import numeric strings safely from TSV/CSV/Excel rows.
  */
-export function parseContractNumberInput(raw: string | number): number {
+export function parseContractNumberInput(
+  raw: string | number,
+  allowDecimals = false,
+  preferredFormat: ContractNumberFormat = 'auto'
+): number {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw >= 0 ? raw : 0;
+  }
+  const str = String(raw || '').trim();
+  if (!str) return 0;
+  if (allowDecimals) {
+    let cleaned = str.replace(/[^\d.,]/g, '');
+    if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(cleaned)) {
+      cleaned = cleaned.replace(/\./g, '').replace(',', '.');
+    } else if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(cleaned)) {
+      cleaned = cleaned.replace(/,/g, '');
+    } else if (preferredFormat === 'comma-dot') {
+      if (cleaned.includes('.') && cleaned.includes(',')) {
+        cleaned = cleaned.replace(/,/g, '');
+      } else if (/^\d{1,3}(,\d{3})+$/.test(cleaned)) {
+        cleaned = cleaned.replace(/,/g, '');
+      } else if (/^\d+,\d{1,2}$/.test(cleaned)) {
+        cleaned = cleaned.replace(',', '.');
+      } else {
+        cleaned = cleaned.replace(/,/g, '');
+      }
+    } else if (preferredFormat === 'dot-comma' || preferredFormat === 'space-comma') {
+      if (cleaned.includes(',') && cleaned.includes('.')) {
+        cleaned = cleaned.replace(/\./g, '').replace(',', '.');
+      } else if (/^\d{1,3}(\.\d{3})+$/.test(cleaned)) {
+        cleaned = cleaned.replace(/\./g, '');
+      } else if (cleaned.includes(',')) {
+        cleaned = cleaned.replace(',', '.');
+      }
+    } else if (/^\d+,\d{1,2}$/.test(cleaned)) {
+      cleaned = cleaned.replace(',', '.');
+    } else if (cleaned.includes(',') && !cleaned.includes('.')) {
+      cleaned = cleaned.replace(/,/g, '');
+    }
+    const num = Number(cleaned);
+    return Number.isFinite(num) && num >= 0 ? Math.round(num * 100) / 100 : 0;
+  }
   const parsed = parseVietnameseAmount(raw);
   return parsed !== null && parsed >= 0 ? parsed : 0;
 }

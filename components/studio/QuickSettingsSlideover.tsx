@@ -22,6 +22,7 @@ import {
   LayoutPanelLeft,
   PanelLeftClose,
   PanelLeftDashed,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { useI18n } from '@/lib/i18n/I18nProvider';
 import type { UserAiProvider, UserStorageProvider } from '@/shared/providers/catalog';
@@ -66,7 +67,7 @@ interface QuickSettingsSlideoverProps {
   selectedModel: string;
   onSelectModel: (providerId: string, model: string) => void;
   onTestAiProvider: (provider: UserAiProvider) => Promise<void>;
-  onOpenFullSettings: (subTab?: 'ai' | 'storage' | 'backup' | 'pwa' | 'notifications') => void;
+  onOpenFullSettings: (subTab?: 'general' | 'ai' | 'storage' | 'backup' | 'pwa' | 'notifications') => void;
   onDataChanged: () => Promise<void>;
 }
 
@@ -494,6 +495,11 @@ export function QuickSettingsSlideover({
             <div className="grid grid-cols-2 gap-1.5">
               {(
                 [
+                  {
+                    id: 'general',
+                    label: locale === 'en' ? 'General & Formats' : 'Cài đặt chung (Ngày & Tiền tệ)',
+                    icon: SlidersHorizontal,
+                  },
                   { id: 'ai', label: t.settings.tabAi, icon: Cpu },
                   { id: 'storage', label: t.settings.tabStorage, icon: Database },
                   {

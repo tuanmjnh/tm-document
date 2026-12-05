@@ -37,6 +37,7 @@ import {
   SpellCheck2,
   FileSignature,
   Eye,
+  SlidersHorizontal,
   type LucideIcon,
 } from 'lucide-react';
 import {
@@ -320,6 +321,15 @@ export function CommandPalette({
         keywords: 'offline pwa cache ngoai tuyen cai dat',
         icon: HardDrive,
         onSelect: closeAnd(() => onNavigate('settings', { subTab: 'pwa' })),
+      },
+      {
+        id: 'nav-settings-general',
+        group: routeGroup,
+        label: isEn ? 'General Settings: Date Format & Currency' : 'Cài đặt chung: Định dạng Ngày & Tiền tệ',
+        subtitle: '/settings?tab=general',
+        keywords: 'general settings cai dat chung ngay thang dd/mm/yyyy tien te vnd usd',
+        icon: SlidersHorizontal,
+        onSelect: closeAnd(() => onNavigate('settings', { subTab: 'general' })),
       },
       {
         id: 'nav-settings',

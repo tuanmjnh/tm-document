@@ -17,7 +17,7 @@ Nhấn nút **Thư viện Bộ mẫu** ở góc trên (hoặc mở nhanh từ n�
 Ngoài ra bạn có thể **nhân bản bộ mẫu** hoặc **tải lên tệp `.docx` riêng của cơ quan/doanh nghiệp** có chứa biến `{{...}}` để dùng trực tiếp trong Engine.
 
 ## 2. Quy trình tạo nhanh bộ hồ sơ trong 5 bước & Trợ lý AI Pháp lý
-1. **Bước 1 — Thông tin chung & Mốc ngày:** Nhập số hợp đồng, tên gói thầu/dự án, địa điểm, các mốc ngày thương thảo, ký kết, bàn giao, thanh lý và số lượng bản in từng loại.
+1. **Bước 1 — Thông tin chung, Mốc ngày & Định dạng (Tiền tệ / Ngày tháng):** Nhập số hợp đồng, tên gói thầu/dự án, địa điểm, các mốc ngày theo từng phần `Ngày / Tháng / Năm` — nếu để trống phần nào (ví dụ để trống ngày, chỉ nhập tháng/năm, hoặc để trống cả bộ) văn bản sẽ tự hiển thị `...` (ví dụ `ngày ... tháng 12 năm 2026` hoặc `.../.../...`). Nhấn nút **Đổi định dạng / Tiền tệ** để cấu hình chuẩn ngày (`dd/mm/yyyy`, `mm/dd/yyyy`, `yyyy-mm-dd`) và loại tiền tệ (`VNĐ`, `USD`, `EUR`, `JPY` hoặc tự nhập đơn vị).
 2. **Bước 2 — Bên A & Bên B:** Chọn nhanh 1 chạm từ **Danh bạ Đối tác** (có nút đánh dấu *Đơn vị của tôi* để tự điền sẵn cho mọi hợp đồng sau này, kèm nút hoán đổi vai trò Bên A ↔ Bên B).
 3. **Bước 3 — Căn cứ pháp lý:** Tick bật/tắt các Luật, Nghị định có sẵn hoặc thêm quyết định phê duyệt riêng của từng gói thầu.
 4. **Bước 4 — Bảng Hạng mục / Hàng hóa:** Chọn nhanh từ **Kho Hàng hóa** (hỗ trợ dán trực tiếp từ Excel/CSV để nhập hàng loạt), chuyển đổi tức thì bảng **7 cột ↔ 6 cột**. Hệ thống tự tính thành tiền, tổng giá trị và chuyển đổi chính xác số tiền sang chữ tiếng Việt.

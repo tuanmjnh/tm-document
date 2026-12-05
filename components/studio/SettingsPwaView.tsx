@@ -20,6 +20,9 @@ import {
   History,
   BellOff,
   Sparkles,
+  SlidersHorizontal,
+  Save,
+  RotateCcw,
 } from 'lucide-react';
 import { PWAInstallButton } from '@/components/pwa/PWAInstallButton';
 import {
@@ -61,6 +64,11 @@ import { StorageIntegrationsView } from '@/components/studio/StorageIntegrations
 import { BackupManager } from '@/components/studio/BackupManager';
 import { BackupAccountView } from '@/components/studio/BackupAccountView';
 import {
+  FormatCurrencySettingsForm,
+  type FormatCurrencySettingsValue,
+} from '@/components/settings/FormatCurrencySettingsForm';
+import { useAppFormatSettings } from '@/lib/storage/app-format-settings';
+import {
   OFFLINE_APP_ROUTES,
   clearOfflineWarmupMarker,
   getOfflineReadiness,
@@ -69,7 +77,7 @@ import {
   type OfflineWarmProgress,
 } from '@/lib/pwa/offline-manager';
 
-export type SettingsTab = 'ai' | 'storage' | 'backup' | 'pwa' | 'notifications';
+export type SettingsTab = 'general' | 'ai' | 'storage' | 'backup' | 'pwa' | 'notifications';
 
 interface SettingsPwaViewProps {
   isOnline: boolean;
@@ -132,6 +140,15 @@ export function SettingsPwaView({
   const [warmProgress, setWarmProgress] = useState<OfflineWarmProgress | null>(null);
   const [storageBreakdown, setStorageBreakdown] = useState<DetailedStorageBreakdown | null>(null);
   const [cleaningAction, setCleaningAction] = useState<string | null>(null);
+  const {
+    settings: appFormatSettings,
+    updateSettings: updateAppFormatSettings,
+    resetSettings: resetAppFormatSettings,
+  } = useAppFormatSettings();
+  const [generalFormatOverride, setGeneralFormatOverride] =
+    useState<FormatCurrencySettingsValue | null>(null);
+  const generalFormatDraft: FormatCurrencySettingsValue =
+    generalFormatOverride ?? appFormatSettings;
 
   const formatBytes = (bytes: number): string => {
     if (bytes < 1024) return `${bytes} B`;
@@ -279,6 +296,11 @@ export function SettingsPwaView({
           <div className="flex w-fit max-w-full items-center gap-1 overflow-x-auto rounded-lg bg-slate-200/70 dark:bg-slate-800/80 p-0.5">
             {(
               [
+                {
+                  id: 'general',
+                  label: isEn ? 'General & Formats' : 'Cài đặt chung',
+                  icon: SlidersHorizontal,
+                },
                 { id: 'ai', label: `${t.settings.tabAi} (${aiProviders.length})`, icon: Cpu },
                 {
                   id: 'storage',
@@ -328,6 +350,75 @@ export function SettingsPwaView({
           >
             {t.common.close}
           </button>
+        </div>
+      )}
+
+      {/* TAB 0: GENERAL & SYSTEM-WIDE FORMAT / CURRENCY SETTINGS */}
+      {activeTab === 'general' && (
+        <div className="glass-surface rounded-xl p-4 sm:p-5 space-y-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-slate-200/80 dark:border-white/[0.06] pb-3.5">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <div className="flex h-8 w-8 items-center justify-center rounded-md border border-blue-500/25 bg-blue-500/10 text-blue-600 dark:text-blue-400 shrink-0">
+                <SlidersHorizontal className="h-4 w-4" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100">
+                  {isEn
+                    ? 'System-Wide Defaults (Date Format & Currency)'
+                    : 'Cài đặt chung toàn hệ thống (Ngày tháng & Tiền tệ)'}
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  {isEn
+                    ? 'Shared configuration used across Contract Studio and upcoming modules. Saved locally and synced automatically with Cloud Backup.'
+                    : 'Cấu hình dùng chung cho Bộ Hợp đồng và các phân hệ mở rộng sau này. Tự động lưu cục bộ (localStorage) và đồng bộ Cloud Backup khi đăng nhập.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <CompactButton
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  resetAppFormatSettings();
+                  setGeneralFormatOverride(null);
+                  setStatusBanner(
+                    isEn
+                      ? 'Reset system format & currency to VN defaults (dd/mm/yyyy · VND).'
+                      : 'Đã khôi phục cài đặt chung về mặc định VN (dd/mm/yyyy · VNĐ).'
+                  );
+                }}
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>{isEn ? 'Reset Defaults' : 'Mặc định VN'}</span>
+              </CompactButton>
+              <CompactButton
+                type="button"
+                variant="primary"
+                size="sm"
+                onClick={() => {
+                  updateAppFormatSettings(generalFormatDraft);
+                  setGeneralFormatOverride(null);
+                  setStatusBanner(
+                    isEn
+                      ? `Saved system settings (${generalFormatDraft.dateFormat} · ${generalFormatDraft.currencyCode}).`
+                      : `Đã lưu cài đặt chung toàn hệ thống (${generalFormatDraft.dateFormat} · ${generalFormatDraft.currencyCode} - ${generalFormatDraft.currencyUnitLabel}).`
+                  );
+                }}
+              >
+                <Save className="h-3.5 w-3.5" />
+                <span>{isEn ? 'Save System Settings' : 'Lưu cài đặt chung'}</span>
+              </CompactButton>
+            </div>
+          </div>
+
+          <FormatCurrencySettingsForm
+            value={generalFormatDraft}
+            onChange={setGeneralFormatOverride}
+            isEn={isEn}
+            layout="grid"
+          />
         </div>
       )}
 

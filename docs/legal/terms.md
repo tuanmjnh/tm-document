@@ -24,8 +24,8 @@ TM Document cung cấp bộ công cụ xử lý tài liệu bao gồm:
 - TM Document được cung cấp theo nguyên trạng ("as-is"). Vì dữ liệu làm việc được lưu cục bộ trên trình duyệt (IndexedDB), bạn nên sử dụng tính năng **Sao lưu dữ liệu** định kỳ để tránh mất dữ liệu khi xóa cache trình duyệt.
 - Chúng tôi không chịu trách nhiệm đối với gián đoạn dịch vụ phát sinh từ nhà cung cấp AI/Storage bên thứ ba hoặc hạn mức API (quota) của tài khoản người dùng.
 
-## 5. Quyền sở hữu trí tuệ
-Mã nguồn, giao diện và tài liệu hướng dẫn thuộc quyền sở hữu của tác giả dự án TM Document. Dữ liệu tài liệu do bạn tạo hoặc xử lý hoàn toàn thuộc quyền sở hữu của bạn.
+## 5. Quyền sở hữu trí tuệ & Giấy phép mã nguồn mở
+Mã nguồn ứng dụng TM Document được phát hành theo giấy phép **Apache License 2.0** (xem tệp `LICENSE` tại thư mục gốc dự án). Dữ liệu tài liệu và hợp đồng do bạn tạo hoặc xử lý hoàn toàn thuộc quyền sở hữu của bạn.
 
 ## 6. Thay đổi điều khoản
 Điều khoản dịch vụ có thể được cập nhật theo phiên bản ứng dụng. Phiên bản mới nhất luôn được công bố tại đường dẫn `/terms`.

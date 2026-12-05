@@ -13,6 +13,7 @@ import {
   ArrowUp,
   BookOpen,
   Building2,
+  Calendar,
   CheckCircle2,
   Cloud,
   CloudOff,
@@ -37,6 +38,7 @@ import {
   RotateCcw,
   Save,
   Scale,
+  SlidersHorizontal,
   Sparkles,
   Stamp,
   Trash2,
@@ -56,16 +58,20 @@ import { saveJob, saveLibraryFile } from '@/lib/cache/offline-db';
 import {
   addDaysToIsoDate,
   computeContractTotals,
+  formatContractMoney,
   formatLegalCitationDisplayLine,
   formatLegalCitationsTextarea,
-  formatVnNumber,
+  getEmptyDateFullByFormat,
   normalizeLegalCitationLine,
+  parseContractDateParts,
   parseContractNumberInput,
   parseLegalCitationsText,
+  serializeContractDateParts,
   splitIsoDate,
   type CatalogItem,
   type ClauseBlock,
   type ContractCase,
+  type ContractDateFormat,
   type ContractPack,
   type LegalCitation,
   type PartyProfile,
@@ -100,6 +106,10 @@ import {
   syncContractWorkspaceWithCloud,
 } from '@/lib/contracts/contract-store';
 import { readContractPrefs, writeContractPrefs } from '@/lib/storage/contract-prefs';
+import {
+  readAppFormatSettings,
+  writeAppFormatSettings,
+} from '@/lib/storage/app-format-settings';
 import type { UserAiProvider } from '@/shared/providers/catalog';
 import { exportContractDocToPdfAndStageHandoff } from '@/lib/contracts/pdf-handoff';
 import { PartyDirectoryModal } from '@/components/studio/contracts/PartyDirectoryModal';
@@ -111,6 +121,7 @@ import {
   mapExtractedItemsToLineItems,
 } from '@/components/studio/contracts/ContractSmartExtractModal';
 import { ContractDiffAndShareModal } from '@/components/studio/contracts/ContractDiffAndShareModal';
+import { ContractFormatSettingsModal } from '@/components/studio/contracts/ContractFormatSettingsModal';
 import {
   exportContractItemsToXlsx,
   parseContractItemsFromFile,
@@ -148,17 +159,99 @@ function triggerBrowserDownload(bytes: Uint8Array, filename: string, mime: strin
 function ContractDateField({
   label,
   value,
+  dateFormat,
   onChange,
   onClear,
   isEn,
 }: {
   label: string;
   value: string;
+  dateFormat: ContractDateFormat;
   onChange: (nextVal: string) => void;
   onClear: () => void;
   isEn: boolean;
 }) {
-  const display = splitIsoDate(value).full;
+  const parsedFromValue = useMemo(
+    () => parseContractDateParts(value, dateFormat),
+    [value, dateFormat]
+  );
+
+  // Local draft lets users type partial digits smoothly (e.g. "5" before "05", or leave day blank)
+  const [draft, setDraft] = useState(parsedFromValue);
+  const lastExternalRef = useRef(value);
+
+  useEffect(() => {
+    if (value !== lastExternalRef.current) {
+      lastExternalRef.current = value;
+      setDraft(parsedFromValue);
+    }
+  }, [value, parsedFromValue]);
+
+  const dayRef = useRef<HTMLInputElement | null>(null);
+  const monthRef = useRef<HTMLInputElement | null>(null);
+  const yearRef = useRef<HTMLInputElement | null>(null);
+  const nativePickerRef = useRef<HTMLInputElement | null>(null);
+
+  const commitParts = (next: { day: string; month: string; year: string }) => {
+    setDraft(next);
+    const serialized = serializeContractDateParts(next);
+    lastExternalRef.current = serialized;
+    onChange(serialized);
+  };
+
+  const display = splitIsoDate(value, dateFormat);
+  const emptyPreview = getEmptyDateFullByFormat(dateFormat);
+  const sep = dateFormat === 'yyyy-mm-dd' ? '-' : '/';
+
+  const order: Array<'day' | 'month' | 'year'> =
+    dateFormat === 'yyyy-mm-dd'
+      ? ['year', 'month', 'day']
+      : dateFormat === 'mm/dd/yyyy'
+      ? ['month', 'day', 'year']
+      : ['day', 'month', 'year'];
+
+  const refMap = { day: dayRef, month: monthRef, year: yearRef };
+
+  const handlePartChange = (part: 'day' | 'month' | 'year', rawInput: string) => {
+    const maxLen = part === 'year' ? 4 : 2;
+    const digits = rawInput.replace(/[^\d]/g, '').slice(0, maxLen);
+    const next = { ...draft, [part]: digits };
+    commitParts(next);
+
+    if (digits.length === maxLen) {
+      const idx = order.indexOf(part);
+      const nextPart = order[idx + 1];
+      if (nextPart) {
+        refMap[nextPart].current?.focus();
+        refMap[nextPart].current?.select();
+      }
+    }
+  };
+
+  const handlePartBlur = (part: 'day' | 'month' | 'year') => {
+    const current = draft[part];
+    if (!current) return;
+    if ((part === 'day' || part === 'month') && current.length === 1) {
+      const padded = current.padStart(2, '0');
+      commitParts({ ...draft, [part]: padded });
+    }
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const text = e.clipboardData.getData('text').trim();
+    if (!text) return;
+    if (text.includes('/') || text.includes('-') || /^\d{4}$/.test(text)) {
+      e.preventDefault();
+      const p = parseContractDateParts(text, dateFormat);
+      commitParts(p);
+    }
+  };
+
+  const nativePickerValue =
+    parsedFromValue.day && parsedFromValue.month && parsedFromValue.year.length === 4
+      ? `${parsedFromValue.year}-${parsedFromValue.month}-${parsedFromValue.day}`
+      : '';
+
   return (
     <div className="space-y-1">
       <div className="flex items-center justify-between gap-2">
@@ -168,28 +261,152 @@ function ContractDateField({
         {value ? (
           <button
             type="button"
-            onClick={onClear}
+            onClick={() => {
+              setDraft({ day: '', month: '', year: '' });
+              lastExternalRef.current = '';
+              onClear();
+            }}
             className="inline-flex items-center gap-0.5 text-[10px] text-slate-400 hover:text-red-500 dark:hover:text-red-400 transition-colors shrink-0"
-            title={isEn ? 'Clear date (.../.../......)' : 'Để trống (.../.../......)'}
+            title={isEn ? `Clear date (${emptyPreview})` : `Để trống (${emptyPreview})`}
           >
             <X className="h-3 w-3" />
             <span>{isEn ? 'Clear' : 'Để trống'}</span>
           </button>
         ) : (
           <span className="font-mono-tabular text-[10px] text-amber-600 dark:text-amber-400 shrink-0">
-            .../.../......
+            {emptyPreview}
           </span>
         )}
       </div>
-      <TextInput
-        type="date"
-        showCount={false}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        maxLength={20}
-        hint={`${isEn ? 'Display' : 'Hiển thị'}: ${display}`}
-      />
+
+      <div className="relative flex items-center h-8 rounded-md border border-slate-200/90 dark:border-white/10 bg-white/80 dark:bg-slate-900/60 px-2 focus-within:border-blue-500 transition-colors">
+        <div className="flex items-center flex-1 min-w-0">
+          {order.map((part, idx) => {
+            const isYear = part === 'year';
+            const partLabel =
+              part === 'day'
+                ? isEn
+                  ? 'Day'
+                  : 'Ngày'
+                : part === 'month'
+                ? isEn
+                  ? 'Month'
+                  : 'Tháng'
+                : isEn
+                ? 'Year'
+                : 'Năm';
+            return (
+              <React.Fragment key={part}>
+                {idx > 0 && (
+                  <span className="text-xs text-slate-400 select-none px-0.5">{sep}</span>
+                )}
+                <input
+                  ref={refMap[part]}
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={isYear ? 4 : 2}
+                  value={draft[part]}
+                  placeholder="..."
+                  aria-label={`${label} — ${partLabel}`}
+                  onChange={(e) => handlePartChange(part, e.target.value)}
+                  onBlur={() => handlePartBlur(part)}
+                  onPaste={handlePaste}
+                  className={`${
+                    isYear ? 'w-11' : 'w-7'
+                  } h-6 bg-transparent text-center font-mono-tabular text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:bg-blue-500/10 rounded`}
+                />
+              </React.Fragment>
+            );
+          })}
+        </div>
+
+        <input
+          ref={nativePickerRef}
+          type="date"
+          tabIndex={-1}
+          aria-hidden="true"
+          value={nativePickerValue}
+          onChange={(e) => {
+            if (!e.target.value) return;
+            const picked = parseContractDateParts(e.target.value, 'yyyy-mm-dd');
+            commitParts(picked);
+          }}
+          className="sr-only pointer-events-none"
+        />
+        <button
+          type="button"
+          onClick={() => {
+            const el = nativePickerRef.current;
+            if (!el) return;
+            if (typeof el.showPicker === 'function') {
+              try {
+                el.showPicker();
+                return;
+              } catch {
+                // fallback below
+              }
+            }
+            el.click();
+          }}
+          className="p-1 text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 transition-colors shrink-0"
+          title={isEn ? 'Pick from calendar' : 'Chọn nhanh từ lịch'}
+        >
+          <Calendar className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+        {isEn ? 'Display:' : 'Hiển thị:'}{' '}
+        <span className="font-mono-tabular text-slate-700 dark:text-slate-200">
+          {display.full}
+        </span>{' '}
+        <span className="text-slate-400">
+          (ngày {display.day} tháng {display.month} năm {display.year})
+        </span>
+      </div>
     </div>
+  );
+}
+
+function ContractMoneyInput({
+  value,
+  currencyMeta,
+  allowDecimals,
+  onCommit,
+  className,
+}: {
+  value: number;
+  currencyMeta: ContractCase['meta'];
+  allowDecimals: boolean;
+  onCommit: (num: number) => void;
+  className?: string;
+}) {
+  const [focused, setFocused] = useState(false);
+  const [rawText, setRawText] = useState(() => formatContractMoney(value, currencyMeta));
+
+  const displayVal = focused ? rawText : formatContractMoney(value, currencyMeta);
+
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      value={displayVal}
+      maxLength={24}
+      onFocus={() => {
+        setFocused(true);
+        setRawText(value === 0 ? '' : allowDecimals ? String(value) : formatContractMoney(value, currencyMeta));
+      }}
+      onChange={(e) => {
+        const nextStr = e.target.value;
+        setRawText(nextStr);
+        onCommit(parseContractNumberInput(nextStr, allowDecimals, currencyMeta.numberFormat));
+      }}
+      onBlur={() => {
+        setFocused(false);
+        setRawText(formatContractMoney(value, currencyMeta));
+      }}
+      className={className}
+    />
   );
 }
 
@@ -235,6 +452,7 @@ export function ContractStudioView({
   const [aiModalOpen, setAiModalOpen] = useState(false);
   const [smartExtractOpen, setSmartExtractOpen] = useState(false);
   const [diffShareOpen, setDiffShareOpen] = useState(false);
+  const [formatSettingsOpen, setFormatSettingsOpen] = useState(false);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [deleteCaseConfirmOpen, setDeleteCaseConfirmOpen] = useState(false);
   const [tiptapOverrideOpen, setTiptapOverrideOpen] = useState(false);
@@ -273,10 +491,19 @@ export function ContractStudioView({
           setCases(loadedCases);
           setActiveCaseId(loadedCases[0].id);
         } else {
+          const sysFmt = readAppFormatSettings();
           const demo = createDemoContractCaseForPack(
             loadedPacks[0] || SYSTEM_CONTRACT_PACKS[0],
             loadedParties.find((p) => p.isDefaultSelf),
-            loadedParties.find((p) => !p.isDefaultSelf)
+            loadedParties.find((p) => !p.isDefaultSelf),
+            {
+              dateFormat: sysFmt.dateFormat,
+              numberFormat: sysFmt.numberFormat,
+              currencyCode: sysFmt.currencyCode,
+              currencyUnitLabel: sysFmt.currencyUnitLabel,
+              currencyShortSymbol: sysFmt.currencyShortSymbol,
+              currencyWordUnit: sysFmt.currencyWordUnit,
+            }
           );
           const nextCases = await saveContractCase(demo);
           if (!active) return;
@@ -443,7 +670,15 @@ export function ContractStudioView({
   const handleCreateCaseFromPack = async (pack: ContractPack) => {
     const selfParty = parties.find((p) => p.isDefaultSelf) || parties[0];
     const clientParty = parties.find((p) => p.id !== selfParty?.id) || parties[1];
-    const nextCase = createDemoContractCaseForPack(pack, selfParty, clientParty);
+    const sysFmt = readAppFormatSettings();
+    const nextCase = createDemoContractCaseForPack(pack, selfParty, clientParty, {
+      dateFormat: sysFmt.dateFormat,
+      numberFormat: sysFmt.numberFormat,
+      currencyCode: sysFmt.currencyCode,
+      currencyUnitLabel: sysFmt.currencyUnitLabel,
+      currencyShortSymbol: sysFmt.currencyShortSymbol,
+      currencyWordUnit: sysFmt.currencyWordUnit,
+    });
     const updatedCases = await saveContractCase(nextCase);
     setCases(updatedCases);
     setActiveCaseId(nextCase.id);
@@ -456,7 +691,14 @@ export function ContractStudioView({
 
   const handleLoadDemoIntoCurrent = () => {
     if (!activeCase) return;
-    const demo = createDemoContractCaseForPack(activePack);
+    const demo = createDemoContractCaseForPack(activePack, undefined, undefined, {
+      dateFormat: activeCase.meta.dateFormat,
+      numberFormat: activeCase.meta.numberFormat,
+      currencyCode: activeCase.meta.currencyCode,
+      currencyUnitLabel: activeCase.meta.currencyUnitLabel,
+      currencyShortSymbol: activeCase.meta.currencyShortSymbol,
+      currencyWordUnit: activeCase.meta.currencyWordUnit,
+    });
     setCitationsDraft(null);
     updateActiveCase((prev) => ({
       ...demo,
@@ -675,7 +917,10 @@ export function ContractStudioView({
     const existingPlCount = cases.filter((c) => c.meta.contractNumber.includes(`PL`) && c.meta.contractNumber.includes(baseNum)).length;
     const plIndex = String(existingPlCount + 1).padStart(2, '0');
     const newNumber = `PL${plIndex}/${baseNum}`;
-    const signDisplay = splitIsoDate(activeCase.dates.signDate).full;
+    const signDisplay = splitIsoDate(
+      activeCase.dates.signDate,
+      activeCase.meta.dateFormat || 'dd/mm/yyyy'
+    ).full;
     const addendumCitation: LegalCitation = {
       id: `cit-pl-${crypto.randomUUID().slice(0, 8)}`,
       group: 'du-an',
@@ -872,6 +1117,22 @@ export function ContractStudioView({
             </CompactButton>
             <CompactButton
               type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setFormatSettingsOpen(true)}
+              title={
+                isEn
+                  ? 'Configure date format (dd/mm/yyyy) & contract currency'
+                  : 'Cài đặt định dạng ngày tháng & loại tiền tệ'
+              }
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+              <span>
+                {activeCase.meta.dateFormat || 'dd/mm/yyyy'} · {totals.currencyCode}
+              </span>
+            </CompactButton>
+            <CompactButton
+              type="button"
               variant="ghost"
               size="sm"
               onClick={handleLoadDemoIntoCurrent}
@@ -1021,7 +1282,7 @@ export function ContractStudioView({
                 </span>
               )}
               <span className="font-mono-tabular text-slate-700 dark:text-slate-200">
-                Tổng: {totals.totalValueFormatted} đ
+                Tổng: {totals.totalValueFormatted} {totals.currencyShortSymbol}
               </span>
             </div>
           </div>
@@ -1122,44 +1383,56 @@ export function ContractStudioView({
                     </h3>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
                       {isEn
-                        ? 'Leave any date blank to display as .../.../...... across previews and exported documents.'
-                        : 'Có thể để trống bất kỳ ngày nào — văn bản sẽ tự hiển thị định dạng .../.../...... để điền tay khi ký.'}
+                        ? `Input & display format: ${activeCase.meta.dateFormat || 'dd/mm/yyyy'}. Leave any part (day, month, or year) blank to display "...".`
+                        : `Đang dùng định dạng ${activeCase.meta.dateFormat || 'dd/mm/yyyy'}. Không nhập phần nào (ngày, tháng hoặc năm) sẽ hiển thị "...".`}
                     </p>
                   </div>
-                  <CompactButton
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    onClick={() => {
-                      updateActiveCase((prev) => ({
-                        ...prev,
-                        dates: {
-                          ...prev.dates,
-                          negotiationDate: '',
-                          signDate: '',
-                          startDate: '',
-                          endDate: '',
-                          handoverDate: '',
-                          liquidationDate: '',
-                          payment08aDate: '',
-                        },
-                      }));
-                      toast.success(
-                        isEn
-                          ? 'Cleared all dates — formatted as .../.../......'
-                          : 'Đã để trống toàn bộ ngày tháng (hiển thị .../.../......).'
-                      );
-                    }}
-                  >
-                    <X className="h-3 w-3" />
-                    <span>{isEn ? 'Clear all dates' : 'Để trống tất cả ngày'}</span>
-                  </CompactButton>
+                  <div className="flex items-center gap-1.5">
+                    <CompactButton
+                      type="button"
+                      variant="secondary"
+                      size="xs"
+                      onClick={() => setFormatSettingsOpen(true)}
+                    >
+                      <SlidersHorizontal className="h-3 w-3" />
+                      <span>{isEn ? 'Date & Currency' : 'Đổi định dạng / Tiền tệ'}</span>
+                    </CompactButton>
+                    <CompactButton
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      onClick={() => {
+                        updateActiveCase((prev) => ({
+                          ...prev,
+                          dates: {
+                            ...prev.dates,
+                            negotiationDate: '',
+                            signDate: '',
+                            startDate: '',
+                            endDate: '',
+                            handoverDate: '',
+                            liquidationDate: '',
+                            payment08aDate: '',
+                          },
+                        }));
+                        toast.success(
+                          isEn
+                            ? `Cleared all dates — formatted as ${getEmptyDateFullByFormat(activeCase.meta.dateFormat)}`
+                            : `Đã để trống toàn bộ ngày tháng (hiển thị ${getEmptyDateFullByFormat(activeCase.meta.dateFormat)}).`
+                        );
+                      }}
+                    >
+                      <X className="h-3 w-3" />
+                      <span>{isEn ? 'Clear all dates' : 'Để trống tất cả ngày'}</span>
+                    </CompactButton>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   <ContractDateField
                     label={isEn ? 'Negotiation Date' : 'Ngày BB Thương thảo'}
                     value={activeCase.dates.negotiationDate}
+                    dateFormat={activeCase.meta.dateFormat || 'dd/mm/yyyy'}
                     isEn={isEn}
                     onClear={() =>
                       updateActiveCase((prev) => ({
@@ -1177,6 +1450,7 @@ export function ContractStudioView({
                   <ContractDateField
                     label={isEn ? 'Contract Signing Date' : 'Ngày ký Hợp đồng'}
                     value={activeCase.dates.signDate}
+                    dateFormat={activeCase.meta.dateFormat || 'dd/mm/yyyy'}
                     isEn={isEn}
                     onClear={() =>
                       updateActiveCase((prev) => ({
@@ -1204,6 +1478,7 @@ export function ContractStudioView({
                   <ContractDateField
                     label={isEn ? 'Start Date' : 'Ngày bắt đầu thực hiện'}
                     value={activeCase.dates.startDate}
+                    dateFormat={activeCase.meta.dateFormat || 'dd/mm/yyyy'}
                     isEn={isEn}
                     onClear={() =>
                       updateActiveCase((prev) => ({
@@ -1247,6 +1522,7 @@ export function ContractStudioView({
                   <ContractDateField
                     label={isEn ? 'Expected Completion Date' : 'Ngày hoàn thành dự kiến'}
                     value={activeCase.dates.endDate}
+                    dateFormat={activeCase.meta.dateFormat || 'dd/mm/yyyy'}
                     isEn={isEn}
                     onClear={() =>
                       updateActiveCase((prev) => ({
@@ -1264,6 +1540,7 @@ export function ContractStudioView({
                   <ContractDateField
                     label={isEn ? 'Handover / Acceptance Date' : 'Ngày Nghiệm thu (BBNT)'}
                     value={activeCase.dates.handoverDate}
+                    dateFormat={activeCase.meta.dateFormat || 'dd/mm/yyyy'}
                     isEn={isEn}
                     onClear={() =>
                       updateActiveCase((prev) => ({
@@ -1281,6 +1558,7 @@ export function ContractStudioView({
                   <ContractDateField
                     label={isEn ? 'Liquidation Date' : 'Ngày Thanh lý'}
                     value={activeCase.dates.liquidationDate}
+                    dateFormat={activeCase.meta.dateFormat || 'dd/mm/yyyy'}
                     isEn={isEn}
                     onClear={() =>
                       updateActiveCase((prev) => ({
@@ -1307,6 +1585,7 @@ export function ContractStudioView({
                   <ContractDateField
                     label={isEn ? 'Payment Form 08a Date' : 'Ngày Mẫu 08a / Quyết toán'}
                     value={activeCase.dates.payment08aDate}
+                    dateFormat={activeCase.meta.dateFormat || 'dd/mm/yyyy'}
                     isEn={isEn}
                     onClear={() =>
                       updateActiveCase((prev) => ({
@@ -1403,12 +1682,19 @@ export function ContractStudioView({
                       maxLength={60}
                     />
                     <TextInput
-                      label="Đã thanh toán (đ)"
-                      value={formatVnNumber(activeCase.meta.paidAmount)}
+                      label={`Đã thanh toán (${totals.currencyShortSymbol})`}
+                      value={formatContractMoney(activeCase.meta.paidAmount, activeCase.meta)}
                       onChange={(e) =>
                         updateActiveCase((prev) => ({
                           ...prev,
-                          meta: { ...prev.meta, paidAmount: parseContractNumberInput(e.target.value) },
+                          meta: {
+                            ...prev.meta,
+                            paidAmount: parseContractNumberInput(
+                              e.target.value,
+                              totals.currencyDecimals > 0,
+                              activeCase.meta.numberFormat
+                            ),
+                          },
                         }))
                       }
                       maxLength={24}
@@ -2118,14 +2404,23 @@ export function ContractStudioView({
                       </th>
                       <th className="px-2 py-2 text-center w-20">ĐVT</th>
                       <th className="px-2 py-2 text-right w-16">SL</th>
-                      <th className="px-2 py-2 text-right w-28">Đơn giá</th>
-                      <th className="px-2 py-2 text-right w-28">Thành tiền</th>
+                      <th className="px-2 py-2 text-right w-28">
+                        Đơn giá ({totals.currencyShortSymbol})
+                      </th>
+                      <th className="px-2 py-2 text-right w-28">
+                        Thành tiền ({totals.currencyShortSymbol})
+                      </th>
                       <th className="px-1.5 py-2 w-9" />
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200/60 dark:divide-white/[0.06]">
                     {activeCase.items.map((item, idx) => {
-                      const rowTotal = Math.round((item.quantity || 0) * (item.unitPrice || 0));
+                      const scale = Math.pow(10, totals.currencyDecimals);
+                      const rawRow = (item.quantity || 0) * (item.unitPrice || 0);
+                      const rowTotal =
+                        totals.currencyDecimals > 0
+                          ? Math.round(rawRow * scale) / scale
+                          : Math.round(rawRow);
                       return (
                         <tr key={item.id} className="bg-white/70 dark:bg-slate-950/30">
                           <td className="px-2 py-1.5 text-center font-mono-tabular text-slate-500">
@@ -2200,17 +2495,15 @@ export function ContractStudioView({
                             />
                           </td>
                           <td className="px-1.5 py-1.5">
-                            <input
-                              type="text"
-                              value={formatVnNumber(item.unitPrice)}
-                              maxLength={20}
-                              onChange={(e) =>
+                            <ContractMoneyInput
+                              value={item.unitPrice}
+                              currencyMeta={activeCase.meta}
+                              allowDecimals={totals.currencyDecimals > 0}
+                              onCommit={(nextPrice) =>
                                 updateActiveCase((prev) => ({
                                   ...prev,
                                   items: prev.items.map((x) =>
-                                    x.id === item.id
-                                      ? { ...x, unitPrice: parseContractNumberInput(e.target.value) }
-                                      : x
+                                    x.id === item.id ? { ...x, unitPrice: nextPrice } : x
                                   ),
                                 }))
                               }
@@ -2218,7 +2511,7 @@ export function ContractStudioView({
                             />
                           </td>
                           <td className="px-2 py-1.5 text-right font-mono-tabular text-slate-900 dark:text-slate-100">
-                            {formatVnNumber(rowTotal)}
+                            {formatContractMoney(rowTotal, activeCase.meta)}
                           </td>
                           <td className="px-1 py-1.5 text-center">
                             <CompactButton
@@ -2256,11 +2549,11 @@ export function ContractStudioView({
                 </div>
                 <div className="text-right font-mono-tabular space-y-0.5 shrink-0">
                   <div className="text-sm font-medium text-blue-700 dark:text-blue-300">
-                    Tổng cộng: {totals.totalValueFormatted} đ
+                    Tổng cộng: {totals.totalValueFormatted} {totals.currencyShortSymbol}
                   </div>
                   {totals.paidAmount > 0 && (
                     <div className="text-[11px] text-slate-500">
-                      Còn phải thanh toán: {totals.remainingFormatted} đ
+                      Còn phải thanh toán: {totals.remainingFormatted} {totals.currencyShortSymbol}
                     </div>
                   )}
                 </div>
@@ -3022,6 +3315,56 @@ export function ContractStudioView({
               : `Đã giải mã & nạp hồ sơ "${importedCopy.meta.contractNumber}" thành công.`
           );
         }}
+        isEn={isEn}
+      />
+
+      <ContractFormatSettingsModal
+        open={formatSettingsOpen}
+        onClose={() => setFormatSettingsOpen(false)}
+        value={{
+          dateFormat: activeCase.meta.dateFormat || 'dd/mm/yyyy',
+          numberFormat: activeCase.meta.numberFormat || 'auto',
+          currencyCode: activeCase.meta.currencyCode || 'VND',
+          currencyUnitLabel: activeCase.meta.currencyUnitLabel || 'đồng',
+          currencyShortSymbol: activeCase.meta.currencyShortSymbol || 'đ',
+          currencyWordUnit: activeCase.meta.currencyWordUnit || 'đồng',
+        }}
+        onApply={(nextSettings, saveAsSystemDefault) => {
+          updateActiveCase((prev) => ({
+            ...prev,
+            meta: {
+              ...prev.meta,
+              dateFormat: nextSettings.dateFormat,
+              numberFormat: nextSettings.numberFormat,
+              currencyCode: nextSettings.currencyCode,
+              currencyUnitLabel: nextSettings.currencyUnitLabel,
+              currencyShortSymbol: nextSettings.currencyShortSymbol,
+              currencyWordUnit: nextSettings.currencyWordUnit,
+            },
+          }));
+          if (saveAsSystemDefault) {
+            writeAppFormatSettings({
+              dateFormat: nextSettings.dateFormat,
+              numberFormat: nextSettings.numberFormat,
+              currencyCode: nextSettings.currencyCode,
+              currencyUnitLabel: nextSettings.currencyUnitLabel,
+              currencyShortSymbol: nextSettings.currencyShortSymbol,
+              currencyWordUnit: nextSettings.currencyWordUnit,
+            });
+          }
+          toast.success(
+            isEn
+              ? `Updated format (${nextSettings.dateFormat} · ${nextSettings.currencyCode})`
+              : `Đã áp dụng định dạng ${nextSettings.dateFormat} và tiền tệ ${nextSettings.currencyCode} (${nextSettings.currencyUnitLabel}).`
+          );
+        }}
+        onOpenSystemSettings={
+          onNavigate
+            ? () => {
+                onNavigate('settings', { subTab: 'general' });
+              }
+            : undefined
+        }
         isEn={isEn}
       />
 
