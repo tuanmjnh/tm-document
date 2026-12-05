@@ -813,28 +813,52 @@ function normalizeStoredProvider(provider: UserAiProvider): UserAiProvider {
 }
 
 const CHROME_AI_MIGRATION_KEY = 'tm_ai_chrome_local_seeded_v1';
+const CHROME_AI_MODELS_V030_KEY = 'tm_ai_chrome_local_models_v030';
 
 export async function listAiProviders(): Promise<UserAiProvider[]> {
   const existing = await getKvValue<UserAiProvider[] | null>(AI_PROVIDERS_KEY, null);
   if (existing && Array.isArray(existing) && existing.length > 0) {
-    const normalized = existing.map(normalizeStoredProvider);
+    let normalized = existing.map(normalizeStoredProvider);
+    let mutated = false;
+
     const alreadyMigrated = await getKvValue<boolean>(CHROME_AI_MIGRATION_KEY, false);
     if (!alreadyMigrated) {
       await setKvValue(CHROME_AI_MIGRATION_KEY, true);
       if (!normalized.some((p) => isChromeLocalProvider(p))) {
-        const withChrome = [
+        normalized = [
           normalized[0],
           createChromeLocalDefaultProvider(),
           ...normalized.slice(1),
         ];
-        await setKvValue(AI_PROVIDERS_KEY, withChrome);
-        return withChrome;
+        mutated = true;
       }
+    }
+
+    const modelsV030Migrated = await getKvValue<boolean>(CHROME_AI_MODELS_V030_KEY, false);
+    if (!modelsV030Migrated) {
+      await setKvValue(CHROME_AI_MODELS_V030_KEY, true);
+      const defaultChromeModels = createChromeLocalDefaultProvider().models;
+      normalized = normalized.map((p) => {
+        if (!isChromeLocalProvider(p)) return p;
+        const merged = Array.from(new Set([...(p.models || []), ...defaultChromeModels]));
+        if (merged.length === (p.models || []).length) return p;
+        mutated = true;
+        return {
+          ...p,
+          models: merged,
+          selectedModel: p.selectedModel || 'gemini-nano',
+        };
+      });
+    }
+
+    if (mutated) {
+      await setKvValue(AI_PROVIDERS_KEY, normalized);
     }
     return normalized;
   }
   const seeded = createDefaultAiProviders();
   await setKvValue(CHROME_AI_MIGRATION_KEY, true);
+  await setKvValue(CHROME_AI_MODELS_V030_KEY, true);
   await setKvValue(AI_PROVIDERS_KEY, seeded);
   return seeded;
 }

@@ -183,7 +183,15 @@ export const AI_PROVIDER_DEFINITIONS: AiProviderDefinition[] = [
     requiresKey: false,
     accentHex: '#0F9D58',
     monogram: 'CA',
-    sampleModels: ['gemini-nano'],
+    sampleModels: [
+      'gemini-nano',
+      'summarizer',
+      'translator',
+      'language-detector',
+      'writer',
+      'rewriter',
+      'proofreader',
+    ],
   },
   {
     id: 'fb23803f-b77e-490c-bb1c-67c0700cb63f',
@@ -1204,7 +1212,17 @@ export function getAiDefinition(key: string): AiProviderDefinition {
       requiresKey: !tmInfo.keyless,
       accentHex: isChrome ? '#0F9D58' : '#2563EB',
       monogram: isChrome ? 'CA' : tmInfo.name.slice(0, 2).toUpperCase(),
-      sampleModels: isChrome ? ['gemini-nano'] : [],
+      sampleModels: isChrome
+        ? [
+            'gemini-nano',
+            'summarizer',
+            'translator',
+            'language-detector',
+            'writer',
+            'rewriter',
+            'proofreader',
+          ]
+        : [],
     };
   }
   return AI_PROVIDER_DEFINITIONS[AI_PROVIDER_DEFINITIONS.length - 1];
@@ -1256,7 +1274,15 @@ export function createChromeLocalDefaultProvider(): UserAiProvider {
     isActive: true,
     isDefault: false,
     hasKeyConfigured: true,
-    models: ['gemini-nano'],
+    models: [
+      'gemini-nano',
+      'summarizer',
+      'translator',
+      'language-detector',
+      'writer',
+      'rewriter',
+      'proofreader',
+    ],
     selectedModel: 'gemini-nano',
     capabilities: ['chat', 'summarize', 'rewrite', 'proofread', 'translate'],
     health: {

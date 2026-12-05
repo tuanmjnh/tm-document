@@ -5,7 +5,15 @@ import {
   type UserAiProvider,
   type UserStorageProvider,
 } from '@/shared/providers/catalog';
-import { getChromeLocalStatus, getChromeSystemHealth } from '@/lib/ai/chrome-ai-service';
+import {
+  CHROME_AI_MODEL_IDS,
+  formatChromeAiError,
+  formatChromeOverallStatusReason,
+  getChromeAllModelsStatus,
+  getChromeModelCatalogMeta,
+  resolveChromeAiLocale,
+  resolveChromeTaskTypeFromModelId,
+} from '@/lib/ai/chrome-ai-service';
 import { getProviderCredentials, getSessionSecret } from '@/lib/providers/session-vault';
 import { getStorageQuotaEstimate } from '@/lib/cache/offline-db';
 
@@ -38,45 +46,53 @@ export async function fetchAiProviderModels(
   const started = performance.now();
 
   if (isChromeLocalProvider(provider)) {
+    const locale = resolveChromeAiLocale();
+    const isEn = locale === 'en';
+    const defaultChromeModels = [...CHROME_AI_MODEL_IDS];
     try {
-      const health = await getChromeSystemHealth();
+      const report = await getChromeAllModelsStatus();
       const latencyMs = Math.max(1, Math.round(performance.now() - started));
-      if (health.overallStatus === 'READY') {
+      const readyCount = report.models.filter((m) => m.ready).length;
+      const totalCount = report.models.length;
+      const browserSupported = report.models.some((m) => m.supported);
+      const discoveredModels = report.models.map((m) =>
+        m.id === 'language-model' ? 'gemini-nano' : m.id
+      );
+      const models = discoveredModels.length > 0 ? discoveredModels : defaultChromeModels;
+
+      if (report.overallStatus === 'READY') {
         return {
           status: 'healthy',
-          message: `Chrome Built-in AI sẵn sàng (${health.readyTasks.length}/7 API khả dụng · 100% offline).`,
+          message: isEn
+            ? `Chrome Built-in AI ready (${readyCount}/${totalCount} models available · 100% offline).`
+            : `Chrome Built-in AI sẵn sàng (${readyCount}/${totalCount} mô hình khả dụng · 100% offline).`,
           latencyMs,
-          models: ['gemini-nano'],
+          models,
           checkedAt,
         };
       }
-      if (health.overallStatus === 'NEEDS_DOWNLOAD' || health.overallStatus === 'DOWNLOADING') {
+      if (report.overallStatus === 'NEEDS_DOWNLOAD' || report.overallStatus === 'DOWNLOADING') {
         return {
           status: 'idle',
-          message:
-            health.overallStatus === 'DOWNLOADING'
-              ? 'Chrome đang tải model Gemini Nano cục bộ xuống thiết bị.'
-              : 'Trình duyệt hỗ trợ Chrome AI nhưng chưa tải model Gemini Nano. Bấm "Tải model Chrome AI" ở thẻ phía trên.',
+          message: formatChromeOverallStatusReason(report.overallStatus, browserSupported, locale),
           latencyMs,
-          models: ['gemini-nano'],
+          models,
           checkedAt,
         };
       }
       return {
         status: 'error',
-        message:
-          health.reason ||
-          'Trình duyệt hiện tại chưa hỗ trợ Chrome Built-in AI (yêu cầu Chrome Desktop 138+).',
+        message: formatChromeOverallStatusReason(report.overallStatus, browserSupported, locale),
         latencyMs,
-        models: ['gemini-nano'],
+        models,
         checkedAt,
       };
-    } catch {
+    } catch (err) {
       return {
         status: 'error',
-        message: 'Không kiểm tra được trạng thái Chrome Built-in AI trên trình duyệt này.',
+        message: formatChromeAiError(err, locale),
         latencyMs: Math.round(performance.now() - started),
-        models: ['gemini-nano'],
+        models: defaultChromeModels,
         checkedAt,
       };
     }
@@ -261,44 +277,71 @@ export async function testAiProviderConnection(
   const started = performance.now();
   const targetModel = provider.selectedModel?.trim() || provider.models[0] || '';
 
-  // 0. Chrome Built-in AI (Gemini Nano on-device)
+  // 0. Chrome Built-in AI (Gemini Nano + Small Expert Models on-device)
   if (isChromeLocalProvider(provider)) {
+    const locale = resolveChromeAiLocale();
+    const isEn = locale === 'en';
     try {
-      const status = await getChromeLocalStatus(true);
+      const report = await getChromeAllModelsStatus();
       const latencyMs = Math.max(1, Math.round(performance.now() - started));
-      if (status.overallStatus === 'READY') {
+      const taskId = resolveChromeTaskTypeFromModelId(targetModel) || 'language-model';
+      const entry = report.byId[taskId];
+      const meta = getChromeModelCatalogMeta(taskId, locale);
+      const browserSupported = report.models.some((m) => m.supported);
+
+      if (entry?.ready) {
+        if (taskId === 'language-model') {
+          const viReady =
+            report.translatorPairs.viToEn === 'available' &&
+            report.translatorPairs.enToVi === 'available';
+          return {
+            status: 'healthy',
+            message: isEn
+              ? `${meta.title} (${meta.internalModelName}) ready (${latencyMs} ms · Vietnamese pipeline: ${
+                  viReady ? 'Ready' : 'English direct'
+                }).`
+              : `${meta.title} (${meta.internalModelName}) sẵn sàng (${latencyMs} ms · Cầu nối tiếng Việt: ${
+                  viReady ? 'Có' : 'Tiếng Anh trực tiếp'
+                }).`,
+            latencyMs,
+            checkedAt,
+          };
+        }
         return {
           status: 'healthy',
-          message: `Gemini Nano cục bộ sẵn sàng (${latencyMs} ms · Hỗ trợ tiếng Việt: ${
-            status.supportsVietnamesePipeline ? 'Có' : 'Tiếng Anh trực tiếp'
-          }).`,
+          message: isEn
+            ? `${meta.title} (${meta.internalModelName} · ${meta.estimatedSize}) is ready offline (${latencyMs} ms).`
+            : `${meta.title} (${meta.internalModelName} · ${meta.estimatedSize}) đã sẵn sàng ngoại tuyến (${latencyMs} ms).`,
           latencyMs,
           checkedAt,
         };
       }
-      if (status.overallStatus === 'NEEDS_DOWNLOAD' || status.overallStatus === 'DOWNLOADING') {
+
+      if (entry?.needsDownload || entry?.downloading) {
         return {
           status: 'idle',
-          message:
-            status.overallStatus === 'DOWNLOADING'
-              ? 'Chrome đang tải gói model Gemini Nano xuống thiết bị...'
-              : 'Model Gemini Nano chưa được tải về máy. Hãy bấm "Tải model Chrome AI" ở bảng trạng thái phía trên.',
+          message: entry.downloading
+            ? isEn
+              ? `${meta.title} (${meta.estimatedSize}) is currently downloading in Chrome...`
+              : `Chrome đang tải ${meta.title} (${meta.estimatedSize}) xuống thiết bị...`
+            : isEn
+            ? `${meta.title} (${meta.estimatedSize}) is downloadable. Click download on the Chrome Built-in AI card above.`
+            : `${meta.title} (${meta.estimatedSize}) chưa được tải về máy. Hãy bấm nút tải tương ứng ở bảng trạng thái Chrome Built-in AI phía trên.`,
           latencyMs,
           checkedAt,
         };
       }
+
       return {
         status: 'error',
-        message:
-          status.reason ||
-          'Trình duyệt này chưa bật Chrome Built-in AI (cần Chrome Desktop 138+). Bạn có thể dùng Gemini hoặc Ollama.',
+        message: formatChromeOverallStatusReason(report.overallStatus, browserSupported, locale),
         latencyMs,
         checkedAt,
       };
-    } catch {
+    } catch (err) {
       return {
         status: 'error',
-        message: 'Không thể kiểm tra Chrome Built-in AI trên thiết bị.',
+        message: formatChromeAiError(err, locale),
         latencyMs: Math.round(performance.now() - started),
         checkedAt,
       };
