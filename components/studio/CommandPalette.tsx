@@ -306,9 +306,9 @@ export function CommandPalette({
       {
         id: 'nav-backup',
         group: routeGroup,
-        label: isEn ? 'Backup, Restore & Google Account' : 'Sao lưu đám mây (MongoDB) & Tài khoản',
+        label: isEn ? 'Backup, Restore & Google Account' : 'Sao lưu đám mây & Tài khoản Google',
         subtitle: '/settings?tab=backup',
-        keywords: 'backup sao luu khoi phuc mongodb google account',
+        keywords: 'backup sao luu khoi phuc cloud google account dong bo',
         icon: Archive,
         onSelect: closeAnd(() => onNavigate('settings', { subTab: 'backup' })),
       },

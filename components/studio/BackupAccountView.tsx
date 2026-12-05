@@ -202,7 +202,7 @@ export function BackupAccountView({
       setAutoBackupCfg(res.config);
       if (res.status === 'uploaded') {
         toast.success(
-          isEn ? 'Auto cloud snapshot saved to MongoDB.' : 'Đã chạy tự động sao lưu lên MongoDB.'
+          isEn ? 'Auto cloud backup completed.' : 'Đã chạy tự động sao lưu lên đám mây.'
         );
         await fetchCloudSnapshots();
         await refreshAccount();
@@ -247,7 +247,7 @@ export function BackupAccountView({
       if (!res.ok || !json?.ok) {
         setCloudError(
           json?.error?.message ||
-            (isEn ? 'Failed to load MongoDB backups.' : 'Không thể tải danh sách sao lưu MongoDB.')
+            (isEn ? 'Failed to load cloud backups.' : 'Không thể tải danh sách bản sao lưu đám mây.')
         );
         return;
       }
@@ -334,15 +334,15 @@ export function BackupAccountView({
       toast.error(
         isEn
           ? 'Sign in with Google first to save cloud backups.'
-          : 'Vui lòng đăng nhập Google trước khi sao lưu lên MongoDB.'
+          : 'Vui lòng đăng nhập Google trước khi sao lưu lên đám mây.'
       );
       return;
     }
     if (!mongoStatus.mongoConnected) {
       toast.error(
         isEn
-          ? 'MongoDB is not connected. Configure MONGODB_URI in server env.'
-          : 'MongoDB chưa kết nối. Hãy cấu hình MONGODB_URI trong biến môi trường.'
+          ? 'Cloud sync service is not connected right now.'
+          : 'Dịch vụ đồng bộ đám mây hiện chưa sẵn sàng.'
       );
       return;
     }
@@ -387,20 +387,20 @@ export function BackupAccountView({
       if (!res.ok || !json?.ok) {
         throw new Error(
           json?.error?.message ||
-            (isEn ? 'Failed to upload snapshot to MongoDB.' : 'Không thể lưu bản sao lưu lên MongoDB.')
+            (isEn ? 'Failed to upload cloud backup.' : 'Không thể lưu bản sao lưu lên đám mây.')
         );
       }
 
       const msg = isEn
-        ? `Saved cloud snapshot "${archive.label}" to MongoDB.`
-        : `Đã lưu bản sao lưu "${archive.label}" lên MongoDB.`;
+        ? `Saved cloud backup "${archive.label}".`
+        : `Đã lưu bản sao lưu "${archive.label}" lên đám mây.`;
       toast.success(msg);
       onStatusMessage(msg);
       setBackupLabel(defaultBackupLabel(isEn));
       setBackupNote('');
       await Promise.all([fetchCloudSnapshots(), refreshAccount()]);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Sao lưu lên MongoDB thất bại.');
+      toast.error(err instanceof Error ? err.message : 'Sao lưu đám mây thất bại.');
     } finally {
       setUploadingCloud(false);
     }
@@ -457,17 +457,17 @@ export function BackupAccountView({
       if (downloadOnly) {
         const filename = exportBackupToFile(archive);
         toast.success(
-          isEn ? `Downloaded ${filename}` : `Đã tải bản sao lưu MongoDB: ${filename}`
+          isEn ? `Downloaded ${filename}` : `Đã tải bản sao lưu đám mây: ${filename}`
         );
       } else {
         setRestoreArchive(archive);
-        setRestoreSourceLabel(`MongoDB · ${snap.label}`);
+        setRestoreSourceLabel(`${isEn ? 'Cloud' : 'Đám mây'} · ${snap.label}`);
         setRestoreSections(archive.sections);
         setRestoreMode('merge');
         setRestoreSecrets(false);
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Không thể tải snapshot từ MongoDB.');
+      toast.error(err instanceof Error ? err.message : 'Không thể tải bản sao lưu đám mây.');
     } finally {
       setBusySnapshotId(null);
     }
@@ -540,12 +540,12 @@ export function BackupAccountView({
                 </div>
                 <div className="min-w-0">
                   <h2 className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100">
-                    {isEn ? 'Google Account (Firebase Auth)' : 'Tài khoản Google (Firebase Auth)'}
+                    {isEn ? 'Google Account' : 'Tài khoản Google'}
                   </h2>
                   <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                     {isEn
-                      ? 'Optional sign-in for cloud backup to MongoDB. App still runs 100% locally without login.'
-                      : 'Đăng nhập tùy chọn để quản lý tài khoản và sao lưu lên MongoDB. Không đăng nhập vẫn dùng đầy đủ cục bộ.'}
+                      ? 'Optional sign-in for cloud sync and backup across devices. App still runs 100% locally without login.'
+                      : 'Đăng nhập tùy chọn để đồng bộ và sao lưu đám mây giữa các thiết bị. Không đăng nhập vẫn dùng đầy đủ cục bộ.'}
                   </p>
                 </div>
               </div>
@@ -707,12 +707,12 @@ export function BackupAccountView({
                 </div>
                 <div className="min-w-0">
                   <h2 className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100">
-                    MongoDB Cloud Backup (@tuanmjnh/tm-mongo)
+                    {isEn ? 'Cloud Sync & Backup' : 'Đồng bộ & Sao lưu đám mây'}
                   </h2>
                   <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                     {isEn
-                      ? 'Manages Google user accounts (tm_accounts) and cloud snapshots (tm_backups) via Mongoose.'
-                      : 'Quản lý tài khoản (tm_accounts) và bản sao lưu đám mây (tm_backups) bằng Mongoose qua @tuanmjnh/tm-mongo.'}
+                      ? 'Stores versioned cloud snapshots tied to your Google account so you can restore anytime.'
+                      : 'Lưu trữ các mốc sao lưu đám mây theo tài khoản Google để dễ dàng khôi phục trên nhiều thiết bị.'}
                   </p>
                 </div>
               </div>
@@ -738,7 +738,7 @@ export function BackupAccountView({
                 ) : (
                   <>
                     <CloudOff className="h-3 w-3" />
-                    <span>{isEn ? 'Not configured' : 'Chưa cấu hình URI'}</span>
+                    <span>{isEn ? 'Local only' : 'Chế độ cục bộ'}</span>
                   </>
                 )}
               </span>
@@ -746,14 +746,22 @@ export function BackupAccountView({
 
             <div className="grid grid-cols-3 gap-2.5 rounded-lg bg-slate-100/70 dark:bg-slate-900/50 p-3 text-xs">
               <div>
-                <p className="text-[10px] text-slate-500 dark:text-slate-400">Database</p>
-                <p className="mt-0.5 font-mono-tabular font-medium text-slate-900 dark:text-slate-100 truncate">
-                  {mongoStatus.dbName}
+                <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                  {isEn ? 'Sync Mode' : 'Chế độ lưu'}
+                </p>
+                <p className="mt-0.5 font-medium text-slate-900 dark:text-slate-100 truncate">
+                  {mongoStatus.mongoConnected
+                    ? isEn
+                      ? 'Cloud + Local'
+                      : 'Đám mây + Máy'
+                    : isEn
+                    ? 'Local device'
+                    : 'Trên thiết bị'}
                 </p>
               </div>
               <div>
                 <p className="text-[10px] text-slate-500 dark:text-slate-400">
-                  {isEn ? 'Cloud Snapshots' : 'Bản sao lưu Cloud'}
+                  {isEn ? 'Cloud Snapshots' : 'Bản sao lưu đám mây'}
                 </p>
                 <p className="mt-0.5 font-mono-tabular font-medium text-slate-900 dark:text-slate-100">
                   {mongoStatus.backupCount}
@@ -773,13 +781,13 @@ export function BackupAccountView({
               <div className="rounded-lg border border-amber-500/25 bg-amber-500/5 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-300 space-y-1">
                 <p>
                   {isEn
-                    ? 'Add MONGODB_URI (and optional MONGODB_DB_NAME, MONGODB_AUTH_SOURCE) in your server environment / Secrets to enable cloud backups.'
-                    : 'Thêm biến môi trường MONGODB_URI (và tùy chọn MONGODB_DB_NAME, MONGODB_AUTH_SOURCE) vào cấu hình Secrets máy chủ để kích hoạt lưu tài khoản & sao lưu MongoDB.'}
+                    ? 'Cloud sync storage is not enabled on this server yet.'
+                    : 'Dịch vụ lưu trữ đám mây chưa được kích hoạt trên máy chủ này.'}
                 </p>
                 <p className="text-slate-500 dark:text-slate-400">
                   {isEn
-                    ? 'Local .json backup & restore below always works offline without MongoDB.'
-                    : 'Tính năng sao lưu / khôi phục bằng tệp .json cục bộ bên dưới luôn hoạt động ngay cả khi chưa kết nối MongoDB.'}
+                    ? 'Local .json backup & restore below always works offline on your device.'
+                    : 'Tính năng sao lưu / khôi phục bằng tệp .json cục bộ bên dưới luôn hoạt động ngoại tuyến trên thiết bị.'}
                 </p>
               </div>
             )}
@@ -790,8 +798,8 @@ export function BackupAccountView({
               <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
               <span>
                 {isEn
-                  ? 'API keys are never uploaded to MongoDB'
-                  : 'API key & khóa lưu trữ không bao giờ tải lên MongoDB'}
+                  ? 'API keys are never uploaded to the cloud'
+                  : 'API key & khóa lưu trữ không bao giờ tải lên đám mây'}
               </span>
             </span>
             <CompactButton
@@ -811,7 +819,7 @@ export function BackupAccountView({
         </div>
       </div>
 
-      {/* 1.5 SMART AUTO CLOUD BACKUP (MongoDB) */}
+      {/* 1.5 SMART AUTO CLOUD BACKUP */}
       <div className="glass-surface rounded-xl p-4 sm:p-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-start gap-2.5 min-w-0">
           <div className="flex h-8 w-8 items-center justify-center rounded-md border border-blue-500/25 bg-blue-500/10 text-blue-600 dark:text-blue-400 shrink-0">
@@ -820,8 +828,8 @@ export function BackupAccountView({
           <div className="min-w-0">
             <h2 className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100">
               {isEn
-                ? 'Smart Auto Cloud Backup (MongoDB)'
-                : 'Tự động sao lưu đám mây thông minh (MongoDB)'}
+                ? 'Smart Auto Cloud Backup'
+                : 'Tự động sao lưu đám mây thông minh'}
             </h2>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
               {isEn
@@ -906,8 +914,8 @@ export function BackupAccountView({
               </h2>
               <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                 {isEn
-                  ? 'Choose all modules or pick specific sections to export as a portable .json file or save as a MongoDB cloud snapshot.'
-                  : 'Chọn sao lưu toàn bộ hoặc tick riêng các phân mục quan trọng để tải tệp .json về máy hoặc lưu snapshot lên MongoDB.'}
+                  ? 'Choose all modules or pick specific sections to export as a portable .json file or save as a cloud backup.'
+                  : 'Chọn sao lưu toàn bộ hoặc tick riêng các phân mục quan trọng để tải tệp .json về máy hoặc lưu lên đám mây.'}
               </p>
             </div>
           </div>
@@ -1028,8 +1036,8 @@ export function BackupAccountView({
             </span>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
               {isEn
-                ? 'Keep the downloaded .json file private if enabled. Secrets are automatically stripped when uploading to MongoDB.'
-                : 'Nếu bật, hãy bảo mật tệp .json tải về. Khi sao lưu lên MongoDB, hệ thống luôn tự động loại bỏ các khóa bí mật này.'}
+                ? 'Keep the downloaded .json file private if enabled. Secrets are automatically stripped when uploading to the cloud.'
+                : 'Nếu bật, hãy bảo mật tệp .json tải về. Khi sao lưu lên đám mây, hệ thống luôn tự động loại bỏ các khóa bí mật này.'}
             </p>
           </div>
         </label>
@@ -1071,8 +1079,8 @@ export function BackupAccountView({
                     : 'Đăng nhập Google trước'
                   : !mongoStatus.mongoConnected
                   ? isEn
-                    ? 'Configure MONGODB_URI first'
-                    : 'Cần cấu hình MONGODB_URI trên máy chủ'
+                    ? 'Cloud sync is not available yet'
+                    : 'Dịch vụ đồng bộ đám mây hiện chưa sẵn sàng'
                   : undefined
               }
             >
@@ -1081,7 +1089,7 @@ export function BackupAccountView({
               ) : (
                 <CloudUpload className="h-3.5 w-3.5" />
               )}
-              <span>{isEn ? 'Backup to MongoDB' : 'Sao lưu lên MongoDB'}</span>
+              <span>{isEn ? 'Save Cloud Backup' : 'Sao lưu lên đám mây'}</span>
             </CompactButton>
           </div>
         </div>
@@ -1131,7 +1139,7 @@ export function BackupAccountView({
           <div className="flex items-center gap-2">
             <History className="h-4 w-4 text-blue-600 dark:text-blue-400" />
             <h2 className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100">
-              {isEn ? 'MongoDB Cloud Snapshots' : 'Danh sách bản sao lưu trên MongoDB'}
+              {isEn ? 'Cloud Backup History' : 'Danh sách bản sao lưu đám mây'}
             </h2>
             <span className="rounded bg-slate-200/70 dark:bg-slate-800 px-1.5 py-0.5 font-mono-tabular text-[11px] text-slate-600 dark:text-slate-300">
               {cloudSnapshots.length}
@@ -1157,8 +1165,8 @@ export function BackupAccountView({
             <HardDrive className="h-5 w-5 mx-auto text-slate-400" />
             <p className="text-xs text-slate-600 dark:text-slate-300">
               {isEn
-                ? 'Sign in with Google above to view and restore your MongoDB cloud snapshots across devices.'
-                : 'Đăng nhập Google ở khung phía trên để xem, đồng bộ và khôi phục các bản sao lưu MongoDB giữa nhiều thiết bị.'}
+                ? 'Sign in with Google above to view and restore your cloud backups across devices.'
+                : 'Đăng nhập Google ở khung phía trên để xem, đồng bộ và khôi phục các bản sao lưu đám mây giữa nhiều thiết bị.'}
             </p>
           </div>
         ) : !mongoStatus.mongoConnected ? (
@@ -1166,8 +1174,8 @@ export function BackupAccountView({
             <CloudOff className="h-5 w-5 mx-auto text-amber-500" />
             <p className="text-xs text-slate-600 dark:text-slate-300">
               {isEn
-                ? 'MongoDB connection is not active yet. Configure MONGODB_URI to list cloud snapshots.'
-                : 'Chưa có kết nối MongoDB. Hãy cấu hình MONGODB_URI để lưu trữ và hiển thị các bản sao lưu đám mây.'}
+                ? 'Cloud sync storage is not active on this server yet.'
+                : 'Dịch vụ đồng bộ đám mây hiện chưa được kích hoạt trên máy chủ này.'}
             </p>
           </div>
         ) : cloudError ? (
@@ -1182,8 +1190,8 @@ export function BackupAccountView({
         ) : cloudSnapshots.length === 0 ? (
           <div className="rounded-lg border border-dashed border-slate-300/80 dark:border-slate-700 p-6 text-center text-xs text-slate-500 dark:text-slate-400">
             {isEn
-              ? 'No cloud backups yet. Click "Backup to MongoDB" above to create your first snapshot.'
-              : 'Chưa có bản sao lưu nào trên MongoDB. Nhấn "Sao lưu lên MongoDB" phía trên để tạo bản đầu tiên.'}
+              ? 'No cloud backups yet. Click "Save Cloud Backup" above to create your first snapshot.'
+              : 'Chưa có bản sao lưu đám mây nào. Nhấn "Sao lưu lên đám mây" phía trên để tạo bản đầu tiên.'}
           </div>
         ) : (
           <div className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
@@ -1441,12 +1449,12 @@ export function BackupAccountView({
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
         variant="danger"
-        title={isEn ? 'Delete MongoDB Backup' : 'Xóa bản sao lưu trên MongoDB'}
+        title={isEn ? 'Delete Cloud Backup' : 'Xóa bản sao lưu đám mây'}
         subtitle={deleteTarget?.label}
         description={
           isEn
-            ? 'This permanently removes the cloud snapshot from MongoDB. Your local data on this device will not be affected.'
-            : 'Bản sao lưu này sẽ bị xóa vĩnh viễn khỏi MongoDB. Dữ liệu hiện tại trên thiết bị của bạn không bị ảnh hưởng.'
+            ? 'This permanently removes the backup from the cloud. Your local data on this device will not be affected.'
+            : 'Bản sao lưu này sẽ bị xóa vĩnh viễn khỏi đám mây. Dữ liệu hiện tại trên thiết bị của bạn không bị ảnh hưởng.'
         }
         confirmLabel={isEn ? 'Delete Snapshot' : 'Xóa bản sao lưu'}
         onConfirm={handleConfirmDeleteCloudSnapshot}
@@ -1461,8 +1469,8 @@ export function BackupAccountView({
         subtitle={user?.email || undefined}
         description={
           isEn
-            ? 'You will return to local-only mode. All your IndexedDB data stays intact on this device.'
-            : 'Ứng dụng sẽ quay về chế độ cục bộ. Toàn bộ tài liệu và cấu hình lưu trong IndexedDB trên máy vẫn được giữ nguyên.'
+            ? 'You will return to local-only mode. All data saved locally on this device stays intact.'
+            : 'Ứng dụng sẽ quay về chế độ cục bộ. Toàn bộ tài liệu và cấu hình lưu cục bộ trên thiết bị này vẫn được giữ nguyên.'
         }
         confirmLabel={isEn ? 'Sign Out' : 'Đăng xuất'}
         onConfirm={async () => {

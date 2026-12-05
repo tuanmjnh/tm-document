@@ -48,7 +48,7 @@
     "@tiptap/react": "^3.35.1",
     "@tiptap/starter-kit": "^3.35.1",
     "@tuanmjnh/tm-ai-client": "0.6.0",
-    "@tuanmjnh/tm-chrome-ai": "0.2.0",
+    "@tuanmjnh/tm-chrome-ai": "0.3.0",
     "@tuanmjnh/tm-core": "0.5.0",
     "@tuanmjnh/tm-hub-client": "1.2.3",
     "@tuanmjnh/tm-mongo": "0.1.1",

@@ -993,9 +993,6 @@ export function checkContractCompleteness(contractCase: ContractCase): Completen
   if (!contractCase.partyB.name.trim()) {
     warnings.push({ field: 'partyB.name', labelVi: 'Thiếu tên đơn vị Bên B', labelEn: 'Missing Party B name', severity: 'error' });
   }
-  if (!contractCase.dates.signDate.trim()) {
-    warnings.push({ field: 'dates.signDate', labelVi: 'Chưa chọn ngày ký hợp đồng', labelEn: 'Missing signing date', severity: 'warning' });
-  }
   if (contractCase.items.length === 0) {
     warnings.push({ field: 'items', labelVi: 'Chưa có dòng hàng hóa / hạng mục nào', labelEn: 'No line items added', severity: 'error' });
   } else {

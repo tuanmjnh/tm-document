@@ -432,7 +432,7 @@ export async function syncContractWorkspaceWithCloud(
       mergedCasesCount: Array.isArray(remoteData?.cases)
         ? remoteData.cases.filter((c) => !c.deletedAt).length
         : localCases.filter((c) => !c.deletedAt).length,
-      message: 'Đã đồng bộ dữ liệu Hợp đồng với MongoDB Cloud.',
+      message: 'Đã đồng bộ dữ liệu Hợp đồng với Đám mây.',
     };
   } catch (err) {
     return {

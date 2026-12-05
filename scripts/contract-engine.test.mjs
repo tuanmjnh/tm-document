@@ -23,13 +23,19 @@ registerHooks({
   },
 });
 
-const { buildContractRenderPayload, computeContractTotals } = await import(
-  '../shared/contracts/schema.ts'
-);
+const {
+  buildContractRenderPayload,
+  computeContractTotals,
+  formatLegalCitationsTextarea,
+  normalizeLegalCitationLine,
+  parseLegalCitationsText,
+  splitIsoDate,
+} = await import('../shared/contracts/schema.ts');
 const { SYSTEM_CONTRACT_PACKS, createDemoContractCaseForPack } = await import(
   '../shared/contracts/presets.ts'
 );
 const {
+  buildContractDocumentPreviewHtml,
   fillContractDocxXml,
   generateContractBundleZip,
   buildStructuredContractDocx,
@@ -211,3 +217,71 @@ test('all 9 multi-industry contract packs have real XML DOCX templates that fill
 
   assert.equal(checkedTemplates, 37, 'Expected all 37 real DOCX templates across 9 packs to pass');
 });
+
+test('blank contract dates format cleanly as .../.../...... with zero completeness warnings', () => {
+  assert.deepEqual(splitIsoDate(''), {
+    day: '...',
+    month: '...',
+    year: '......',
+    full: '.../.../......',
+  });
+
+  const pack = SYSTEM_CONTRACT_PACKS[0];
+  const demoCase = createDemoContractCaseForPack(pack);
+  demoCase.dates = {
+    ...demoCase.dates,
+    negotiationDate: '',
+    signDate: '',
+    startDate: '',
+    endDate: '',
+    handoverDate: '',
+    liquidationDate: '',
+    payment08aDate: '',
+  };
+
+  assert.equal(checkContractCompleteness(demoCase).length, 0);
+
+  const payload = buildContractRenderPayload(demoCase);
+  assert.equal(payload.scalars.ngay_bbtt_full, '.../.../......');
+  assert.equal(payload.scalars.ngay_ky_full, '.../.../......');
+  assert.equal(payload.scalars.ngay_bat_dau_full, '.../.../......');
+  assert.equal(payload.scalars.ngay_hoan_thanh_full, '.../.../......');
+  assert.equal(payload.scalars.ngay_bbnt_full, '.../.../......');
+  assert.equal(payload.scalars.ngay_thanh_ly_full, '.../.../......');
+  assert.equal(payload.scalars.ngay_08a_full, '.../.../......');
+  assert.equal(payload.scalars.ngay_ky_nam, '......');
+
+  const paymentDoc = pack.documents.find((d) => d.archetype === 'payment-08a');
+  const html = buildContractDocumentPreviewHtml(paymentDoc, demoCase);
+  assert.ok(html.includes('.../.../......'), 'Preview HTML must render blank dates as .../.../......');
+});
+
+test('legal citation textarea helpers normalize prefixes, bullets, and newline formatting', () => {
+  assert.equal(
+    normalizeLegalCitationLine('  - Căn cứ Căn cứ Bộ luật Dân sự số 91/2015/QH13;; '),
+    'Bộ luật Dân sự số 91/2015/QH13'
+  );
+
+  const raw = [
+    '  Bộ luật Dân sự số 91/2015/QH13  ',
+    '',
+    '• Căn cứ Luật Đấu thầu số 22/2023/QH15;',
+    '3. Quyết định số 128/QĐ-UBND ngày .../.../...... .',
+  ].join('\n');
+
+  assert.deepEqual(parseLegalCitationsText(raw), [
+    'Bộ luật Dân sự số 91/2015/QH13',
+    'Luật Đấu thầu số 22/2023/QH15',
+    'Quyết định số 128/QĐ-UBND ngày .../.../......',
+  ]);
+
+  assert.equal(
+    formatLegalCitationsTextarea(raw),
+    [
+      '- Căn cứ Bộ luật Dân sự số 91/2015/QH13;',
+      '- Căn cứ Luật Đấu thầu số 22/2023/QH15;',
+      '- Căn cứ Quyết định số 128/QĐ-UBND ngày .../.../......;',
+    ].join('\n')
+  );
+});
+

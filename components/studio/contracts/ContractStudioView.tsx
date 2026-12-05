@@ -1,11 +1,13 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import dynamic from 'next/dynamic';
 import DOMPurify from 'dompurify';
 import {
   AlertCircle,
   AlertTriangle,
+  AlignLeft,
   ArrowDown,
   ArrowLeftRight,
   ArrowUp,
@@ -25,7 +27,10 @@ import {
   FolderKanban,
   HardDrive,
   Languages,
+  ListChecks,
   Loader2,
+  Maximize2,
+  Minimize2,
   Package,
   Plus,
   RefreshCw,
@@ -36,6 +41,9 @@ import {
   Stamp,
   Trash2,
   Upload,
+  X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useI18n } from '@/lib/i18n/I18nProvider';
@@ -48,8 +56,13 @@ import { saveJob, saveLibraryFile } from '@/lib/cache/offline-db';
 import {
   addDaysToIsoDate,
   computeContractTotals,
+  formatLegalCitationDisplayLine,
+  formatLegalCitationsTextarea,
   formatVnNumber,
+  normalizeLegalCitationLine,
   parseContractNumberInput,
+  parseLegalCitationsText,
+  splitIsoDate,
   type CatalogItem,
   type ClauseBlock,
   type ContractCase,
@@ -132,6 +145,54 @@ function triggerBrowserDownload(bytes: Uint8Array, filename: string, mime: strin
   window.setTimeout(() => URL.revokeObjectURL(url), 2500);
 }
 
+function ContractDateField({
+  label,
+  value,
+  onChange,
+  onClear,
+  isEn,
+}: {
+  label: string;
+  value: string;
+  onChange: (nextVal: string) => void;
+  onClear: () => void;
+  isEn: boolean;
+}) {
+  const display = splitIsoDate(value).full;
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between gap-2">
+        <label className="text-[11px] font-medium text-slate-600 dark:text-slate-300 truncate">
+          {label}
+        </label>
+        {value ? (
+          <button
+            type="button"
+            onClick={onClear}
+            className="inline-flex items-center gap-0.5 text-[10px] text-slate-400 hover:text-red-500 dark:hover:text-red-400 transition-colors shrink-0"
+            title={isEn ? 'Clear date (.../.../......)' : 'Để trống (.../.../......)'}
+          >
+            <X className="h-3 w-3" />
+            <span>{isEn ? 'Clear' : 'Để trống'}</span>
+          </button>
+        ) : (
+          <span className="font-mono-tabular text-[10px] text-amber-600 dark:text-amber-400 shrink-0">
+            .../.../......
+          </span>
+        )}
+      </div>
+      <TextInput
+        type="date"
+        showCount={false}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        maxLength={20}
+        hint={`${isEn ? 'Display' : 'Hiển thị'}: ${display}`}
+      />
+    </div>
+  );
+}
+
 export function ContractStudioView({
   aiProviders = [],
   selectedProviderId,
@@ -161,6 +222,10 @@ export function ContractStudioView({
 
   const [activeStep, setActiveStep] = useState<WizardStepId>('info');
   const [previewDocCode, setPreviewDocCode] = useState<string>('hop-dong');
+  const [previewFullscreen, setPreviewFullscreen] = useState(false);
+  const [previewZoom, setPreviewZoom] = useState<number>(100);
+  const [citationsEditorMode, setCitationsEditorMode] = useState<'textarea' | 'list'>('textarea');
+  const [citationsDraft, setCitationsDraft] = useState<{ caseId: string; text: string } | null>(null);
   const [newCitationText, setNewCitationText] = useState('');
 
   // Modals
@@ -289,6 +354,92 @@ export function ContractStudioView({
     return DOMPurify.sanitize(rawHtml);
   }, [activeCase, activePreviewDoc]);
 
+  const formattedCitationsFromCase = useMemo(() => {
+    if (!activeCase) return '';
+    return activeCase.citations
+      .filter((cit) => cit.enabledByDefault)
+      .map((cit) => formatLegalCitationDisplayLine(cit.text))
+      .filter(Boolean)
+      .join('\n');
+  }, [activeCase]);
+
+  const citationsTextareaValue =
+    activeCase && citationsDraft?.caseId === activeCase.id
+      ? citationsDraft.text
+      : formattedCitationsFromCase;
+
+  const applyCitationsTextareaValue = useCallback(
+    (rawText: string, snapToCanonical = false) => {
+      if (!activeCase) return;
+      const parsedLines = parseLegalCitationsText(rawText);
+      setCitationsDraft(snapToCanonical ? null : { caseId: activeCase.id, text: rawText });
+      updateActiveCase((prev) => {
+        const existingEnabled = prev.citations.filter((c) => c.enabledByDefault);
+        const existingDisabled = prev.citations.filter((c) => !c.enabledByDefault);
+        const nextEnabled: LegalCitation[] = parsedLines.map((lineText, idx) => {
+          const matched = existingEnabled[idx];
+          return matched
+            ? { ...matched, text: lineText, enabledByDefault: true }
+            : {
+                id: `cit-line-${Date.now()}-${idx}`,
+                group: 'du-an',
+                industry: activePack.industry,
+                text: lineText,
+                enabledByDefault: true,
+              };
+        });
+        return {
+          ...prev,
+          citations: [...nextEnabled, ...existingDisabled],
+        };
+      });
+    },
+    [activeCase, activePack.industry, updateActiveCase]
+  );
+
+  const handleCitationsTextareaKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || !activeCase) return;
+    const el = e.currentTarget;
+    const start = el.selectionStart;
+    const end = el.selectionEnd;
+    const currentVal = citationsTextareaValue;
+    const before = currentVal.slice(0, start);
+    const after = currentVal.slice(end);
+    const formattedBefore = formatLegalCitationsTextarea(before);
+    const nextText = formattedBefore ? `${formattedBefore}\n${after}` : after;
+    const nextCursor = formattedBefore ? formattedBefore.length + 1 : 0;
+    e.preventDefault();
+    applyCitationsTextareaValue(nextText, false);
+    window.requestAnimationFrame(() => {
+      el.setSelectionRange(nextCursor, nextCursor);
+    });
+  };
+
+  const handleCitationsTextareaPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    if (!activeCase) return;
+    const pasted = e.clipboardData.getData('text');
+    if (!pasted || !/[\r\n]/.test(pasted)) return;
+    const el = e.currentTarget;
+    const start = el.selectionStart;
+    const end = el.selectionEnd;
+    const combined =
+      citationsTextareaValue.slice(0, start) + pasted + citationsTextareaValue.slice(end);
+    const formatted = formatLegalCitationsTextarea(combined);
+    e.preventDefault();
+    applyCitationsTextareaValue(formatted, true);
+  };
+
+  useEffect(() => {
+    if (!previewFullscreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !tiptapOverrideOpen) {
+        setPreviewFullscreen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [previewFullscreen, tiptapOverrideOpen]);
+
   const handleCreateCaseFromPack = async (pack: ContractPack) => {
     const selfParty = parties.find((p) => p.isDefaultSelf) || parties[0];
     const clientParty = parties.find((p) => p.id !== selfParty?.id) || parties[1];
@@ -306,6 +457,7 @@ export function ContractStudioView({
   const handleLoadDemoIntoCurrent = () => {
     if (!activeCase) return;
     const demo = createDemoContractCaseForPack(activePack);
+    setCitationsDraft(null);
     updateActiveCase((prev) => ({
       ...demo,
       id: prev.id,
@@ -523,11 +675,12 @@ export function ContractStudioView({
     const existingPlCount = cases.filter((c) => c.meta.contractNumber.includes(`PL`) && c.meta.contractNumber.includes(baseNum)).length;
     const plIndex = String(existingPlCount + 1).padStart(2, '0');
     const newNumber = `PL${plIndex}/${baseNum}`;
+    const signDisplay = splitIsoDate(activeCase.dates.signDate).full;
     const addendumCitation: LegalCitation = {
       id: `cit-pl-${crypto.randomUUID().slice(0, 8)}`,
       group: 'du-an',
       industry: activePack.industry,
-      text: `Căn cứ Hợp đồng số ${activeCase.meta.contractNumber} ký ngày ${activeCase.dates.signDate || todayIso} giữa ${activeCase.partyA.name || 'Bên A'} và ${activeCase.partyB.name || 'Bên B'}`,
+      text: `Hợp đồng số ${activeCase.meta.contractNumber} ký ngày ${signDisplay} giữa ${activeCase.partyA.name || 'Bên A'} và ${activeCase.partyB.name || 'Bên B'}`,
       enabledByDefault: true,
     };
     const addendumCase: ContractCase = {
@@ -545,8 +698,8 @@ export function ContractStudioView({
       },
       dates: {
         ...activeCase.dates,
-        negotiationDate: todayIso,
-        signDate: todayIso,
+        negotiationDate: activeCase.dates.negotiationDate ? todayIso : '',
+        signDate: activeCase.dates.signDate ? todayIso : '',
       },
       citations: [addendumCitation, ...activeCase.citations],
       docOverrides: {},
@@ -736,8 +889,8 @@ export function ContractStudioView({
               title={
                 user
                   ? isEn
-                    ? 'Sync contract directory & dossiers to MongoDB Cloud'
-                    : 'Đồng bộ Danh bạ, Kho hàng và Hồ sơ Hợp đồng lên MongoDB Cloud'
+                    ? 'Sync contract directory & dossiers to Cloud'
+                    : 'Đồng bộ Danh bạ, Kho hàng và Hồ sơ Hợp đồng lên đám mây'
                   : isEn
                   ? 'Sign in with Google to sync across devices'
                   : 'Đăng nhập Google để đồng bộ đa thiết bị (hiện đang lưu cục bộ trên trình duyệt)'
@@ -961,44 +1114,120 @@ export function ContractStudioView({
               />
 
               {/* Milestone Dates */}
-              <div className="space-y-2 border-t border-slate-200/70 dark:border-white/[0.08] pt-3">
-                <h3 className="text-xs font-medium text-slate-700 dark:text-slate-200">
-                  {isEn ? 'Timeline & Milestone Dates' : 'Các mốc ngày & Tiến độ thực hiện'}
-                </h3>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                  <TextInput
-                    label="Ngày BB Thương thảo"
-                    type="date"
-                    value={activeCase.dates.negotiationDate}
-                    onChange={(e) =>
-                      updateActiveCase((prev) => ({
-                        ...prev,
-                        dates: { ...prev.dates, negotiationDate: e.target.value },
-                      }))
-                    }
-                    maxLength={20}
-                  />
-                  <TextInput
-                    label="Ngày ký Hợp đồng"
-                    type="date"
-                    value={activeCase.dates.signDate}
-                    onChange={(e) => {
-                      const val = e.target.value;
+              <div className="space-y-2.5 border-t border-slate-200/70 dark:border-white/[0.08] pt-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-medium text-slate-700 dark:text-slate-200">
+                      {isEn ? 'Timeline & Milestone Dates' : 'Các mốc ngày & Tiến độ thực hiện'}
+                    </h3>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {isEn
+                        ? 'Leave any date blank to display as .../.../...... across previews and exported documents.'
+                        : 'Có thể để trống bất kỳ ngày nào — văn bản sẽ tự hiển thị định dạng .../.../...... để điền tay khi ký.'}
+                    </p>
+                  </div>
+                  <CompactButton
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => {
                       updateActiveCase((prev) => ({
                         ...prev,
                         dates: {
                           ...prev.dates,
-                          signDate: val,
-                          startDate: val,
-                          endDate: addDaysToIsoDate(val, prev.dates.durationDays),
+                          negotiationDate: '',
+                          signDate: '',
+                          startDate: '',
+                          endDate: '',
+                          handoverDate: '',
+                          liquidationDate: '',
+                          payment08aDate: '',
                         },
                       }));
+                      toast.success(
+                        isEn
+                          ? 'Cleared all dates — formatted as .../.../......'
+                          : 'Đã để trống toàn bộ ngày tháng (hiển thị .../.../......).'
+                      );
                     }}
-                    maxLength={20}
+                  >
+                    <X className="h-3 w-3" />
+                    <span>{isEn ? 'Clear all dates' : 'Để trống tất cả ngày'}</span>
+                  </CompactButton>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  <ContractDateField
+                    label={isEn ? 'Negotiation Date' : 'Ngày BB Thương thảo'}
+                    value={activeCase.dates.negotiationDate}
+                    isEn={isEn}
+                    onClear={() =>
+                      updateActiveCase((prev) => ({
+                        ...prev,
+                        dates: { ...prev.dates, negotiationDate: '' },
+                      }))
+                    }
+                    onChange={(val) =>
+                      updateActiveCase((prev) => ({
+                        ...prev,
+                        dates: { ...prev.dates, negotiationDate: val },
+                      }))
+                    }
+                  />
+                  <ContractDateField
+                    label={isEn ? 'Contract Signing Date' : 'Ngày ký Hợp đồng'}
+                    value={activeCase.dates.signDate}
+                    isEn={isEn}
+                    onClear={() =>
+                      updateActiveCase((prev) => ({
+                        ...prev,
+                        dates: { ...prev.dates, signDate: '' },
+                      }))
+                    }
+                    onChange={(val) =>
+                      updateActiveCase((prev) => ({
+                        ...prev,
+                        dates: val
+                          ? {
+                              ...prev.dates,
+                              signDate: val,
+                              startDate: val,
+                              endDate: addDaysToIsoDate(val, prev.dates.durationDays),
+                            }
+                          : {
+                              ...prev.dates,
+                              signDate: '',
+                            },
+                      }))
+                    }
+                  />
+                  <ContractDateField
+                    label={isEn ? 'Start Date' : 'Ngày bắt đầu thực hiện'}
+                    value={activeCase.dates.startDate}
+                    isEn={isEn}
+                    onClear={() =>
+                      updateActiveCase((prev) => ({
+                        ...prev,
+                        dates: { ...prev.dates, startDate: '' },
+                      }))
+                    }
+                    onChange={(val) =>
+                      updateActiveCase((prev) => ({
+                        ...prev,
+                        dates: {
+                          ...prev.dates,
+                          startDate: val,
+                          endDate: val
+                            ? addDaysToIsoDate(val, prev.dates.durationDays)
+                            : prev.dates.endDate,
+                        },
+                      }))
+                    }
                   />
                   <TextInput
-                    label="Thời hạn (số ngày)"
+                    label={isEn ? 'Duration (days)' : 'Thời hạn (số ngày)'}
                     type="number"
+                    showCount={false}
                     value={String(activeCase.dates.durationDays)}
                     onChange={(e) => {
                       const days = Math.max(0, Number(e.target.value) || 0);
@@ -1007,51 +1236,90 @@ export function ContractStudioView({
                         dates: {
                           ...prev.dates,
                           durationDays: days,
-                          endDate: addDaysToIsoDate(prev.dates.startDate || prev.dates.signDate, days),
+                          endDate: prev.dates.startDate
+                            ? addDaysToIsoDate(prev.dates.startDate, days)
+                            : prev.dates.endDate,
                         },
                       }));
                     }}
                     maxLength={6}
                   />
-                  <TextInput
-                    label="Ngày hoàn thành dự kiến"
-                    type="date"
+                  <ContractDateField
+                    label={isEn ? 'Expected Completion Date' : 'Ngày hoàn thành dự kiến'}
                     value={activeCase.dates.endDate}
-                    onChange={(e) =>
+                    isEn={isEn}
+                    onClear={() =>
                       updateActiveCase((prev) => ({
                         ...prev,
-                        dates: { ...prev.dates, endDate: e.target.value },
+                        dates: { ...prev.dates, endDate: '' },
                       }))
                     }
-                    maxLength={20}
+                    onChange={(val) =>
+                      updateActiveCase((prev) => ({
+                        ...prev,
+                        dates: { ...prev.dates, endDate: val },
+                      }))
+                    }
                   />
-                  <TextInput
-                    label="Ngày Nghiệm thu (BBNT)"
-                    type="date"
+                  <ContractDateField
+                    label={isEn ? 'Handover / Acceptance Date' : 'Ngày Nghiệm thu (BBNT)'}
                     value={activeCase.dates.handoverDate}
-                    onChange={(e) =>
+                    isEn={isEn}
+                    onClear={() =>
                       updateActiveCase((prev) => ({
                         ...prev,
-                        dates: { ...prev.dates, handoverDate: e.target.value },
+                        dates: { ...prev.dates, handoverDate: '' },
                       }))
                     }
-                    maxLength={20}
+                    onChange={(val) =>
+                      updateActiveCase((prev) => ({
+                        ...prev,
+                        dates: { ...prev.dates, handoverDate: val },
+                      }))
+                    }
                   />
-                  <TextInput
-                    label="Ngày Thanh lý & Mẫu 08a"
-                    type="date"
+                  <ContractDateField
+                    label={isEn ? 'Liquidation Date' : 'Ngày Thanh lý'}
                     value={activeCase.dates.liquidationDate}
-                    onChange={(e) =>
+                    isEn={isEn}
+                    onClear={() =>
+                      updateActiveCase((prev) => ({
+                        ...prev,
+                        dates: { ...prev.dates, liquidationDate: '' },
+                      }))
+                    }
+                    onChange={(val) =>
                       updateActiveCase((prev) => ({
                         ...prev,
                         dates: {
                           ...prev.dates,
-                          liquidationDate: e.target.value,
-                          payment08aDate: e.target.value,
+                          liquidationDate: val,
+                          payment08aDate:
+                            val &&
+                            (!prev.dates.payment08aDate ||
+                              prev.dates.payment08aDate === prev.dates.liquidationDate)
+                              ? val
+                              : prev.dates.payment08aDate,
                         },
                       }))
                     }
-                    maxLength={20}
+                  />
+                  <ContractDateField
+                    label={isEn ? 'Payment Form 08a Date' : 'Ngày Mẫu 08a / Quyết toán'}
+                    value={activeCase.dates.payment08aDate}
+                    isEn={isEn}
+                    onClear={() =>
+                      updateActiveCase((prev) => ({
+                        ...prev,
+                        dates: { ...prev.dates, payment08aDate: '' },
+                      }))
+                    }
+                    onChange={(val) =>
+                      updateActiveCase((prev) => ({
+                        ...prev,
+                        dates: { ...prev.dates, payment08aDate: val },
+                      }))
+                    }
                   />
                 </div>
               </div>
@@ -1516,104 +1784,242 @@ export function ContractStudioView({
           {/* STEP 3: LEGAL CITATIONS */}
           {activeStep === 'citations' && (
             <div className="space-y-3">
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                {isEn
-                  ? 'Toggle legal citations dynamically. All checked items are automatically expanded into {{#can_cu}} blocks across Negotiation & Contract documents.'
-                  : 'Bật/tắt căn cứ pháp lý (Luật, Nghị định) và thêm Quyết định riêng của gói thầu. Các mục đã chọn tự động đồng bộ vào BB Thương thảo & Hợp đồng.'}
-              </p>
-
-              <div className="space-y-2 max-h-[340px] overflow-y-auto pr-1">
-                {activeCase.citations.map((cit, idx) => (
-                  <div
-                    key={cit.id}
-                    className="glass-surface rounded-lg p-2.5 flex items-start gap-2.5"
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-slate-500 dark:text-slate-400 flex-1 min-w-[200px]">
+                  {isEn
+                    ? 'Enter legal citations one per line — auto-formatted by newline and synced into Negotiation & Contract documents.'
+                    : 'Nhập hoặc dán nhiều căn cứ pháp lý (mỗi dòng 1 căn cứ) — hệ thống tự chuẩn hóa theo dòng xuống hàng và đồng bộ ngay vào BB Thương thảo & Hợp đồng.'}
+                </p>
+                <div className="flex items-center gap-1.5">
+                  <CompactButton
+                    type="button"
+                    variant={citationsEditorMode === 'textarea' ? 'primary' : 'secondary'}
+                    size="xs"
+                    onClick={() => {
+                      setCitationsDraft(null);
+                      setCitationsEditorMode('textarea');
+                    }}
                   >
-                    <input
-                      type="checkbox"
-                      checked={cit.enabledByDefault}
-                      onChange={(e) =>
-                        updateActiveCase((prev) => ({
-                          ...prev,
-                          citations: prev.citations.map((c) =>
-                            c.id === cit.id ? { ...c, enabledByDefault: e.target.checked } : c
-                          ),
-                        }))
-                      }
-                      className="mt-1 rounded border-slate-300"
-                    />
-                    <div className="flex-1 min-w-0 space-y-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                          {cit.group === 'chung' ? 'Văn bản chung' : 'QĐ gói thầu'}
+                    <AlignLeft className="h-3.5 w-3.5" />
+                    <span>{isEn ? 'TextArea (By line)' : 'Soạn TextArea'}</span>
+                  </CompactButton>
+                  <CompactButton
+                    type="button"
+                    variant={citationsEditorMode === 'list' ? 'primary' : 'secondary'}
+                    size="xs"
+                    onClick={() => {
+                      setCitationsDraft(null);
+                      setCitationsEditorMode('list');
+                    }}
+                  >
+                    <ListChecks className="h-3.5 w-3.5" />
+                    <span>
+                      {isEn
+                        ? `Checklist (${activeCase.citations.length})`
+                        : `Danh sách (${activeCase.citations.length})`}
+                    </span>
+                  </CompactButton>
+                </div>
+              </div>
+
+              {citationsEditorMode === 'textarea' ? (
+                <div className="space-y-2.5">
+                  <TextArea
+                    label={
+                      isEn
+                        ? 'Legal Basis (1 citation per line — auto-formats on Enter / Paste / Blur)'
+                        : 'Nội dung Căn cứ pháp lý (mỗi dòng 1 căn cứ — tự format khi Enter / Dán / Rời ô)'
+                    }
+                    value={citationsTextareaValue}
+                    onChange={(e) => applyCitationsTextareaValue(e.target.value, false)}
+                    onKeyDown={handleCitationsTextareaKeyDown}
+                    onPaste={handleCitationsTextareaPaste}
+                    onBlur={() => {
+                      const formatted = formatLegalCitationsTextarea(citationsTextareaValue);
+                      applyCitationsTextareaValue(formatted, true);
+                    }}
+                    rows={9}
+                    maxLength={6000}
+                    placeholder={
+                      isEn
+                        ? 'Enter each legal basis on a new line...\nExample:\nCivil Code No. 91/2015/QH13\nDecision No. 128/QD-UBND approving contractor selection'
+                        : 'Nhập hoặc dán mỗi căn cứ trên một dòng, nhấn Enter để tự định dạng...\nVD:\nBộ luật Dân sự số 91/2015/QH13 ngày 24/11/2015\nQuyết định số 128/QĐ-UBND ngày .../.../...... về việc phê duyệt kết quả lựa chọn nhà thầu'
+                    }
+                    hint={
+                      isEn
+                        ? 'Auto-removes duplicate bullets, "Căn cứ" prefixes, blank lines, and extra semicolons.'
+                        : 'Tự động chuẩn hóa về dạng "- Căn cứ ...;", bỏ dòng trống, dấu đầu dòng và chữ "Căn cứ" bị lặp.'
+                    }
+                  />
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono-tabular">
+                      {isEn
+                        ? `Active: ${activeCase.citations.filter((c) => c.enabledByDefault).length} citations`
+                        : `Đang áp dụng: ${activeCase.citations.filter((c) => c.enabledByDefault).length} căn cứ`}
+                      {activeCase.citations.some((c) => !c.enabledByDefault) && (
+                        <span>
+                          {' '}
+                          ·{' '}
+                          {isEn
+                            ? `${activeCase.citations.filter((c) => !c.enabledByDefault).length} hidden`
+                            : `${activeCase.citations.filter((c) => !c.enabledByDefault).length} đang ẩn`}
                         </span>
-                        <span className="text-[10px] text-slate-400 font-mono-tabular">#{idx + 1}</span>
-                      </div>
-                      <input
-                        type="text"
-                        value={cit.text}
-                        maxLength={600}
-                        onChange={(e) =>
-                          updateActiveCase((prev) => ({
-                            ...prev,
-                            citations: prev.citations.map((c) =>
-                              c.id === cit.id ? { ...c, text: e.target.value } : c
-                            ),
-                          }))
-                        }
-                        className="w-full h-7 px-2 rounded border border-slate-200/80 dark:border-white/10 bg-white/70 dark:bg-slate-900/60 text-xs text-slate-800 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
-                      />
-                    </div>
+                      )}
+                    </span>
+
                     <CompactButton
                       type="button"
-                      variant="danger"
+                      variant="secondary"
                       size="xs"
-                      onClick={() =>
-                        updateActiveCase((prev) => ({
-                          ...prev,
-                          citations: prev.citations.filter((c) => c.id !== cit.id),
-                        }))
-                      }
+                      onClick={() => {
+                        const formatted = formatLegalCitationsTextarea(citationsTextareaValue);
+                        applyCitationsTextareaValue(formatted, true);
+                        toast.success(
+                          isEn
+                            ? 'Formatted legal citations by newline.'
+                            : 'Đã chuẩn hóa toàn bộ căn cứ theo từng dòng.'
+                        );
+                      }}
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
+                      <Sparkles className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                      <span>{isEn ? 'Auto-format lines' : 'Chuẩn hóa theo dòng'}</span>
                     </CompactButton>
                   </div>
-                ))}
-              </div>
-
-              <div className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-200/70 dark:border-white/[0.08]">
-                <div className="flex-1 min-w-[240px]">
-                  <TextInput
-                    label="Thêm Quyết định / Căn cứ riêng của gói thầu"
-                    value={newCitationText}
-                    onChange={(e) => setNewCitationText(e.target.value)}
-                    maxLength={600}
-                    placeholder="VD: Quyết định số 128/QĐ-UBND ngày ... về việc phê duyệt kết quả lựa chọn nhà thầu"
-                  />
                 </div>
-                <CompactButton
-                  type="button"
-                  variant="primary"
-                  size="sm"
-                  disabled={!newCitationText.trim()}
-                  onClick={() => {
-                    const next: LegalCitation = {
-                      id: `cit-custom-${Date.now()}`,
-                      group: 'du-an',
-                      industry: activePack.industry,
-                      text: newCitationText.trim(),
-                      enabledByDefault: true,
-                    };
-                    updateActiveCase((prev) => ({
-                      ...prev,
-                      citations: [...prev.citations, next],
-                    }));
-                    setNewCitationText('');
-                  }}
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>Thêm căn cứ</span>
-                </CompactButton>
-              </div>
+              ) : (
+                <>
+                  <div className="space-y-2 max-h-[320px] overflow-y-auto pr-1">
+                    {activeCase.citations.map((cit, idx) => (
+                      <div
+                        key={cit.id}
+                        className="glass-surface rounded-lg p-2.5 flex items-start gap-2.5"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={cit.enabledByDefault}
+                          onChange={(e) =>
+                            updateActiveCase((prev) => ({
+                              ...prev,
+                              citations: prev.citations.map((c) =>
+                                c.id === cit.id ? { ...c, enabledByDefault: e.target.checked } : c
+                              ),
+                            }))
+                          }
+                          className="mt-1 rounded border-slate-300"
+                        />
+                        <div className="flex-1 min-w-0 space-y-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                              {cit.group === 'chung' ? 'Văn bản chung' : 'QĐ gói thầu'}
+                            </span>
+                            <span className="text-[10px] text-slate-400 font-mono-tabular">#{idx + 1}</span>
+                          </div>
+                          <TextArea
+                            value={cit.text}
+                            rows={2}
+                            maxLength={600}
+                            showCount={false}
+                            onChange={(e) =>
+                              updateActiveCase((prev) => ({
+                                ...prev,
+                                citations: prev.citations.map((c) =>
+                                  c.id === cit.id ? { ...c, text: e.target.value } : c
+                                ),
+                              }))
+                            }
+                            onBlur={() =>
+                              updateActiveCase((prev) => ({
+                                ...prev,
+                                citations: prev.citations.map((c) =>
+                                  c.id === cit.id
+                                    ? { ...c, text: normalizeLegalCitationLine(c.text) || c.text.trim() }
+                                    : c
+                                ),
+                              }))
+                            }
+                          />
+                        </div>
+                        <CompactButton
+                          type="button"
+                          variant="danger"
+                          size="xs"
+                          onClick={() =>
+                            updateActiveCase((prev) => ({
+                              ...prev,
+                              citations: prev.citations.filter((c) => c.id !== cit.id),
+                            }))
+                          }
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </CompactButton>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="space-y-2 pt-2 border-t border-slate-200/70 dark:border-white/[0.08]">
+                    <TextArea
+                      label={
+                        isEn
+                          ? 'Add legal basis / decisions (one per line)'
+                          : 'Thêm nhanh nhiều Quyết định / Căn cứ (mỗi dòng 1 căn cứ)'
+                      }
+                      value={newCitationText}
+                      onChange={(e) => setNewCitationText(e.target.value)}
+                      rows={3}
+                      maxLength={3000}
+                      placeholder={
+                        isEn
+                          ? 'Paste or type multiple lines...'
+                          : 'VD:\nQuyết định số 128/QĐ-UBND ngày .../.../...... về việc phê duyệt kết quả lựa chọn nhà thầu\nTờ trình số 45/TTr-KHTH ngày .../.../......'
+                      }
+                    />
+                    <div className="flex items-center justify-end gap-2">
+                      <CompactButton
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        disabled={!newCitationText.trim()}
+                        onClick={() => setNewCitationText(formatLegalCitationsTextarea(newCitationText))}
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        <span>{isEn ? 'Format' : 'Chuẩn hóa'}</span>
+                      </CompactButton>
+                      <CompactButton
+                        type="button"
+                        variant="primary"
+                        size="sm"
+                        disabled={parseLegalCitationsText(newCitationText).length === 0}
+                        onClick={() => {
+                          const lines = parseLegalCitationsText(newCitationText);
+                          if (lines.length === 0) return;
+                          const nowTs = Date.now();
+                          const created: LegalCitation[] = lines.map((line, i) => ({
+                            id: `cit-custom-${nowTs}-${i}`,
+                            group: 'du-an',
+                            industry: activePack.industry,
+                            text: line,
+                            enabledByDefault: true,
+                          }));
+                          updateActiveCase((prev) => ({
+                            ...prev,
+                            citations: [...prev.citations, ...created],
+                          }));
+                          setNewCitationText('');
+                          toast.success(
+                            isEn
+                              ? `Added ${created.length} legal citation(s).`
+                              : `Đã chuẩn hóa và thêm ${created.length} căn cứ mới.`
+                          );
+                        }}
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>{isEn ? 'Add citations' : 'Thêm căn cứ'}</span>
+                      </CompactButton>
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
           )}
 
@@ -2032,29 +2438,41 @@ export function ContractStudioView({
           className="xl:col-span-5"
           bodyClassName="flex flex-col gap-3 min-h-0"
         >
-          {/* Document Tabs */}
-          <div className="flex flex-wrap items-center gap-1 border-b border-slate-200/70 dark:border-white/[0.08] pb-2">
-            {activePack.documents.map((doc) => {
-              const active = activePreviewDoc?.code === doc.code;
-              const isOverridden = Boolean(activeCase.docOverrides?.[doc.code]?.trim());
-              return (
-                <button
-                  key={doc.id}
-                  type="button"
-                  onClick={() => setPreviewDocCode(doc.code)}
-                  className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-md text-xs font-normal transition-colors ${
-                    active
-                      ? 'bg-blue-600/15 text-blue-700 dark:text-blue-300 border border-blue-500/30'
-                      : 'text-slate-600 dark:text-slate-400 border border-transparent hover:bg-slate-200/50 dark:hover:bg-slate-800/60'
-                  }`}
-                >
-                  <span>{doc.shortLabel}</span>
-                  {isOverridden && (
-                    <span className="h-1.5 w-1.5 rounded-full bg-amber-500" title="Đã tùy chỉnh Tiptap" />
-                  )}
-                </button>
-              );
-            })}
+          {/* Document Tabs + Fullscreen Toggle */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 dark:border-white/[0.08] pb-2">
+            <div className="flex flex-wrap items-center gap-1 min-w-0">
+              {activePack.documents.map((doc) => {
+                const active = activePreviewDoc?.code === doc.code;
+                const isOverridden = Boolean(activeCase.docOverrides?.[doc.code]?.trim());
+                return (
+                  <button
+                    key={doc.id}
+                    type="button"
+                    onClick={() => setPreviewDocCode(doc.code)}
+                    className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-md text-xs font-normal transition-colors ${
+                      active
+                        ? 'bg-blue-600/15 text-blue-700 dark:text-blue-300 border border-blue-500/30'
+                        : 'text-slate-600 dark:text-slate-400 border border-transparent hover:bg-slate-200/50 dark:hover:bg-slate-800/60'
+                    }`}
+                  >
+                    <span>{doc.shortLabel}</span>
+                    {isOverridden && (
+                      <span className="h-1.5 w-1.5 rounded-full bg-amber-500" title="Đã tùy chỉnh Tiptap" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            <CompactButton
+              type="button"
+              variant="ghost"
+              size="xs"
+              onClick={() => setPreviewFullscreen(true)}
+              title={isEn ? 'Fullscreen preview' : 'Xem trước toàn màn hình'}
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">{isEn ? 'Fullscreen' : 'Toàn màn hình'}</span>
+            </CompactButton>
           </div>
 
           {/* Completeness Guard Bar */}
@@ -2202,6 +2620,164 @@ export function ContractStudioView({
           </div>
         </BentoCard>
       </div>
+
+      {/* Fullscreen A4 Contract Preview Portal */}
+      {previewFullscreen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={activePreviewDoc?.title || (isEn ? 'Contract Preview' : 'Xem trước hợp đồng')}
+            className="fixed inset-0 z-50 flex flex-col bg-slate-200/95 dark:bg-slate-950/95 backdrop-blur-md"
+          >
+            {/* Fullscreen Header Toolbar */}
+            <div className="shrink-0 border-b border-slate-300/80 dark:border-white/10 bg-white/90 dark:bg-slate-900/90 px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                <div className="flex items-center gap-1.5 pr-2 border-r border-slate-200/80 dark:border-white/10">
+                  <FileText className="h-4 w-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                  <span className="text-xs font-medium text-slate-800 dark:text-slate-100 truncate max-w-[180px] sm:max-w-[260px]">
+                    {activePreviewDoc?.title || activeCase.title}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1">
+                  {activePack.documents.map((doc) => {
+                    const active = activePreviewDoc?.code === doc.code;
+                    const isOverridden = Boolean(activeCase.docOverrides?.[doc.code]?.trim());
+                    return (
+                      <button
+                        key={doc.id}
+                        type="button"
+                        onClick={() => setPreviewDocCode(doc.code)}
+                        className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-md text-xs font-normal transition-colors ${
+                          active
+                            ? 'bg-blue-600/15 text-blue-700 dark:text-blue-300 border border-blue-500/30'
+                            : 'text-slate-600 dark:text-slate-400 border border-transparent hover:bg-slate-200/60 dark:hover:bg-slate-800/60'
+                        }`}
+                      >
+                        <span>{doc.shortLabel}</span>
+                        {isOverridden && (
+                          <span className="h-1.5 w-1.5 rounded-full bg-amber-500" title="Đã tùy chỉnh Tiptap" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {/* Zoom Controls */}
+                <div className="inline-flex items-center gap-1 rounded-md border border-slate-200/80 dark:border-white/10 bg-slate-100/70 dark:bg-slate-950/60 px-1 py-0.5">
+                  <CompactButton
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    disabled={previewZoom <= 75}
+                    onClick={() => setPreviewZoom((z) => Math.max(75, z - 15))}
+                    title={isEn ? 'Zoom out' : 'Thu nhỏ'}
+                  >
+                    <ZoomOut className="h-3.5 w-3.5" />
+                  </CompactButton>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewZoom(100)}
+                    className="px-1.5 text-[11px] font-mono-tabular text-slate-600 dark:text-slate-300 hover:text-blue-600"
+                    title={isEn ? 'Reset zoom to 100%' : 'Đặt lại 100%'}
+                  >
+                    {previewZoom}%
+                  </button>
+                  <CompactButton
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    disabled={previewZoom >= 145}
+                    onClick={() => setPreviewZoom((z) => Math.min(145, z + 15))}
+                    title={isEn ? 'Zoom in' : 'Phóng to'}
+                  >
+                    <ZoomIn className="h-3.5 w-3.5" />
+                  </CompactButton>
+                </div>
+
+                <CompactButton
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    if (!activePreviewDoc) return;
+                    setTiptapDraftHtml(buildContractDocumentPreviewHtml(activePreviewDoc, activeCase));
+                    setTiptapOverrideOpen(true);
+                  }}
+                >
+                  <Edit3 className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                  <span className="hidden md:inline">{isEn ? 'Edit Tiptap' : 'Sửa Tiptap'}</span>
+                </CompactButton>
+
+                <CompactButton
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={exportingMode !== null}
+                  onClick={handleExportSingle}
+                >
+                  {exportingMode === 'single' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Download className="h-3.5 w-3.5" />
+                  )}
+                  <span className="hidden sm:inline">.docx</span>
+                </CompactButton>
+
+                <CompactButton
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  disabled={exportingMode !== null || enabledDocsCount === 0}
+                  onClick={handleExportBundleZip}
+                >
+                  {exportingMode === 'zip' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <FileArchive className="h-3.5 w-3.5" />
+                  )}
+                  <span className="hidden sm:inline">
+                    {isEn ? `Bundle (${enabledDocsCount})` : `Trọn bộ (${enabledDocsCount})`}
+                  </span>
+                </CompactButton>
+
+                <CompactButton
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setPreviewFullscreen(false)}
+                >
+                  <Minimize2 className="h-3.5 w-3.5" />
+                  <span>{isEn ? 'Exit (Esc)' : 'Thoát (Esc)'}</span>
+                </CompactButton>
+              </div>
+            </div>
+
+            {/* Fullscreen Scrollable A4 Sheet Container */}
+            <div className="flex-1 min-h-0 overflow-auto p-4 sm:p-8">
+              <div
+                className="mx-auto bg-white text-slate-900 rounded-md border border-slate-300/90 shadow-2xl px-6 py-8 sm:px-14 sm:py-12 transition-[width] duration-150"
+                style={{
+                  width: `min(100%, ${Math.round((794 * previewZoom) / 100)}px)`,
+                  minHeight: '1123px',
+                }}
+              >
+                <div
+                  className="prose prose-sm max-w-none leading-relaxed [&_table]:w-full [&_table]:border-collapse [&_th]:border [&_th]:border-slate-400 [&_td]:border [&_td]:border-slate-300"
+                  style={{
+                    fontFamily: '"Times New Roman", Times, Georgia, serif',
+                    fontSize: `${Math.round((14 * previewZoom) / 100)}px`,
+                  }}
+                  dangerouslySetInnerHTML={{ __html: previewHtmlSafe }}
+                />
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* Per-Document Tiptap Override Modal (with Live Inline Spellcheck) */}
       <Modal

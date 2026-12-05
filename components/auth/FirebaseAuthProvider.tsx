@@ -160,7 +160,7 @@ export function FirebaseAuthProvider({ children }: { children: ReactNode }) {
       if (code === 'auth/popup-blocked') {
         setAuthError('Trình duyệt đang chặn cửa sổ đăng nhập Google. Hãy cho phép popup rồi thử lại.');
       } else if (code === 'auth/unauthorized-domain') {
-        setAuthError('Tên miền hiện tại chưa được cấp phép trong Firebase Auth Authorized Domains.');
+        setAuthError('Tên miền hiện tại chưa được cấp phép đăng nhập Google. Vui lòng liên hệ quản trị viên.');
       } else {
         setAuthError(
           err instanceof Error ? err.message : 'Đăng nhập Google không thành công. Vui lòng thử lại.'

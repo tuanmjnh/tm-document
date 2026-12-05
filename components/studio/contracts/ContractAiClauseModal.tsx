@@ -19,6 +19,7 @@ import { chromeTranslateText } from '@/lib/ai/chrome-ai-service';
 import type { UserAiProvider } from '@/shared/providers/catalog';
 import {
   computeContractTotals,
+  splitIsoDate,
   type ClauseBlock,
   type ContractCase,
   type ContractPack,
@@ -121,7 +122,7 @@ export function ContractAiClauseModal({
       `Bên A: ${activeCase.partyA.name} (MST: ${activeCase.partyA.taxCode || 'chưa có'})`,
       `Bên B: ${activeCase.partyB.name} (MST: ${activeCase.partyB.taxCode || 'chưa có'})`,
       `Tổng giá trị: ${totals.totalValueFormatted} đồng (${totals.totalValueWords})`,
-      `Thời gian thực hiện: ${activeCase.dates.durationDays} ngày (từ ${activeCase.dates.startDate} đến ${activeCase.dates.endDate})`,
+      `Thời gian thực hiện: ${activeCase.dates.durationDays} ngày (từ ${splitIsoDate(activeCase.dates.startDate).full} đến ${splitIsoDate(activeCase.dates.endDate).full})`,
       `Thanh toán: ${activeCase.meta.paymentMethod}, trong vòng ${activeCase.meta.paymentTermDays} ngày. Tạm ứng: ${activeCase.meta.advanceNote}`,
       `Số hạng mục hàng hóa/dịch vụ: ${activeCase.items.length}`,
       `Các điều khoản hiện có:\n${clausesSummary || '(Chưa có điều khoản)'}`,

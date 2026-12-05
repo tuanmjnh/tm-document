@@ -241,6 +241,13 @@ export function formatVnNumber(value: number): string {
   return safe.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 }
 
+export const EMPTY_CONTRACT_DATE_PARTS = {
+  day: '...',
+  month: '...',
+  year: '......',
+  full: '.../.../......',
+} as const;
+
 export function splitIsoDate(iso: string): { day: string; month: string; year: string; full: string } {
   const clean = (iso || '').trim();
   const isoMatch = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(clean);
@@ -257,7 +264,63 @@ export function splitIsoDate(iso: string): { day: string; month: string; year: s
     const year = vnMatch[3];
     return { day, month, year, full: `${day}/${month}/${year}` };
   }
-  return { day: '...', month: '...', year: '2026', full: '.../.../2026' };
+  return { ...EMPTY_CONTRACT_DATE_PARTS };
+}
+
+/**
+ * Strips leading list markers ("-", "•", "1."), duplicate "Căn cứ" prefixes,
+ * and trailing semicolons/periods so every citation renders cleanly as "- Căn cứ <text>;".
+ */
+export function normalizeLegalCitationLine(raw: string): string {
+  let clean = String(raw || '')
+    .replace(/\u00a0/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!clean) return '';
+
+  let prev = '';
+  while (clean !== prev) {
+    prev = clean;
+    clean = clean
+      .replace(/^(?:[-–—•*+]\s*|\d+[.)]\s*)+/, '')
+      .replace(/^căn\s+cứ(?:[\s:,-]+|$)/i, '')
+      .trim();
+  }
+
+  clean = clean
+    .replace(/[;,\s]+$/, '')
+    .replace(/(?<!\.)\.\s*$/, '')
+    .replace(/[;,\s]+$/, '')
+    .trim();
+  return clean;
+}
+
+/**
+ * Splits a multi-line textarea value by newline and normalizes each legal citation line.
+ */
+export function parseLegalCitationsText(rawText: string): string[] {
+  return String(rawText || '')
+    .split(/\r?\n/)
+    .map((line) => normalizeLegalCitationLine(line))
+    .filter(Boolean);
+}
+
+/**
+ * Formats a single legal citation line for display in the textarea ("- Căn cứ ...;").
+ */
+export function formatLegalCitationDisplayLine(raw: string): string {
+  const core = normalizeLegalCitationLine(raw);
+  return core ? `- Căn cứ ${core};` : '';
+}
+
+/**
+ * Formats an entire multi-line legal citations textarea into crisp newline-delimited lines.
+ */
+export function formatLegalCitationsTextarea(rawText: string): string {
+  return parseLegalCitationsText(rawText)
+    .map((line) => `- Căn cứ ${line};`)
+    .join('\n');
 }
 
 export function addDaysToIsoDate(iso: string, days: number): string {
@@ -366,14 +429,11 @@ export function buildContractRenderPayload(contractCase: ContractCase): Contract
   const totals = computeContractTotals(contractCase);
   const bbtt = splitIsoDate(contractCase.dates.negotiationDate);
   const sign = splitIsoDate(contractCase.dates.signDate);
-  const start = splitIsoDate(contractCase.dates.startDate || contractCase.dates.signDate);
-  const end = splitIsoDate(
-    contractCase.dates.endDate ||
-      addDaysToIsoDate(contractCase.dates.startDate || contractCase.dates.signDate, contractCase.dates.durationDays)
-  );
+  const start = splitIsoDate(contractCase.dates.startDate);
+  const end = splitIsoDate(contractCase.dates.endDate);
   const bbnt = splitIsoDate(contractCase.dates.handoverDate);
   const tl = splitIsoDate(contractCase.dates.liquidationDate);
-  const m08 = splitIsoDate(contractCase.dates.payment08aDate || contractCase.dates.liquidationDate);
+  const m08 = splitIsoDate(contractCase.dates.payment08aDate);
 
   const scalars: Record<string, string> = {
     ten_goi_thau: contractCase.meta.packageName || contractCase.title,
@@ -400,9 +460,11 @@ export function buildContractRenderPayload(contractCase: ContractCase): Contract
     ngay_thanh_ly_ngay: tl.day,
     ngay_thanh_ly_thang: tl.month,
     ngay_thanh_ly_nam: tl.year,
+    ngay_thanh_ly_full: tl.full,
     ngay_08a_ngay: m08.day,
     ngay_08a_thang: m08.month,
     ngay_08a_nam: m08.year,
+    ngay_08a_full: m08.full,
 
     ben_a_ten: contractCase.partyA.name,
     ben_a_ten_upper: (contractCase.partyA.name || '').toLocaleUpperCase('vi-VN'),
@@ -468,8 +530,10 @@ export function buildContractRenderPayload(contractCase: ContractCase): Contract
   };
 
   const can_cu = contractCase.citations
-    .filter((cit) => cit.enabledByDefault && cit.text.trim())
-    .map((cit) => ({ noi_dung_can_cu: cit.text.trim() }));
+    .filter((cit) => cit.enabledByDefault)
+    .map((cit) => normalizeLegalCitationLine(cit.text))
+    .filter(Boolean)
+    .map((noi_dung_can_cu) => ({ noi_dung_can_cu }));
 
   const items = totals.itemRows.map((r) => ({
     stt: r.stt,

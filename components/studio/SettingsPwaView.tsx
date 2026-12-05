@@ -578,8 +578,8 @@ export function SettingsPwaView({
                   <li>
                     •{' '}
                     {isEn
-                      ? 'Google Sign-In & MongoDB Cloud Backup sync'
-                      : 'Đăng nhập Google & đồng bộ bản sao lưu đám mây MongoDB'}
+                      ? 'Google Sign-In & Cloud Backup sync'
+                      : 'Đăng nhập Google & đồng bộ bản sao lưu đám mây'}
                   </li>
                   <li>
                     •{' '}
