@@ -274,13 +274,14 @@ async function buildSampleQuotationDocx() {
         <w:gridCol w:w="1000"/>
       </w:tblGrid>
       <w:tr>
-        <w:trPr><w:tblHeader/></w:trPr>
+        <w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>
         <w:tc><w:tcPr><w:shd w:val="clear" w:fill="1B365D"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>STT</w:t></w:r></w:p></w:tc>
         <w:tc><w:tcPr><w:shd w:val="clear" w:fill="1B365D"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>Hàng hóa</w:t></w:r></w:p></w:tc>
         <w:tc><w:tcPr><w:shd w:val="clear" w:fill="1B365D"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>Model</w:t></w:r></w:p></w:tc>
         <w:tc><w:tcPr><w:shd w:val="clear" w:fill="1B365D"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>SL</w:t></w:r></w:p></w:tc>
       </w:tr>
       <w:tr>
+        <w:trPr><w:cantSplit/></w:trPr>
         <w:tc><w:tcPr><w:shd w:val="clear" w:fill="DCE6F1"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>I</w:t></w:r></w:p></w:tc>
         <w:tc><w:tcPr><w:gridSpan w:val="3"/><w:shd w:val="clear" w:fill="DCE6F1"/></w:tcPr><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Hệ thống LED</w:t></w:r></w:p></w:tc>
       </w:tr>
@@ -295,6 +296,7 @@ async function buildSampleQuotationDocx() {
         <w:tc><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:t>700</w:t></w:r></w:p></w:tc>
       </w:tr>
       <w:tr>
+        <w:trPr><w:cantSplit/></w:trPr>
         <w:tc><w:tcPr><w:gridSpan w:val="4"/><w:shd w:val="clear" w:fill="EEF3F8"/></w:tcPr><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>TỔNG CỘNG</w:t></w:r></w:p></w:tc>
       </w:tr>
     </w:tbl>
@@ -305,11 +307,12 @@ async function buildSampleQuotationDocx() {
         </w:tblBorders>
       </w:tblPr>
       <w:tr>
+        <w:trPr><w:cantSplit/></w:trPr>
         <w:tc><w:p><w:r><w:t>Điều kiện thương mại</w:t></w:r></w:p></w:tc>
         <w:tc><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>ĐẠI DIỆN CÔNG TY</w:t></w:r></w:p></w:tc>
       </w:tr>
     </w:tbl>
-    <w:sectPr><w:pgMar w:top="850" w:right="850" w:bottom="850" w:left="850"/></w:sectPr>
+    <w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="850" w:right="850" w:bottom="850" w:left="850"/></w:sectPr>
   </w:body>
 </w:document>`
   );
@@ -389,6 +392,58 @@ test('parseDocxBuffer + renderDocModel exports multi-table quotation DOCX cleanl
   const htmlRes = await renderDocModel(model, 'html');
   assert.match(htmlRes.previewText || '', /<thead>/);
   assert.match(htmlRes.previewText || '', /colspan="3"/);
+});
+
+test('extractDocxLayoutHints and chooseNextPageBreakY honor Word pgSz, pgMar, tblHeader, and per-row cantSplit', async () => {
+  const buf = await buildSampleQuotationDocx();
+  const hints = await extractDocxLayoutHints(buf);
+
+  assert.equal(Math.round(hints.pageWidthPt || 0), 595);
+  assert.equal(Math.round(hints.pageHeightPt || 0), 842);
+  assert.equal(hints.marginsPt?.top, 42.5);
+  assert.equal(hints.marginsPt?.bottom, 42.5);
+  assert.equal(hints.tables.length, 3);
+  assert.equal(hints.tables[1].hasHeaderRepeat, true);
+  assert.equal(hints.tables[1].rows.length, 4);
+  assert.equal(hints.tables[1].rows[0].isHeader, true);
+  assert.equal(hints.tables[1].rows[0].cantSplit, true);
+  assert.equal(hints.tables[1].rows[1].cantSplit, true);
+  assert.equal(hints.tables[1].rows[2].cantSplit, false);
+  assert.equal(hints.tables[1].rows[3].cantSplit, true);
+  assert.equal(hints.tables[2].rows[0].cantSplit, true);
+
+  // Splittable row (cantSplit=false) breaks at the lowest clean visual line <= idealEndY
+  const splitCut = chooseNextPageBreakY({
+    curY: 0,
+    canvasHeight: 10000,
+    maxSlicePx: 2018,
+    repeatHdrH: 0,
+    scale: 2,
+    rowBreaksPx: [0, 520, 620, 690, 2300],
+    lineBreaksPx: [740, 1200, 1850, 1980, 2060],
+    rowRanges: [
+      { topPx: 520, bottomPx: 620, cantSplit: true, isHeader: true, tableHeaderH: 100 },
+      { topPx: 620, bottomPx: 690, cantSplit: true, isHeader: false, tableHeaderH: 100 },
+      { topPx: 690, bottomPx: 2300, cantSplit: false, isHeader: false, tableHeaderH: 100 },
+    ],
+  });
+  assert.equal(splitCut, 1980);
+
+  // Unbreakable row (cantSplit=true) moves intact to the next page when it fits on a fresh page
+  const intactCut = chooseNextPageBreakY({
+    curY: 3000,
+    canvasHeight: 10000,
+    maxSlicePx: 2018,
+    repeatHdrH: 100,
+    scale: 2,
+    rowBreaksPx: [4200, 5200],
+    lineBreaksPx: [4300, 4850, 4910],
+    rowRanges: [
+      { topPx: 1000, bottomPx: 4200, cantSplit: false, isHeader: false, tableHeaderH: 100 },
+      { topPx: 4200, bottomPx: 5200, cantSplit: true, isHeader: false, tableHeaderH: 100 },
+    ],
+  });
+  assert.equal(intactCut, 4200);
 });
 
 test('real quotation DOCX sample in workspace root converts cleanly across all formats (if present)', async () => {
