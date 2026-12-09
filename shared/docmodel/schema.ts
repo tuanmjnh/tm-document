@@ -50,6 +50,8 @@ export const TableCellSchema = z.object({
   header: z.boolean().optional(),
   align: AlignSchema.optional(),
   colSpan: z.number().optional(),
+  rowSpan: z.number().optional(),
+  bgColor: z.string().optional(),
 });
 export type TableCell = z.infer<typeof TableCellSchema>;
 

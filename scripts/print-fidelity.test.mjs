@@ -23,7 +23,9 @@ registerHooks({
 });
 
 const { renderXlsxToPrintHtml } = await import('../shared/excel/xlsx-print-html.ts');
-const { parseTextToDocModel } = await import('../shared/engine/parsers.ts');
+const { parseDocxBuffer, parseTextToDocModel } = await import('../shared/engine/parsers.ts');
+const { renderDocModel } = await import('../shared/engine/renderers.ts');
+const { parseCsvRows, readXlsxSheets } = await import('../shared/excel/excel-tools.ts');
 
 async function buildStyledSampleXlsx() {
   const zip = new JSZip();
@@ -212,4 +214,204 @@ test('parseMarkdown parses inline bold, italic, and inline code runs cleanly', a
     )
   );
   assert.ok(para.content.some((r) => r.type === 'text' && r.text === 'mã lệnh'));
+});
+
+async function buildSampleQuotationDocx() {
+  const zip = new JSZip();
+  zip.file(
+    '[Content_Types].xml',
+    `<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>`
+  );
+  zip.file(
+    '_rels/.rels',
+    `<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>`
+  );
+  zip.file(
+    'word/document.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:tbl>
+      <w:tblGrid><w:gridCol w:w="10205"/></w:tblGrid>
+      <w:tr>
+        <w:tc>
+          <w:tcPr>
+            <w:tcBorders><w:left w:val="single" w:color="1B365D" w:sz="18"/></w:tcBorders>
+            <w:shd w:val="clear" w:fill="F4F7FA"/>
+          </w:tcPr>
+          <w:p><w:r><w:rPr><w:b/></w:rPr><w:t>CÔNG TY TNHH MẪU</w:t></w:r></w:p>
+          <w:p><w:r><w:t>Email: a@example.com | ĐT: 0901.000.111</w:t></w:r></w:p>
+        </w:tc>
+      </w:tr>
+    </w:tbl>
+    <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>PHIẾU BÁO GIÁ</w:t></w:r></w:p>
+    <w:tbl>
+      <w:tblPr>
+        <w:tblBorders>
+          <w:top w:val="single" w:color="8C9BA5" w:sz="4"/>
+          <w:left w:val="single" w:color="8C9BA5" w:sz="4"/>
+          <w:bottom w:val="single" w:color="8C9BA5" w:sz="4"/>
+          <w:right w:val="single" w:color="8C9BA5" w:sz="4"/>
+          <w:insideH w:val="single" w:color="8C9BA5" w:sz="4"/>
+          <w:insideV w:val="single" w:color="8C9BA5" w:sz="4"/>
+        </w:tblBorders>
+      </w:tblPr>
+      <w:tblGrid>
+        <w:gridCol w:w="800"/>
+        <w:gridCol w:w="4200"/>
+        <w:gridCol w:w="1600"/>
+        <w:gridCol w:w="1000"/>
+      </w:tblGrid>
+      <w:tr>
+        <w:trPr><w:tblHeader/></w:trPr>
+        <w:tc><w:tcPr><w:shd w:val="clear" w:fill="1B365D"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>STT</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:shd w:val="clear" w:fill="1B365D"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>Hàng hóa</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:shd w:val="clear" w:fill="1B365D"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>Model</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:shd w:val="clear" w:fill="1B365D"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>SL</w:t></w:r></w:p></w:tc>
+      </w:tr>
+      <w:tr>
+        <w:tc><w:tcPr><w:shd w:val="clear" w:fill="DCE6F1"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>I</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:gridSpan w:val="3"/><w:shd w:val="clear" w:fill="DCE6F1"/></w:tcPr><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Hệ thống LED</w:t></w:r></w:p></w:tc>
+      </w:tr>
+      <w:tr>
+        <w:tc><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:t>1</w:t></w:r></w:p></w:tc>
+        <w:tc>
+          <w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Bảng LED Q3.0H</w:t></w:r></w:p>
+          <w:p><w:r><w:t>- Điểm ảnh: 3mm</w:t></w:r></w:p>
+          <w:p><w:r><w:t>- Kích thước: 320*160mm</w:t></w:r></w:p>
+        </w:tc>
+        <w:tc><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:t>Q3.0H</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:t>700</w:t></w:r></w:p></w:tc>
+      </w:tr>
+      <w:tr>
+        <w:tc><w:tcPr><w:gridSpan w:val="4"/><w:shd w:val="clear" w:fill="EEF3F8"/></w:tcPr><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>TỔNG CỘNG</w:t></w:r></w:p></w:tc>
+      </w:tr>
+    </w:tbl>
+    <w:tbl>
+      <w:tblPr>
+        <w:tblBorders>
+          <w:top w:val="none"/><w:left w:val="none"/><w:bottom w:val="none"/><w:right w:val="none"/><w:insideH w:val="none"/><w:insideV w:val="none"/>
+        </w:tblBorders>
+      </w:tblPr>
+      <w:tr>
+        <w:tc><w:p><w:r><w:t>Điều kiện thương mại</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>ĐẠI DIỆN CÔNG TY</w:t></w:r></w:p></w:tc>
+      </w:tr>
+    </w:tbl>
+    <w:sectPr><w:pgMar w:top="850" w:right="850" w:bottom="850" w:left="850"/></w:sectPr>
+  </w:body>
+</w:document>`
+  );
+  const uint8 = await zip.generateAsync({ type: 'uint8array' });
+  return uint8.buffer.slice(uint8.byteOffset, uint8.byteOffset + uint8.byteLength);
+}
+
+test('parseDocxBuffer + renderDocModel exports multi-table quotation DOCX cleanly to XLSX, CSV, MD, XML, TXT, and HTML', async () => {
+  const buf = await buildSampleQuotationDocx();
+  const model = await parseDocxBuffer(buf, 'Phieu_Bao_Gia_Mau');
+
+  // Verify OOXML parser preserved all 3 tables, colSpan, shading, borders, and cell line breaks
+  const tables = model.body.filter((b) => b.type === 'table');
+  assert.equal(tables.length, 3);
+  assert.equal(tables[1].rows.length, 4);
+  assert.equal(tables[1].rows[1].cells[1].colSpan, 3);
+  assert.equal(tables[1].rows[0].cells[0].header, true);
+  assert.equal(tables[1].rows[0].cells[0].bgColor, '#1B365D');
+  assert.equal(tables[2].borders, 'none');
+
+  // 1. CSV: must select the primary 4-col quotation table (NOT the 1x1 letterhead) and preserve cell line breaks
+  const csvRes = await renderDocModel(model, 'csv');
+  const csvRows = parseCsvRows(csvRes.previewText || '');
+  assert.equal(csvRows.length, 4);
+  assert.equal(csvRows[0].length, 4);
+  assert.equal(csvRows[0][0], 'STT');
+  assert.equal(csvRows[2][3], '700');
+  assert.match(csvRows[2][1], /Bảng LED Q3\.0H\n- Điểm ảnh: 3mm/);
+  assert.equal(csvRows[3][0], 'TỔNG CỘNG');
+  assert.equal(csvRows[3].length, 4);
+
+  // 2. XLSX: must produce multi-sheet styled workbook with NoiDung + BangDuLieu, styles.xml, cols, mergeCells
+  const xlsxRes = await renderDocModel(model, 'xlsx');
+  const xlsxBytes = new Uint8Array(await xlsxRes.blob.arrayBuffer());
+  const xlsxZip = await JSZip.loadAsync(xlsxBytes);
+  assert.ok(xlsxZip.file('xl/styles.xml'), 'Expected xl/styles.xml in generated XLSX');
+  const sheets = await readXlsxSheets(xlsxBytes);
+  assert.equal(sheets.length, 2);
+  assert.equal(sheets[0].name, 'NoiDung');
+  assert.equal(sheets[1].name, 'BangDuLieu');
+  assert.equal(sheets[1].rows.length, 4);
+  assert.equal(sheets[1].rows[2][3], '700');
+  assert.match(sheets[1].rows[2][1], /Bảng LED Q3\.0H\n- Điểm ảnh: 3mm/);
+
+  // 3. Markdown: must format letterhead as blockquote, escape pipes, pad colSpan rows to uniform GFM column count
+  const mdRes = await renderDocModel(model, 'md');
+  const md = mdRes.previewText || '';
+  assert.match(md, /> \*\*CÔNG TY TNHH MẪU\*\*/);
+  assert.match(md, /Email: a@example\.com \| ĐT: 0901\.000\.111/);
+  const gfmTableLines = md.split('\n').filter((l) => l.startsWith('| ') && l.endsWith(' |'));
+  assert.equal(gfmTableLines.length, 5); // header + separator + 3 rows
+  for (const line of gfmTableLines) {
+    // Unescaped pipes must equal 5 (4 columns => 5 delimiters)
+    const unescapedPipes = line.replace(/\\\|/g, '').match(/\|/g) || [];
+    assert.equal(unescapedPipes.length, 5, `Mismatched GFM column count in line: ${line}`);
+  }
+  assert.match(md, /<br>- Điểm ảnh: 3mm/);
+
+  // 4. XML & TXT & HTML
+  const xmlRes = await renderDocModel(model, 'xml');
+  assert.match(xmlRes.previewText || '', /<table columns="4" borders="all">/);
+  assert.match(xmlRes.previewText || '', /colSpan="3"/);
+  assert.match(xmlRes.previewText || '', /<line>- Điểm ảnh: 3mm<\/line>/);
+
+  const txtRes = await renderDocModel(model, 'txt');
+  assert.match(txtRes.previewText || '', /CÔNG TY TNHH MẪU\nEmail: a@example\.com/);
+  assert.match(txtRes.previewText || '', /\[ I\. Hệ thống LED \]/);
+
+  const htmlRes = await renderDocModel(model, 'html');
+  assert.match(htmlRes.previewText || '', /<thead>/);
+  assert.match(htmlRes.previewText || '', /colspan="3"/);
+});
+
+test('real quotation DOCX sample in workspace root converts cleanly across all formats (if present)', async () => {
+  const samplePath = path.join(ROOT, 'Phieu_Bao_Gia_Noi_That_Sen_Tuan_PA_Q3.0.docx');
+  if (!fs.existsSync(samplePath)) return;
+
+  const raw = fs.readFileSync(samplePath);
+  const buf = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+  const model = await parseDocxBuffer(buf, 'Phieu_Bao_Gia_Noi_That_Sen_Tuan_PA_Q3.0');
+
+  const tables = model.body.filter((b) => b.type === 'table');
+  assert.equal(tables.length, 3);
+  assert.equal(tables[1].rows.length, 20);
+
+  const csvRes = await renderDocModel(model, 'csv');
+  const csvRows = parseCsvRows(csvRes.previewText || '');
+  assert.equal(csvRows.length, 20);
+  assert.equal(csvRows[0].length, 6);
+  assert.equal(csvRows[0][0], 'STT');
+  assert.equal(csvRows[2][5], '700');
+  assert.equal(csvRows[19][0], 'TỔNG CỘNG (I) + (II)');
+
+  const xlsxRes = await renderDocModel(model, 'xlsx');
+  const xlsxSheets = await readXlsxSheets(new Uint8Array(await xlsxRes.blob.arrayBuffer()));
+  assert.equal(xlsxSheets.length, 2);
+  assert.equal(xlsxSheets[1].rows.length, 20);
+  assert.equal(xlsxSheets[1].rows[0].length, 6);
+  assert.equal(xlsxSheets[1].rows[2][5], '700');
+
+  const mdRes = await renderDocModel(model, 'md');
+  const gfmLines = (mdRes.previewText || '').split('\n').filter((l) => l.startsWith('| ') && l.endsWith(' |'));
+  assert.equal(gfmLines.length, 21); // 1 header + 1 separator + 19 data/section/total rows
+  for (const line of gfmLines) {
+    const pipes = line.replace(/\\\|/g, '').match(/\|/g) || [];
+    assert.equal(pipes.length, 7, `Expected 7 pipe delimiters (6 cols) in: ${line.slice(0, 120)}`);
+  }
 });

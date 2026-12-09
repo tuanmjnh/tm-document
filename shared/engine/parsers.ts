@@ -1,7 +1,7 @@
 import JSZip from 'jszip';
 import { XMLParser } from 'fast-xml-parser';
 import { marked } from 'marked';
-import type { Block, DocModel, Inline, TableRow } from '@/shared/docmodel/schema';
+import type { Align, Block, DocModel, Inline, Mark, TableCell, TableRow } from '@/shared/docmodel/schema';
 import type { FormatId } from '@/shared/engine/registry';
 
 const TWIPS_PER_MM = 56.6929;
@@ -156,18 +156,456 @@ export function parseTextToDocModel(text: string, fmt: FormatId, title?: string)
   }
 }
 
-async function parseDocxBuffer(buffer: ArrayBuffer, title: string): Promise<DocModel> {
+interface OrderedXmlNode {
+  [key: string]: unknown;
+  ':@'?: Record<string, unknown>;
+}
+
+function getOrderedTag(node: OrderedXmlNode): string | null {
+  for (const k of Object.keys(node)) {
+    if (k !== ':@' && k !== '#text') return k;
+  }
+  return null;
+}
+
+function getOrderedChildren(node: OrderedXmlNode, tag?: string): OrderedXmlNode[] {
+  const key = tag ?? getOrderedTag(node);
+  if (!key) return [];
+  const val = node[key];
+  return Array.isArray(val) ? (val as OrderedXmlNode[]) : [];
+}
+
+function findOrderedChild(children: OrderedXmlNode[], tag: string): OrderedXmlNode | undefined {
+  return children.find((c) => Object.prototype.hasOwnProperty.call(c, tag));
+}
+
+function getAttr(node: OrderedXmlNode | undefined, name: string): string | undefined {
+  if (!node || !node[':@']) return undefined;
+  const v = node[':@'][name];
+  return v !== undefined && v !== null ? String(v) : undefined;
+}
+
+function isOoxmlToggleOn(propNode: OrderedXmlNode | undefined): boolean {
+  if (!propNode) return false;
+  const val = getAttr(propNode, '@_w:val');
+  if (val === undefined) return true;
+  const lower = val.toLowerCase();
+  return lower !== '0' && lower !== 'false' && lower !== 'none' && lower !== 'off';
+}
+
+function normalizeOoxmlAlign(val?: string): Align | undefined {
+  if (!val) return undefined;
+  const lower = val.toLowerCase();
+  if (lower === 'center') return 'center';
+  if (lower === 'right' || lower === 'end') return 'right';
+  if (lower === 'both' || lower === 'distribute' || lower === 'justify') return 'justify';
+  if (lower === 'left' || lower === 'start') return 'left';
+  return undefined;
+}
+
+function normalizeHexFill(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const clean = raw.trim().replace(/^#/, '').toUpperCase();
+  if (!/^[0-9A-F]{6}$/.test(clean)) return undefined;
+  if (clean === 'FFFFFF' || clean === 'AUTO') return undefined;
+  return `#${clean}`;
+}
+
+function compactInlines(inlines: Inline[]): Inline[] {
+  const merged: Inline[] = [];
+  for (const item of inlines) {
+    if (item.type === 'text') {
+      if (!item.text) continue;
+      const prev = merged[merged.length - 1];
+      const marksKey = item.marks ? [...item.marks].sort().join(',') : '';
+      const prevMarksKey = prev && prev.type === 'text' && prev.marks ? [...prev.marks].sort().join(',') : '';
+      if (prev && prev.type === 'text' && marksKey === prevMarksKey) {
+        prev.text += item.text;
+      } else {
+        merged.push(item.marks && item.marks.length > 0 ? { type: 'text', text: item.text, marks: item.marks } : { type: 'text', text: item.text });
+      }
+    } else {
+      merged.push(item);
+    }
+  }
+  return merged;
+}
+
+function extractOrderedText(nodes: OrderedXmlNode[]): string {
+  let out = '';
+  for (const n of nodes) {
+    if (typeof n['#text'] === 'string' || typeof n['#text'] === 'number') {
+      out += String(n['#text']);
+    }
+    const tag = getOrderedTag(n);
+    if (tag) {
+      out += extractOrderedText(getOrderedChildren(n, tag));
+    }
+  }
+  return out;
+}
+
+function parseOoxmlParagraphNode(
+  pNode: OrderedXmlNode,
+  hyperlinkMap: Map<string, string>,
+  headingStyleMap: Map<string, 1 | 2 | 3 | 4 | 5 | 6>
+): {
+  inlines: Inline[];
+  align?: Align;
+  headingLevel?: 1 | 2 | 3 | 4 | 5 | 6;
+  isListItem: boolean;
+  hasPageBreak: boolean;
+} {
+  const children = getOrderedChildren(pNode, 'w:p');
+  const pPrNode = findOrderedChild(children, 'w:pPr');
+  const pPrChildren = pPrNode ? getOrderedChildren(pPrNode, 'w:pPr') : [];
+
+  const jcNode = findOrderedChild(pPrChildren, 'w:jc');
+  const align = normalizeOoxmlAlign(getAttr(jcNode, '@_w:val'));
+
+  const pStyleNode = findOrderedChild(pPrChildren, 'w:pStyle');
+  const styleId = getAttr(pStyleNode, '@_w:val') || '';
+  let headingLevel: 1 | 2 | 3 | 4 | 5 | 6 | undefined = headingStyleMap.get(styleId.toLowerCase());
+  if (!headingLevel && /^heading\s*([1-6])$/i.test(styleId)) {
+    headingLevel = Number(styleId.match(/([1-6])/)?.[1]) as 1 | 2 | 3 | 4 | 5 | 6;
+  } else if (!headingLevel && /^title$/i.test(styleId)) {
+    headingLevel = 1;
+  }
+
+  const isListItem = Boolean(findOrderedChild(pPrChildren, 'w:numPr'));
+  let hasPageBreak = Boolean(findOrderedChild(pPrChildren, 'w:pageBreakBefore'));
+
+  const inlines: Inline[] = [];
+
+  const parseRunNode = (rNode: OrderedXmlNode, target: Inline[]) => {
+    const rChildren = getOrderedChildren(rNode, 'w:r');
+    const rPrNode = findOrderedChild(rChildren, 'w:rPr');
+    const rPrChildren = rPrNode ? getOrderedChildren(rPrNode, 'w:rPr') : [];
+
+    const marks: Mark[] = [];
+    if (isOoxmlToggleOn(findOrderedChild(rPrChildren, 'w:b'))) marks.push('bold');
+    if (isOoxmlToggleOn(findOrderedChild(rPrChildren, 'w:i'))) marks.push('italic');
+    if (isOoxmlToggleOn(findOrderedChild(rPrChildren, 'w:u'))) marks.push('underline');
+    if (isOoxmlToggleOn(findOrderedChild(rPrChildren, 'w:strike'))) marks.push('strike');
+
+    for (const rc of rChildren) {
+      const tag = getOrderedTag(rc);
+      if (tag === 'w:t' || tag === 'w:delText') {
+        const text = extractOrderedText(getOrderedChildren(rc, tag));
+        if (text) {
+          target.push(marks.length > 0 ? { type: 'text', text, marks: [...marks] } : { type: 'text', text });
+        }
+      } else if (tag === 'w:tab') {
+        target.push({ type: 'text', text: '    ' });
+      } else if (tag === 'w:br' || tag === 'w:cr') {
+        const brType = getAttr(rc, '@_w:type');
+        if (brType === 'page') {
+          hasPageBreak = true;
+        } else {
+          target.push({ type: 'break' });
+        }
+      }
+    }
+  };
+
+  for (const child of children) {
+    const tag = getOrderedTag(child);
+    if (tag === 'w:r') {
+      parseRunNode(child, inlines);
+    } else if (tag === 'w:hyperlink') {
+      const rid = getAttr(child, '@_r:id') || '';
+      const href = hyperlinkMap.get(rid) || '';
+      const linkInlines: Inline[] = [];
+      for (const hc of getOrderedChildren(child, 'w:hyperlink')) {
+        if (getOrderedTag(hc) === 'w:r') {
+          parseRunNode(hc, linkInlines);
+        }
+      }
+      const compacted = compactInlines(linkInlines);
+      if (compacted.length > 0) {
+        if (href) {
+          inlines.push({ type: 'link', href, content: compacted });
+        } else {
+          inlines.push(...compacted);
+        }
+      }
+    } else if (tag === 'w:smartTag' || tag === 'w:sdt' || tag === 'w:ins') {
+      const inner = getOrderedChildren(child, tag);
+      for (const ic of inner) {
+        if (getOrderedTag(ic) === 'w:r') parseRunNode(ic, inlines);
+      }
+    }
+  }
+
+  return {
+    inlines: compactInlines(inlines),
+    align,
+    headingLevel,
+    isListItem,
+    hasPageBreak,
+  };
+}
+
+function detectOoxmlTableBorders(tblPrChildren: OrderedXmlNode[]): 'all' | 'none' | 'outer' {
+  const bordersNode = findOrderedChild(tblPrChildren, 'w:tblBorders');
+  if (!bordersNode) return 'all';
+  const bChildren = getOrderedChildren(bordersNode, 'w:tblBorders');
+  if (bChildren.length === 0) return 'all';
+
+  const sideVisible = (name: string): boolean | undefined => {
+    const n = findOrderedChild(bChildren, `w:${name}`);
+    if (!n) return undefined;
+    const val = (getAttr(n, '@_w:val') || '').toLowerCase();
+    return val !== '' && val !== 'none' && val !== 'nil';
+  };
+
+  const outerSides = ['top', 'left', 'bottom', 'right'].map(sideVisible);
+  const innerSides = ['insideH', 'insideV'].map(sideVisible);
+  const allSpecified = [...outerSides, ...innerSides].filter((v) => v !== undefined);
+  if (allSpecified.length > 0 && allSpecified.every((v) => v === false)) {
+    return 'none';
+  }
+  const hasOuter = outerSides.some((v) => v === true);
+  const hasInner = innerSides.some((v) => v === true);
+  if (hasOuter && innerSides.every((v) => v === false) && !hasInner) {
+    return 'outer';
+  }
+  return 'all';
+}
+
+function parseOoxmlTableNode(
+  tblNode: OrderedXmlNode,
+  hyperlinkMap: Map<string, string>,
+  headingStyleMap: Map<string, 1 | 2 | 3 | 4 | 5 | 6>
+): Block | null {
+  const tblChildren = getOrderedChildren(tblNode, 'w:tbl');
+  const tblPrNode = findOrderedChild(tblChildren, 'w:tblPr');
+  const tblPrChildren = tblPrNode ? getOrderedChildren(tblPrNode, 'w:tblPr') : [];
+  let borders = detectOoxmlTableBorders(tblPrChildren);
+
+  const tblGridNode = findOrderedChild(tblChildren, 'w:tblGrid');
+  const gridCols = tblGridNode
+    ? getOrderedChildren(tblGridNode, 'w:tblGrid')
+        .filter((n) => getOrderedTag(n) === 'w:gridCol')
+        .map((n) => Number(getAttr(n, '@_w:w') || 0))
+        .filter((w) => Number.isFinite(w) && w > 0)
+    : [];
+  const columnWidthsMm =
+    gridCols.length > 0
+      ? gridCols.map((w) => Math.round((w / TWIPS_PER_MM) * 10) / 10)
+      : undefined;
+
+  const trNodes = tblChildren.filter((n) => getOrderedTag(n) === 'w:tr');
+  if (trNodes.length === 0) return null;
+
+  const rows: TableRow[] = [];
+  // Track active vMerge anchor cells per visual grid column
+  const activeVMergeByCol = new Map<number, TableCell>();
+
+  for (let rIdx = 0; rIdx < trNodes.length; rIdx++) {
+    const trChildren = getOrderedChildren(trNodes[rIdx], 'w:tr');
+    const trPrNode = findOrderedChild(trChildren, 'w:trPr');
+    const trPrChildren = trPrNode ? getOrderedChildren(trPrNode, 'w:trPr') : [];
+    const isTblHeader = Boolean(findOrderedChild(trPrChildren, 'w:tblHeader'));
+    const trAlign = normalizeOoxmlAlign(getAttr(findOrderedChild(trPrChildren, 'w:jc'), '@_w:val'));
+
+    const tcNodes = trChildren.filter((n) => getOrderedTag(n) === 'w:tc');
+    const cells: TableCell[] = [];
+    let colCursor = 0;
+
+    for (const tcNode of tcNodes) {
+      const tcChildren = getOrderedChildren(tcNode, 'w:tc');
+      const tcPrNode = findOrderedChild(tcChildren, 'w:tcPr');
+      const tcPrChildren = tcPrNode ? getOrderedChildren(tcPrNode, 'w:tcPr') : [];
+
+      const gridSpanNode = findOrderedChild(tcPrChildren, 'w:gridSpan');
+      const rawSpan = Number(getAttr(gridSpanNode, '@_w:val') || 1);
+      const colSpan = Number.isFinite(rawSpan) && rawSpan > 1 ? rawSpan : 1;
+
+      const vMergeNode = findOrderedChild(tcPrChildren, 'w:vMerge');
+      const vMergeVal = vMergeNode ? (getAttr(vMergeNode, '@_w:val') || 'continue').toLowerCase() : undefined;
+
+      if (vMergeNode && vMergeVal !== 'restart') {
+        const anchor = activeVMergeByCol.get(colCursor);
+        if (anchor) {
+          anchor.rowSpan = (anchor.rowSpan || 1) + 1;
+        }
+        colCursor += colSpan;
+        continue;
+      }
+
+      const shdNode = findOrderedChild(tcPrChildren, 'w:shd');
+      const bgColor = normalizeHexFill(getAttr(shdNode, '@_w:fill'));
+
+      // Extract all paragraphs inside the cell, joining non-empty paragraphs with { type: 'break' }
+      const cellInlines: Inline[] = [];
+      let cellAlign: Align | undefined;
+      let hasAnyText = false;
+      const pNodes = tcChildren.filter((n) => getOrderedTag(n) === 'w:p');
+
+      for (const pNode of pNodes) {
+        const parsedP = parseOoxmlParagraphNode(pNode, hyperlinkMap, headingStyleMap);
+        const pText = parsedP.inlines
+          .map((item) => (item.type === 'text' ? item.text : item.type === 'break' ? '\n' : 'x'))
+          .join('')
+          .trim();
+
+        if (!cellAlign && parsedP.align && pText) {
+          cellAlign = parsedP.align;
+        }
+        if (parsedP.inlines.length > 0 && pText) {
+          if (hasAnyText) {
+            cellInlines.push({ type: 'break' });
+          }
+          cellInlines.push(...parsedP.inlines);
+          hasAnyText = true;
+        }
+      }
+
+      const finalInlines = compactInlines(cellInlines);
+      const cell: TableCell = {
+        content: finalInlines.length > 0 ? finalInlines : [{ type: 'text', text: '' }],
+        ...(isTblHeader ? { header: true } : {}),
+        ...(cellAlign || trAlign ? { align: cellAlign || trAlign } : {}),
+        ...(colSpan > 1 ? { colSpan } : {}),
+        ...(bgColor ? { bgColor } : {}),
+      };
+
+      if (vMergeNode && vMergeVal === 'restart') {
+        for (let c = colCursor; c < colCursor + colSpan; c++) {
+          activeVMergeByCol.set(c, cell);
+        }
+      } else {
+        for (let c = colCursor; c < colCursor + colSpan; c++) {
+          activeVMergeByCol.delete(c);
+        }
+      }
+
+      cells.push(cell);
+      colCursor += colSpan;
+    }
+
+    if (cells.length > 0) {
+      rows.push({ cells });
+    }
+  }
+
+  if (rows.length === 0) return null;
+
+  // If row 0 wasn't explicitly marked w:tblHeader, detect strong header rows (multi-row table with uniform fill or all-bold row 0)
+  if (rows.length >= 2 && !rows[0].cells.some((c) => c.header)) {
+    const firstRow = rows[0].cells;
+    const allBold =
+      firstRow.length >= 2 &&
+      firstRow.every((c) => {
+        const nonEmpty = c.content.filter((i) => i.type === 'text' && i.text.trim().length > 0);
+        return nonEmpty.length > 0 && nonEmpty.every((i) => i.type === 'text' && i.marks?.includes('bold'));
+      });
+    const allShaded =
+      firstRow.length >= 2 && firstRow.every((c) => Boolean(c.bgColor));
+    if (allBold || allShaded) {
+      firstRow.forEach((c) => {
+        c.header = true;
+      });
+    }
+  }
+
+  // If 1x1 cell has explicit non-nil tcBorders, treat as outer box; if borders==='none', keep 'none'
+  if (rows.length === 1 && rows[0].cells.length === 1 && borders === 'all') {
+    const firstTc = getOrderedChildren(trNodes[0], 'w:tr').find((n) => getOrderedTag(n) === 'w:tc');
+    const tcPr = firstTc ? findOrderedChild(getOrderedChildren(firstTc, 'w:tc'), 'w:tcPr') : undefined;
+    const tcBorders = tcPr ? findOrderedChild(getOrderedChildren(tcPr, 'w:tcPr'), 'w:tcBorders') : undefined;
+    if (tcBorders) {
+      borders = 'outer';
+    }
+  }
+
+  return {
+    type: 'table',
+    rows,
+    ...(columnWidthsMm && columnWidthsMm.length > 0 ? { columnWidthsMm } : {}),
+    borders,
+  };
+}
+
+export async function parseDocxBuffer(buffer: ArrayBuffer, title: string): Promise<DocModel> {
   const model = baseModel(title);
 
-  // 1. Inspect OOXML sectPr margins & default font via JSZip + fast-xml-parser
+  // 1. Direct high-fidelity OOXML parsing (works identically in Browser & Node.js!)
   try {
     const zip = await JSZip.loadAsync(buffer);
-    const xmlParser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@_' });
+    const attrParser = new XMLParser({
+      ignoreAttributes: false,
+      attributeNamePrefix: '@_',
+      trimValues: false,
+      parseTagValue: false,
+    });
+    const orderedParser = new XMLParser({
+      ignoreAttributes: false,
+      attributeNamePrefix: '@_',
+      preserveOrder: true,
+      trimValues: false,
+      parseTagValue: false,
+    });
+
+    const headingStyleMap = new Map<string, 1 | 2 | 3 | 4 | 5 | 6>();
+    const stylesXmlStr = await zip.file('word/styles.xml')?.async('string');
+    if (stylesXmlStr) {
+      const sParsed = attrParser.parse(stylesXmlStr);
+      const rPr = sParsed?.['w:styles']?.['w:docDefaults']?.['w:rPrDefault']?.['w:rPr'];
+      const font = rPr?.['w:rFonts']?.['@_w:ascii'] || rPr?.['w:rFonts']?.['@_w:hAnsi'];
+      if (typeof font === 'string' && font.trim()) {
+        model.page.fontFamily = font.trim();
+      }
+      const sz = Number(rPr?.['w:sz']?.['@_w:val']);
+      if (Number.isFinite(sz) && sz > 0) {
+        model.page.defaultFontSizePt = sz / 2;
+      }
+      const rawStyles = sParsed?.['w:styles']?.['w:style'];
+      const styleList = Array.isArray(rawStyles) ? rawStyles : rawStyles ? [rawStyles] : [];
+      for (const st of styleList) {
+        const sid = String(st?.['@_w:styleId'] || '').toLowerCase();
+        const sname = String(st?.['w:name']?.['@_w:val'] || '').toLowerCase();
+        const match = sname.match(/^heading\s*([1-6])$/) || sid.match(/^heading\s*([1-6])$/);
+        if (sid && match) {
+          headingStyleMap.set(sid, Number(match[1]) as 1 | 2 | 3 | 4 | 5 | 6);
+        } else if (sid && (sname === 'title' || sid === 'title')) {
+          headingStyleMap.set(sid, 1);
+        }
+      }
+    }
+
+    const hyperlinkMap = new Map<string, string>();
+    const relsXmlStr = await zip.file('word/_rels/document.xml.rels')?.async('string');
+    if (relsXmlStr) {
+      const rParsed = attrParser.parse(relsXmlStr);
+      const rawRels = rParsed?.Relationships?.Relationship;
+      const relList = Array.isArray(rawRels) ? rawRels : rawRels ? [rawRels] : [];
+      for (const r of relList) {
+        const id = String(r?.['@_Id'] || '');
+        const target = String(r?.['@_Target'] || '');
+        const type = String(r?.['@_Type'] || '');
+        if (id && target && type.includes('hyperlink')) {
+          hyperlinkMap.set(id, target);
+        }
+      }
+    }
+
     const docXmlStr = await zip.file('word/document.xml')?.async('string');
     if (docXmlStr) {
-      const parsed = xmlParser.parse(docXmlStr);
-      const body = parsed?.['w:document']?.['w:body'];
-      const sectPr = body?.['w:sectPr'];
+      // Extract page setup from sectPr
+      const parsed = attrParser.parse(docXmlStr);
+      const bodyObj = parsed?.['w:document']?.['w:body'];
+      const sectPr = bodyObj?.['w:sectPr'];
+      const pgSz = sectPr?.['w:pgSz'];
+      if (pgSz) {
+        const orient = String(pgSz['@_w:orient'] || '').toLowerCase();
+        const wTw = Number(pgSz['@_w:w']);
+        const hTw = Number(pgSz['@_w:h']);
+        if (orient === 'landscape' || (Number.isFinite(wTw) && Number.isFinite(hTw) && wTw > hTw)) {
+          model.page.orientation = 'landscape';
+        }
+      }
       const pgMar = sectPr?.['w:pgMar'];
       if (pgMar) {
         const toMm = (val: unknown, fallback: number) => {
@@ -181,25 +619,82 @@ async function parseDocxBuffer(buffer: ArrayBuffer, title: string): Promise<DocM
           right: toMm(pgMar['@_w:right'], 15),
         };
       }
-    }
-    const stylesXmlStr = await zip.file('word/styles.xml')?.async('string');
-    if (stylesXmlStr) {
-      const sParsed = xmlParser.parse(stylesXmlStr);
-      const rPr = sParsed?.['w:styles']?.['w:docDefaults']?.['w:rPrDefault']?.['w:rPr'];
-      const font = rPr?.['w:rFonts']?.['@_w:ascii'] || rPr?.['w:rFonts']?.['@_w:hAnsi'];
-      if (typeof font === 'string' && font.trim()) {
-        model.page.fontFamily = font.trim();
+
+      // Walk ordered body elements
+      const ordered = orderedParser.parse(docXmlStr) as OrderedXmlNode[];
+      const docNode = ordered.find((n) => Object.prototype.hasOwnProperty.call(n, 'w:document'));
+      const docChildren = docNode ? getOrderedChildren(docNode, 'w:document') : [];
+      const bodyNode = findOrderedChild(docChildren, 'w:body');
+      const bodyChildren = bodyNode ? getOrderedChildren(bodyNode, 'w:body') : [];
+
+      let pendingListItems: { content: Inline[] }[] = [];
+      const flushList = () => {
+        if (pendingListItems.length > 0) {
+          model.body.push({
+            type: 'list',
+            ordered: false,
+            numbering: 'dash',
+            items: pendingListItems,
+          });
+          pendingListItems = [];
+        }
+      };
+
+      for (const child of bodyChildren) {
+        const tag = getOrderedTag(child);
+        if (tag === 'w:p') {
+          const parsedP = parseOoxmlParagraphNode(child, hyperlinkMap, headingStyleMap);
+          if (parsedP.hasPageBreak) {
+            flushList();
+            model.body.push({ type: 'pageBreak' });
+          }
+          const plainText = parsedP.inlines
+            .map((i) => (i.type === 'text' ? i.text : i.type === 'break' ? '\n' : 'x'))
+            .join('')
+            .trim();
+          if (!plainText) continue;
+
+          if (parsedP.isListItem) {
+            pendingListItems.push({ content: parsedP.inlines });
+          } else {
+            flushList();
+            if (parsedP.headingLevel) {
+              model.body.push({
+                type: 'heading',
+                level: parsedP.headingLevel,
+                content: parsedP.inlines,
+              });
+            } else {
+              model.body.push({
+                type: 'paragraph',
+                content: parsedP.inlines,
+                style: {
+                  align: parsedP.align || 'left',
+                  firstLineIndentMm: 0,
+                  lineSpacing: 1.25,
+                },
+              });
+            }
+          }
+        } else if (tag === 'w:tbl') {
+          flushList();
+          const tblBlock = parseOoxmlTableNode(child, hyperlinkMap, headingStyleMap);
+          if (tblBlock) {
+            model.body.push(tblBlock);
+          }
+        }
       }
-      const sz = Number(rPr?.['w:sz']?.['@_w:val']);
-      if (Number.isFinite(sz) && sz > 0) {
-        model.page.defaultFontSizePt = sz / 2;
+      flushList();
+
+      if (model.body.length > 0) {
+        return enrichVnFieldsFromBody(model);
       }
     }
   } catch {
-    // Graceful fallback if styles.xml missing
+    // Fall through to mammoth fallback below
   }
 
-  // 2. Use mammoth to extract semantic HTML structure
+  // 2. Fallback: mammoth -> HTML -> DocModel
   const mammoth = await import('mammoth');
   const result = await mammoth.convertToHtml({ arrayBuffer: buffer });
   const htmlModel = parseHtml(result.value, title);
@@ -864,6 +1359,77 @@ function parseMarkdown(md: string, title?: string): DocModel {
   return enrichVnFieldsFromBody(model);
 }
 
+function domNodeToInlines(node: Node, inheritedMarks: Mark[] = []): Inline[] {
+  const out: Inline[] = [];
+  if (node.nodeType === 3) {
+    const text = (node.textContent || '').replace(/\r\n/g, '\n');
+    if (text) {
+      out.push(
+        inheritedMarks.length > 0
+          ? { type: 'text', text, marks: [...inheritedMarks] }
+          : { type: 'text', text }
+      );
+    }
+    return out;
+  }
+  if (node.nodeType !== 1) return out;
+
+  const el = node as Element;
+  const tag = el.tagName.toLowerCase();
+  if (tag === 'br') {
+    return [{ type: 'break' }];
+  }
+
+  const nextMarks = [...inheritedMarks];
+  if ((tag === 'strong' || tag === 'b') && !nextMarks.includes('bold')) nextMarks.push('bold');
+  if ((tag === 'em' || tag === 'i') && !nextMarks.includes('italic')) nextMarks.push('italic');
+  if (tag === 'u' && !nextMarks.includes('underline')) nextMarks.push('underline');
+  if ((tag === 's' || tag === 'del' || tag === 'strike') && !nextMarks.includes('strike')) {
+    nextMarks.push('strike');
+  }
+
+  if (tag === 'a') {
+    const href = el.getAttribute('href') || '';
+    const inner: Inline[] = [];
+    Array.from(el.childNodes).forEach((ch) => inner.push(...domNodeToInlines(ch, nextMarks)));
+    const compacted = compactInlines(inner);
+    if (href && compacted.length > 0) {
+      return [{ type: 'link', href, content: compacted }];
+    }
+    return compacted;
+  }
+
+  const isBlockInsideCell = tag === 'p' || tag === 'div' || tag === 'li';
+  const childInlines: Inline[] = [];
+  Array.from(el.childNodes).forEach((ch) => childInlines.push(...domNodeToInlines(ch, nextMarks)));
+
+  if (isBlockInsideCell && childInlines.length > 0) {
+    return [...childInlines, { type: 'break' }];
+  }
+  return childInlines;
+}
+
+function cleanCellInlines(inlines: Inline[]): Inline[] {
+  const compacted = compactInlines(inlines);
+  // Trim leading/trailing break nodes and whitespace-only runs around breaks
+  while (compacted.length > 0 && compacted[0].type === 'break') {
+    compacted.shift();
+  }
+  while (compacted.length > 0 && compacted[compacted.length - 1].type === 'break') {
+    compacted.pop();
+  }
+  return compacted.length > 0 ? compacted : [{ type: 'text', text: '' }];
+}
+
+function parseCssAlignFromElement(el: Element): Align | undefined {
+  const style = (el.getAttribute('style') || '').toLowerCase();
+  const attrAlign = (el.getAttribute('align') || '').toLowerCase();
+  const m = style.match(/text-align\s*:\s*(left|center|right|justify)/);
+  const raw = m?.[1] || attrAlign;
+  if (raw === 'left' || raw === 'center' || raw === 'right' || raw === 'justify') return raw;
+  return undefined;
+}
+
 function parseHtml(rawHtml: string, title?: string): DocModel {
   const model = baseModel(title);
   const safe = sanitizeHtmlString(rawHtml);
@@ -884,55 +1450,62 @@ function parseHtml(rawHtml: string, title?: string): DocModel {
     const tag = el.tagName.toLowerCase();
     if (/^h[1-6]$/.test(tag)) {
       const lvl = Number(tag[1]) as 1 | 2 | 3 | 4 | 5 | 6;
-      const text = el.textContent?.trim() || '';
+      const inlines = cleanCellInlines(domNodeToInlines(el, ['bold']));
+      const text = inlines.map((i) => (i.type === 'text' ? i.text : '')).join('').trim();
       if (!text) return null;
       return {
         type: 'heading',
         level: lvl,
-        content: [{ type: 'text', text, marks: ['bold'] }],
+        content: inlines,
       };
     }
     if (tag === 'p' || tag === 'blockquote' || tag === 'pre') {
-      const text = el.textContent?.trim() || '';
+      const inlines = cleanCellInlines(domNodeToInlines(el));
+      const text = inlines.map((i) => (i.type === 'text' ? i.text : '')).join('').trim();
       if (!text) return null;
+      const align = parseCssAlignFromElement(el);
       return {
         type: 'paragraph',
-        content: [{ type: 'text', text }],
-        style: { align: 'justify', firstLineIndentMm: 10, lineSpacing: 1.3 },
+        content: inlines,
+        style: { align: align || 'left', firstLineIndentMm: 0, lineSpacing: 1.3 },
       };
     }
     if (tag === 'ul' || tag === 'ol') {
       const lis = Array.from(el.querySelectorAll(':scope > li'))
-        .map((li) => li.textContent?.trim() || '')
-        .filter(Boolean);
+        .map((li) => cleanCellInlines(domNodeToInlines(li)))
+        .filter((inlines) => inlines.some((i) => i.type === 'text' && i.text.trim().length > 0));
       if (lis.length === 0) return null;
       return {
         type: 'list',
         ordered: tag === 'ol',
         numbering: tag === 'ol' ? 'decimal' : 'dash',
-        items: lis.map((t) => ({ content: [{ type: 'text', text: t }] })),
+        items: lis.map((content) => ({ content })),
       };
     }
     if (tag === 'table') {
       const rows: TableRow[] = [];
+      const tableStyle = (el.getAttribute('style') || '').toLowerCase();
+      const isBorderless = /border\s*:\s*(none|0\b)/.test(tableStyle);
+
       el.querySelectorAll('tr').forEach((tr) => {
-        const cells = Array.from(tr.querySelectorAll('th, td')).map((cell) => {
+        const cells: TableCell[] = Array.from(tr.querySelectorAll(':scope > th, :scope > td')).map((cell) => {
           const isTh = cell.tagName.toLowerCase() === 'th';
+          const colSpanAttr = Number(cell.getAttribute('colspan') || 1);
+          const rowSpanAttr = Number(cell.getAttribute('rowspan') || 1);
+          const align = parseCssAlignFromElement(cell);
+          const inlines = cleanCellInlines(domNodeToInlines(cell, isTh ? ['bold'] : []));
           return {
-            content: [
-              {
-                type: 'text' as const,
-                text: cell.textContent?.trim() || '',
-                marks: isTh ? (['bold'] as const) : undefined,
-              },
-            ] as Inline[],
-            header: isTh,
+            content: inlines,
+            ...(isTh ? { header: true } : {}),
+            ...(align ? { align } : {}),
+            ...(Number.isFinite(colSpanAttr) && colSpanAttr > 1 ? { colSpan: colSpanAttr } : {}),
+            ...(Number.isFinite(rowSpanAttr) && rowSpanAttr > 1 ? { rowSpan: rowSpanAttr } : {}),
           };
         });
         if (cells.length > 0) rows.push({ cells });
       });
       if (rows.length === 0) return null;
-      return { type: 'table', borders: 'all', rows };
+      return { type: 'table', borders: isBorderless ? 'none' : 'all', rows };
     }
     return null;
   };
@@ -957,46 +1530,74 @@ function parseHtml(rawHtml: string, title?: string): DocModel {
   return enrichVnFieldsFromBody(model);
 }
 
-function parseCsvLine(line: string, delimiter = ','): string[] {
-  const result: string[] = [];
-  let current = '';
+function parseCsvRowsRfc4180(rawCsv: string): string[][] {
+  const clean = rawCsv.replace(/^\uFEFF/, '');
+  const firstLine = clean.split(/\r?\n/, 1)[0] || '';
+  const tabCount = (firstLine.match(/\t/g) || []).length;
+  const semiCount = (firstLine.match(/;/g) || []).length;
+  const commaCount = (firstLine.match(/,/g) || []).length;
+  const delimiter =
+    tabCount >= semiCount && tabCount >= commaCount && tabCount > 0
+      ? '\t'
+      : semiCount > commaCount
+      ? ';'
+      : ',';
+
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = '';
   let inQuotes = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (ch === '"') {
-      if (inQuotes && line[i + 1] === '"') {
-        current += '"';
-        i++;
+
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (clean[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
       } else {
-        inQuotes = !inQuotes;
+        field += ch;
       }
-    } else if (ch === delimiter && !inQuotes) {
-      result.push(current.trim());
-      current = '';
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === delimiter) {
+      row.push(field.trim());
+      field = '';
+    } else if (ch === '\r') {
+      if (clean[i + 1] !== '\n') {
+        row.push(field.trim());
+        if (row.some((v) => v !== '')) rows.push(row);
+        row = [];
+        field = '';
+      }
+    } else if (ch === '\n') {
+      row.push(field.trim());
+      if (row.some((v) => v !== '')) rows.push(row);
+      row = [];
+      field = '';
     } else {
-      current += ch;
+      field += ch;
     }
   }
-  result.push(current.trim());
-  return result;
+  if (field.length > 0 || row.length > 0) {
+    row.push(field.trim());
+    if (row.some((v) => v !== '')) rows.push(row);
+  }
+  return rows;
 }
 
 function parseCsv(csv: string, title?: string): DocModel {
   const model = baseModel(title);
-  const clean = csv.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
-  const lines = clean
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean);
+  const parsedRows = parseCsvRowsRfc4180(csv);
+  if (parsedRows.length === 0) return model;
 
-  if (lines.length === 0) return model;
-
-  const first = lines[0] || '';
-  const delimiter = (first.match(/;/g) || []).length > (first.match(/,/g) || []).length ? ';' : ',';
-
-  const rows: TableRow[] = lines.map((line, idx) => ({
-    cells: parseCsvLine(line, delimiter).map((val) => ({
-      content: [{ type: 'text', text: val, marks: idx === 0 ? ['bold'] : undefined }],
+  const maxCols = parsedRows.reduce((m, r) => Math.max(m, r.length), 1);
+  const rows: TableRow[] = parsedRows.map((rawRow, idx) => ({
+    cells: Array.from({ length: maxCols }, (_, cIdx) => ({
+      content: textToInlines(rawRow[cIdx] ?? '', idx === 0),
       header: idx === 0,
     })),
   }));
