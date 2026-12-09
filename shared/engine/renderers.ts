@@ -1418,8 +1418,24 @@ function selectPrimaryDataTables(model: DocModel): TableBlock[] {
 }
 
 function renderToCsv(model: DocModel): string {
+  const allTables = model.body.filter((b): b is TableBlock => b.type === 'table' && b.rows.length > 0);
   const dataTables = selectPrimaryDataTables(model);
-  if (dataTables.length > 0) {
+
+  const hasNonDataContent = model.body.some((b) => {
+    if (b.type === 'table') {
+      return b.rows.length > 0 && classifyTableBlock(b) !== 'data';
+    }
+    if (b.type === 'heading' || b.type === 'paragraph') {
+      return inlineToPlainText(b.content).trim().length > 0;
+    }
+    if (b.type === 'list') {
+      return b.items.length > 0;
+    }
+    return b.type === 'recipients' || b.type === 'signature';
+  });
+
+  // Pure table-only document (e.g., CSV/XLSX round-trip): export exact table rows with zero extra lines
+  if (dataTables.length > 0 && !hasNonDataContent) {
     const csvLines: string[] = [];
     dataTables.forEach((tbl, tIdx) => {
       if (tIdx > 0) csvLines.push('');
@@ -1429,6 +1445,115 @@ function renderToCsv(model: DocModel): string {
         csvLines.push(expanded.map(escapeCsvCellRfc4180).join(','));
       }
     });
+    return csvLines.join('\r\n');
+  }
+
+  // Document containing table(s) alongside letterhead/title/intro/terms/signature:
+  // Export 100% of document content in reading order on a uniform gridCols RFC 4180 CSV grid
+  if (allTables.length > 0) {
+    const gridCols = Math.max(
+      1,
+      ...(dataTables.length > 0 ? dataTables : allTables).map((t) => getTableTotalCols(t))
+    );
+    const csvLines: string[] = [];
+    let lastWasBlank = true;
+
+    const pushRow = (values: string[]) => {
+      const padded = Array.from({ length: gridCols }, (_, idx) => values[idx] ?? '');
+      csvLines.push(padded.map(escapeCsvCellRfc4180).join(','));
+      lastWasBlank = padded.every((v) => !v.trim());
+    };
+
+    const pushBlankRow = () => {
+      if (csvLines.length === 0 || lastWasBlank) return;
+      pushRow([]);
+    };
+
+    for (const blk of model.body) {
+      if (blk.type === 'heading' || blk.type === 'paragraph') {
+        const text = inlineToPlainText(blk.content).trim();
+        if (!text) continue;
+        for (const line of text.split('\n')) {
+          const clean = line.trim();
+          if (clean) pushRow([clean]);
+        }
+      } else if (blk.type === 'list') {
+        blk.items.forEach((it, idx) => {
+          const text = inlineToPlainText(it.content).trim();
+          if (text) {
+            pushRow([`${blk.ordered ? `${idx + 1}.` : '•'} ${text}`]);
+          }
+        });
+      } else if (blk.type === 'table' && blk.rows.length > 0) {
+        const kind = classifyTableBlock(blk);
+        if (kind === 'callout') {
+          pushBlankRow();
+          const raw = inlineToPlainText(blk.rows[0].cells[0]?.content || '').trim();
+          for (const line of raw.split('\n')) {
+            const clean = line.trim();
+            if (clean) pushRow([clean]);
+          }
+          pushBlankRow();
+        } else if (kind === 'layout') {
+          pushBlankRow();
+          const splitCol =
+            gridCols >= 2 ? Math.max(1, Math.min(gridCols - 1, Math.floor(gridCols / 2))) : 0;
+          for (const row of blk.rows) {
+            const cellLineLists = row.cells.map((c) =>
+              inlineToPlainText(c.content)
+                .split('\n')
+                .map((l) => l.trim())
+                .filter(Boolean)
+            );
+            const maxLines = Math.max(1, ...cellLineLists.map((ls) => ls.length));
+            for (let li = 0; li < maxLines; li++) {
+              const out = Array.from({ length: gridCols }, () => '');
+              if (row.cells.length === 2 && gridCols >= 2) {
+                out[0] = cellLineLists[0]?.[li] || '';
+                out[splitCol] = cellLineLists[1]?.[li] || '';
+              } else {
+                for (let ci = 0; ci < Math.min(gridCols, cellLineLists.length); ci++) {
+                  out[ci] = cellLineLists[ci]?.[li] || '';
+                }
+              }
+              if (out.some(Boolean)) {
+                pushRow(out);
+              }
+            }
+          }
+          pushBlankRow();
+        } else {
+          pushBlankRow();
+          for (const row of blk.rows) {
+            const expanded = expandTableRowToStrings(row.cells, gridCols);
+            pushRow(expanded);
+          }
+          pushBlankRow();
+        }
+      } else if (blk.type === 'recipients') {
+        pushBlankRow();
+        pushRow(['Nơi nhận:']);
+        for (const item of blk.items) {
+          if (item.trim()) pushRow([`- ${item.trim()}`]);
+        }
+      } else if (blk.type === 'signature') {
+        pushBlankRow();
+        const role = `${blk.block.quyenHan ? `${blk.block.quyenHan} ` : ''}${blk.block.chucVu}`.trim();
+        if (role) pushRow([role]);
+        if (blk.block.hoTen?.trim()) pushRow([blk.block.hoTen.trim()]);
+      }
+    }
+
+    // Trim trailing blank separator row if present
+    while (csvLines.length > 0 && lastWasBlank) {
+      const emptyRow = Array.from({ length: gridCols }, () => '').join(',');
+      if (csvLines[csvLines.length - 1] === emptyRow) {
+        csvLines.pop();
+      } else {
+        break;
+      }
+    }
+
     return csvLines.join('\r\n');
   }
 

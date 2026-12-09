@@ -26,6 +26,9 @@ const { renderXlsxToPrintHtml } = await import('../shared/excel/xlsx-print-html.
 const { parseDocxBuffer, parseTextToDocModel } = await import('../shared/engine/parsers.ts');
 const { renderDocModel } = await import('../shared/engine/renderers.ts');
 const { parseCsvRows, readXlsxSheets } = await import('../shared/excel/excel-tools.ts');
+const { extractDocxLayoutHints, chooseNextPageBreakY } = await import(
+  '../lib/convert/docx-layout-hints.ts'
+);
 
 async function buildStyledSampleXlsx() {
   const zip = new JSZip();
@@ -327,16 +330,24 @@ test('parseDocxBuffer + renderDocModel exports multi-table quotation DOCX cleanl
   assert.equal(tables[1].rows[0].cells[0].bgColor, '#1B365D');
   assert.equal(tables[2].borders, 'none');
 
-  // 1. CSV: must select the primary 4-col quotation table (NOT the 1x1 letterhead) and preserve cell line breaks
+  // 1. CSV: must export COMPLETE document in reading order (letterhead + title + 4-col table + footer) with uniform 4 columns
   const csvRes = await renderDocModel(model, 'csv');
   const csvRows = parseCsvRows(csvRes.previewText || '');
-  assert.equal(csvRows.length, 4);
-  assert.equal(csvRows[0].length, 4);
-  assert.equal(csvRows[0][0], 'STT');
-  assert.equal(csvRows[2][3], '700');
-  assert.match(csvRows[2][1], /Bảng LED Q3\.0H\n- Điểm ảnh: 3mm/);
-  assert.equal(csvRows[3][0], 'TỔNG CỘNG');
-  assert.equal(csvRows[3].length, 4);
+  assert.ok(csvRows.length >= 8, `Expected complete CSV with letterhead, table, and footer, got ${csvRows.length} rows`);
+  for (const r of csvRows) {
+    assert.equal(r.length, 4, `Expected uniform 4 columns across all CSV rows, got ${r.length}`);
+  }
+  const csvFlat = csvRows.map((r) => r.join(' | ')).join('\n');
+  assert.match(csvFlat, /CÔNG TY TNHH MẪU/);
+  assert.match(csvFlat, /Email: a@example\.com \| ĐT: 0901\.000\.111/);
+  assert.match(csvFlat, /PHIẾU BÁO GIÁ/);
+  assert.match(csvFlat, /Điều kiện thương mại/);
+  assert.match(csvFlat, /ĐẠI DIỆN CÔNG TY/);
+  const hdrIdx = csvRows.findIndex((r) => r[0] === 'STT' && r[1] === 'Hàng hóa');
+  assert.ok(hdrIdx > 0, 'Expected quotation table header row after letterhead/title');
+  assert.equal(csvRows[hdrIdx + 2][3], '700');
+  assert.match(csvRows[hdrIdx + 2][1], /Bảng LED Q3\.0H\n- Điểm ảnh: 3mm/);
+  assert.equal(csvRows[hdrIdx + 3][0], 'TỔNG CỘNG');
 
   // 2. XLSX: must produce multi-sheet styled workbook with NoiDung + BangDuLieu, styles.xml, cols, mergeCells
   const xlsxRes = await renderDocModel(model, 'xlsx');
@@ -394,11 +405,88 @@ test('real quotation DOCX sample in workspace root converts cleanly across all f
 
   const csvRes = await renderDocModel(model, 'csv');
   const csvRows = parseCsvRows(csvRes.previewText || '');
-  assert.equal(csvRows.length, 20);
-  assert.equal(csvRows[0].length, 6);
-  assert.equal(csvRows[0][0], 'STT');
-  assert.equal(csvRows[2][5], '700');
-  assert.equal(csvRows[19][0], 'TỔNG CỘNG (I) + (II)');
+  assert.ok(csvRows.length >= 35, `Expected full quotation CSV (letterhead + intro + 20 table rows + terms/signature), got ${csvRows.length}`);
+  for (const r of csvRows) {
+    assert.equal(r.length, 6, `Expected uniform 6 columns in every CSV row, got ${r.length}`);
+  }
+  const csvJoinedAll = csvRows.map((r) => r.join(' ')).join('\n');
+  assert.match(csvJoinedAll, /DOANH NGHIỆP TƯ NHÂN NỘI THẤT SEN TUẤN/);
+  assert.match(csvJoinedAll, /Kính gửi: Ban quản lý dự án xã Bằng Thành/);
+  assert.match(csvJoinedAll, /CÁC ĐIỀU KIỆN THƯƠNG MẠI:/);
+  assert.match(csvJoinedAll, /Nguyễn Thị Sen/);
+  const hdrIdx = csvRows.findIndex((r) => r[0] === 'STT' && r[1] === 'Hàng hóa yêu cầu');
+  assert.ok(hdrIdx > 0, 'Expected quotation table header after letterhead and intro');
+  assert.equal(csvRows[hdrIdx + 2][5], '700');
+  assert.equal(csvRows[hdrIdx + 19][0], 'TỔNG CỘNG (I) + (II)');
+
+  // Verify 100% of raw DOCX text characters are preserved in CSV output
+  const zip = await JSZip.loadAsync(buf);
+  const docXml = await zip.file('word/document.xml').async('string');
+  const rawChars = (docXml.match(/<w:t\b[^>]*>[\s\S]*?<\/w:t>/g) || [])
+    .map((s) =>
+      s
+        .replace(/<[^>]+>/g, '')
+        .replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"')
+        .replace(/&apos;/g, "'")
+    )
+    .join('')
+    .replace(/\s+/g, '');
+  const csvChars = csvRows.flat().join('').replace(/\s+/g, '');
+  assert.equal(csvChars.length, rawChars.length, 'CSV output must preserve 100% of DOCX text characters');
+
+  // Verify OOXML layout hints & Word-faithful cantSplit pagination solver on real DOCX
+  const hints = await extractDocxLayoutHints(buf);
+  assert.equal(Math.round(hints.pageWidthPt || 0), 595);
+  assert.equal(Math.round(hints.pageHeightPt || 0), 842);
+  assert.equal(hints.marginsPt?.top, 42.5);
+  assert.equal(hints.marginsPt?.bottom, 42.5);
+  assert.equal(hints.tables.length, 3);
+  assert.equal(hints.tables[1].hasHeaderRepeat, true);
+  assert.equal(hints.tables[1].rows.length, 20);
+  // Row 0 (header), Row 1 (Section I): cantSplit=true; Row 2 (Item 1) & Row 5 (Item 4): cantSplit=false; Row 6 (Item 5): cantSplit=true
+  assert.equal(hints.tables[1].rows[0].isHeader, true);
+  assert.equal(hints.tables[1].rows[0].cantSplit, true);
+  assert.equal(hints.tables[1].rows[1].cantSplit, true);
+  assert.equal(hints.tables[1].rows[2].cantSplit, false);
+  assert.equal(hints.tables[1].rows[3].cantSplit, true);
+  assert.equal(hints.tables[1].rows[5].cantSplit, false);
+  assert.equal(hints.tables[1].rows[6].cantSplit, true);
+
+  // Verify pagination solver splits cantSplit=false row (Item 1 on Page 1) instead of leaving 65% blank
+  const page1Cut = chooseNextPageBreakY({
+    curY: 0,
+    canvasHeight: 16000,
+    maxSlicePx: 2018,
+    repeatHdrH: 0,
+    scale: 2,
+    rowBreaksPx: [0, 520, 620, 690, 2300],
+    lineBreaksPx: [740, 1200, 1850, 1980, 2060],
+    rowRanges: [
+      { topPx: 520, bottomPx: 620, cantSplit: true, isHeader: true, tableHeaderH: 100 },
+      { topPx: 620, bottomPx: 690, cantSplit: true, isHeader: false, tableHeaderH: 100 },
+      { topPx: 690, bottomPx: 2300, cantSplit: false, isHeader: false, tableHeaderH: 100 },
+    ],
+  });
+  assert.equal(page1Cut, 1980, 'Expected cantSplit=false row to split cleanly at last visual line <= idealEndY');
+
+  // Verify pagination solver moves cantSplit=true row (e.g. Item 5 on Page 6) intact to next page
+  const page6Cut = chooseNextPageBreakY({
+    curY: 9000,
+    canvasHeight: 16000,
+    maxSlicePx: 2018,
+    repeatHdrH: 100,
+    scale: 2,
+    rowBreaksPx: [10200, 11200],
+    lineBreaksPx: [10300, 10850, 10910],
+    rowRanges: [
+      { topPx: 3000, bottomPx: 10200, cantSplit: false, isHeader: false, tableHeaderH: 100 },
+      { topPx: 10200, bottomPx: 11200, cantSplit: true, isHeader: false, tableHeaderH: 100 },
+    ],
+  });
+  assert.equal(page6Cut, 10200, 'Expected cantSplit=true row straddling page bottom to move intact to next page');
 
   const xlsxRes = await renderDocModel(model, 'xlsx');
   const xlsxSheets = await readXlsxSheets(new Uint8Array(await xlsxRes.blob.arrayBuffer()));

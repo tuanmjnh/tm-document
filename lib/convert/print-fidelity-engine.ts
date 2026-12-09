@@ -1,13 +1,18 @@
 'use client';
 
 import DOMPurify from 'dompurify';
-import JSZip from 'jszip';
 import { marked } from 'marked';
 import { PDFDocument } from 'pdf-lib';
 import type { FormatId } from '@/shared/engine/registry';
 import type { RenderResult } from '@/shared/engine/renderers';
 import { detectFormatFromFilename } from '@/shared/engine/parsers';
 import { renderXlsxToPrintHtml } from '@/shared/excel/xlsx-print-html';
+import {
+  chooseNextPageBreakY,
+  extractDocxLayoutHints,
+  type DocxTableHint,
+  type PaginationRowRange,
+} from './docx-layout-hints';
 
 const PX_PER_MM = 96 / 25.4; // ~3.779527559
 const PT_PER_PX = 72 / 96; // 0.75
@@ -61,58 +66,57 @@ async function waitForImagesAndFonts(root: HTMLElement): Promise<void> {
   await new Promise((r) => window.requestAnimationFrame(() => r(undefined)));
 }
 
-interface DocxTableHint {
-  hasHeaderRepeat: boolean;
-  hasFixedLayout: boolean;
-  borderColor: string;
-  borderless: boolean;
+/**
+ * Word's OOXML `w:lineRule="auto"` multiplies the font's native single-line height
+ * (~1.15em for Times New Roman / Arial / Calibri) by `w:line / 240`, whereas `docx-preview`
+ * writes raw `line-height: (w:line / 240)` directly into CSS (compressing vertical rhythm ~15%).
+ * Scaling unitless auto multipliers by `1.15` restores authentic Microsoft Word line spacing
+ * while leaving explicit `exact`/`atLeast` (`pt` / `calc(...)`) values untouched.
+ */
+const WORD_AUTO_LINE_HEIGHT_FACTOR = 1.15;
+
+function scaleWordAutoLineHeightCss(cssText: string): string {
+  return cssText.replace(
+    /(line-height\s*:\s*)(\d+(?:\.\d+)?)(\s*(?:;|!important|\}))/gi,
+    (full, prefix: string, numStr: string, suffix: string) => {
+      const val = parseFloat(numStr);
+      if (!Number.isFinite(val) || val < 0.95 || val > 2.5) return full;
+      return `${prefix}${(val * WORD_AUTO_LINE_HEIGHT_FACTOR).toFixed(3)}${suffix}`;
+    }
+  );
 }
 
 /**
- * Reads table layout hints (`w:tblHeader`, `w:tblLayout`, `w:tblBorders`) directly from
- * `word/document.xml` in document order so `docx-preview` tables render with authentic borders
- * and repeat their header row on every continuation PDF page just like Microsoft Word.
+ * Calibrates `docx-preview` output to match Microsoft Word print layout:
+ * 1. Restores Word `lineRule="auto"` line spacing in generated `<style>` sheets and inline `<p>` styles.
+ * 2. Strips `text-align` mistakenly applied by `docx-preview` onto `<tr>` from `<w:trPr><w:jc/>`
+ *    (in OOXML, `trPr/jc` aligns the row box on the page, NOT paragraph text inside cells).
  */
-async function extractDocxTableHints(buffer: ArrayBuffer): Promise<DocxTableHint[]> {
-  try {
-    const zip = await JSZip.loadAsync(buffer);
-    const xml = await zip.file('word/document.xml')?.async('string');
-    if (!xml) return [];
-
-    const hints: DocxTableHint[] = [];
-    const tblRegex = /<w:tbl\b[^>]*>([\s\S]*?)<\/w:tbl>/g;
-    let match: RegExpExecArray | null;
-    while ((match = tblRegex.exec(xml)) !== null) {
-      const tblInner = match[1];
-      const tblPrMatch = tblInner.match(/<w:tblPr\b[^>]*>([\s\S]*?)<\/w:tblPr>/);
-      const tblPr = tblPrMatch ? tblPrMatch[1] : '';
-      const firstTrMatch = tblInner.match(/<w:tr\b[^>]*>([\s\S]*?)<\/w:tr>/);
-      const firstTr = firstTrMatch ? firstTrMatch[1] : '';
-
-      const hasHeaderRepeat = /<w:tblHeader\b/.test(firstTr);
-      const hasFixedLayout = /<w:tblLayout\b[^>]*w:type="fixed"/i.test(tblPr);
-
-      const bordersMatch = tblPr.match(/<w:tblBorders\b[^>]*>([\s\S]*?)<\/w:tblBorders>/);
-      const bordersXml = bordersMatch ? bordersMatch[1] : '';
-      const sideVals = Array.from(bordersXml.matchAll(/w:val="([^"]+)"/gi)).map((m) =>
-        m[1].toLowerCase()
-      );
-      const borderless =
-        sideVals.length > 0 && sideVals.every((v) => v === 'none' || v === 'nil');
-
-      const colorMatch = bordersXml.match(/w:color="([0-9A-Fa-f]{6})"/);
-      const borderColor = colorMatch ? `#${colorMatch[1]}` : '#8C9BA5';
-
-      hints.push({
-        hasHeaderRepeat,
-        hasFixedLayout,
-        borderColor,
-        borderless,
-      });
+function calibrateDocxWordMetrics(bodyHost: HTMLElement, styleHost: HTMLElement): void {
+  const styleEls = Array.from(styleHost.querySelectorAll('style'));
+  for (const st of styleEls) {
+    if (st.textContent) {
+      st.textContent = scaleWordAutoLineHeightCss(st.textContent);
     }
-    return hints;
-  } catch {
-    return [];
+  }
+
+  const styledBlocks = Array.from(bodyHost.querySelectorAll('p, div, li')) as HTMLElement[];
+  for (const el of styledBlocks) {
+    const rawLh = el.style.lineHeight?.trim();
+    if (rawLh && /^\d+(?:\.\d+)?$/.test(rawLh)) {
+      const val = parseFloat(rawLh);
+      if (val >= 0.95 && val <= 2.5) {
+        el.style.lineHeight = (val * WORD_AUTO_LINE_HEIGHT_FACTOR).toFixed(3);
+      }
+    }
+  }
+
+  // Clear erroneous trPr/jc text-align inheritance from <tr> elements
+  const rows = Array.from(bodyHost.querySelectorAll('tr')) as HTMLTableRowElement[];
+  for (const tr of rows) {
+    if (tr.style.textAlign) {
+      tr.style.textAlign = '';
+    }
   }
 }
 
@@ -120,6 +124,7 @@ async function extractDocxTableHints(buffer: ArrayBuffer): Promise<DocxTableHint
  * Enhances `docx-preview` rendered tables for crisp print/PDF output:
  * - Upgrades hairline `0.5pt` borders (which blur or disappear in html2canvas) to crisp `0.75pt` (`1px`)
  * - Respects Word fixed column layout when `<colgroup>` is present
+ * - Tags each `<tr>` with its exact OOXML `<w:cantSplit/>` and `<w:tblHeader/>` metadata
  * - Optionally promotes repeating `<w:tblHeader/>` rows into `<thead>` for native Print-to-PDF
  */
 function enhanceDocxTablesForPrint(
@@ -132,6 +137,22 @@ function enhanceDocxTablesForPrint(
     const hint = hints[idx];
     table.style.borderCollapse = 'collapse';
     table.style.boxSizing = 'border-box';
+
+    const directRows = Array.from(
+      table.querySelectorAll(':scope > thead > tr, :scope > tbody > tr, :scope > tfoot > tr, :scope > tr')
+    ) as HTMLTableRowElement[];
+    directRows.forEach((tr, rIdx) => {
+      if (tr.style.textAlign) {
+        tr.style.textAlign = '';
+      }
+      const rowHint = hint?.rows?.[rIdx];
+      if (rowHint) {
+        tr.dataset.tmCantSplit = rowHint.cantSplit ? '1' : '0';
+        tr.dataset.tmRowHeader = rowHint.isHeader ? '1' : '0';
+        tr.style.breakInside = rowHint.cantSplit ? 'avoid' : 'auto';
+        tr.style.pageBreakInside = rowHint.cantSplit ? 'avoid' : 'auto';
+      }
+    });
 
     const cols = Array.from(table.querySelectorAll(':scope > colgroup > col')) as HTMLElement[];
     if (cols.length > 0) {
@@ -223,19 +244,14 @@ interface DomTableBand {
   headerBottomPx?: number;
 }
 
-interface DomRowRange {
-  topPx: number;
-  bottomPx: number;
-}
-
 interface DomPaginationPlan {
   scale: number;
   /** Priority 1: clean boundaries between top-level blocks and table rows (in canvas pixels) */
   rowBreaksPx: number[];
-  /** Priority 2: clean boundaries between paragraphs/lines inside tall table cells (in canvas pixels) */
+  /** Priority 2: clean boundaries between visual text lines inside tall cells/paragraphs (in canvas pixels) */
   lineBreaksPx: number[];
-  /** Bounding ranges of table rows (in canvas pixels) for keep-together checks */
-  rowRanges: DomRowRange[];
+  /** Bounding ranges of table rows (in canvas pixels) with OOXML cantSplit & header metadata */
+  rowRanges: PaginationRowRange[];
   /** Table bounds & optional repeating header bands (in canvas pixels) */
   tables: DomTableBand[];
 }
@@ -258,15 +274,131 @@ function isNonWhiteBg(bg: string): boolean {
   return true;
 }
 
+interface VisualLineBand {
+  top: number;
+  bottom: number;
+}
+
 /**
- * Measures live DOM positions of tables, table headers, table rows, and inner paragraphs
- * before `html2canvas` capture so multi-page PDF slicing aligns cleanly with real document structure.
+ * Measures rendered visual text line bands inside an element using `Range.getClientRects()`
+ * so multi-line wrapped paragraphs can break cleanly between visual lines just like Word.
+ */
+function measureElementVisualLineBands(el: HTMLElement): VisualLineBand[] {
+  const rawRects: VisualLineBand[] = [];
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let node: Node | null;
+  while ((node = walker.nextNode())) {
+    if (!node.textContent || !node.textContent.trim()) continue;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const rects = range.getClientRects();
+    for (let i = 0; i < rects.length; i++) {
+      const r = rects[i];
+      if (r.height >= 4 && r.width >= 1) {
+        rawRects.push({ top: r.top, bottom: r.bottom });
+      }
+    }
+  }
+  if (rawRects.length === 0) return [];
+
+  rawRects.sort((a, b) => a.top - b.top || a.bottom - b.bottom);
+  const merged: VisualLineBand[] = [];
+  for (const r of rawRects) {
+    const prev = merged[merged.length - 1];
+    if (prev && r.top <= prev.bottom - Math.min(3, (r.bottom - r.top) * 0.35)) {
+      prev.top = Math.min(prev.top, r.top);
+      prev.bottom = Math.max(prev.bottom, r.bottom);
+    } else {
+      merged.push({ top: r.top, bottom: r.bottom });
+    }
+  }
+  return merged;
+}
+
+/**
+ * Detects short bold subheadings inside a table cell (e.g. "3. Điều khiển tập trung...",
+ * "9. Bảo mật vận hành") so the paginator avoids stranding them alone at the bottom of a page.
+ */
+function isShortBoldSubheadingInCell(p: HTMLElement, siblings: HTMLElement[], idx: number): boolean {
+  if (idx >= siblings.length - 1) return false;
+  const text = (p.textContent || '').trim();
+  if (!text || text.length > 110) return false;
+
+  const nextText = (siblings[idx + 1]?.textContent || '').trim();
+  if (!nextText) return false;
+
+  const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+  let hasText = false;
+  let allBold = true;
+  let node: Node | null;
+  while ((node = walker.nextNode())) {
+    if (!node.textContent?.trim()) continue;
+    hasText = true;
+    const parentEl = node.parentElement;
+    if (!parentEl) {
+      allBold = false;
+      break;
+    }
+    const fw = window.getComputedStyle(parentEl).fontWeight;
+    const numFw = parseInt(fw, 10);
+    const isBold = fw === 'bold' || fw === 'bolder' || (Number.isFinite(numFw) && numFw >= 600);
+    if (!isBold) {
+      allBold = false;
+      break;
+    }
+  }
+  return hasText && allBold;
+}
+
+/**
+ * For tall splittable rows (e.g. multi-page specification items), Microsoft Word places
+ * short vertically-centered sibling cells (STT, Model, Xuất xứ, ĐVT, SL) on the FIRST
+ * page slice of the row, whereas HTML `vertical-align: middle` shifts them to the vertical
+ * midpoint (often page 3–5). Top-aligning those short sibling cells keeps every identifier
+ * visible right where the item begins.
+ */
+function alignSplittableTallRowCells(sec: HTMLElement, nominalPageHpx: number): void {
+  const tables = Array.from(sec.querySelectorAll('table')) as HTMLTableElement[];
+  for (const tbl of tables) {
+    const trs = Array.from(
+      tbl.querySelectorAll(':scope > thead > tr, :scope > tbody > tr, :scope > tfoot > tr, :scope > tr')
+    ) as HTMLTableRowElement[];
+    for (const tr of trs) {
+      const trRect = tr.getBoundingClientRect();
+      const cantSplit = tr.dataset.tmCantSplit === '1';
+      const willLikelySplit =
+        (!cantSplit && trRect.height > nominalPageHpx * 0.45) ||
+        trRect.height > nominalPageHpx * 0.88;
+      if (!willLikelySplit) continue;
+
+      const cells = Array.from(tr.querySelectorAll(':scope > td, :scope > th')) as HTMLElement[];
+      if (cells.length < 2) continue;
+
+      for (const cell of cells) {
+        const cs = window.getComputedStyle(cell);
+        if (cs.verticalAlign !== 'middle') continue;
+        const bands = measureElementVisualLineBands(cell);
+        if (bands.length === 0) continue;
+        const contentSpanH = bands[bands.length - 1].bottom - bands[0].top;
+        if (contentSpanH < trRect.height * 0.42) {
+          cell.style.verticalAlign = 'top';
+          const curPadTop = parseFloat(cs.paddingTop) || 0;
+          cell.style.paddingTop = `${Math.max(curPadTop, 10)}px`;
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Measures live DOM positions of tables, table headers, table rows, and inner visual text lines
+ * before `html2canvas` capture so multi-page PDF slicing aligns cleanly with real Word structure.
  */
 function collectDomPaginationPlan(root: HTMLElement, scale: number): DomPaginationPlan {
   const rootRect = root.getBoundingClientRect();
   const rowBreakSet = new Set<number>();
   const lineBreakSet = new Set<number>();
-  const rowRanges: DomRowRange[] = [];
+  const rowRanges: PaginationRowRange[] = [];
   const tables: DomTableBand[] = [];
 
   const toCanvasY = (clientY: number) => Math.max(0, Math.round((clientY - rootRect.top) * scale));
@@ -281,13 +413,29 @@ function collectDomPaginationPlan(root: HTMLElement, scale: number): DomPaginati
     const r = el.getBoundingClientRect();
     if (r.height < 2) continue;
     rowBreakSet.add(toCanvasY(r.top));
-    rowBreakSet.add(toCanvasY(r.bottom));
+    // Avoid stranding headings alone at the bottom of a page
+    if (!/^H[1-6]$/.test(el.tagName)) {
+      rowBreakSet.add(toCanvasY(r.bottom));
+    }
+    // Collect visual line breaks inside tall paragraphs outside tables
+    if (el.tagName === 'P' && r.height > 44) {
+      const bands = measureElementVisualLineBands(el);
+      for (let i = 0; i < bands.length - 1; i++) {
+        const cutClientY =
+          bands[i + 1].top >= bands[i].bottom
+            ? (bands[i].bottom + bands[i + 1].top) / 2
+            : bands[i].bottom;
+        lineBreakSet.add(toCanvasY(cutClientY));
+      }
+    }
   }
 
-  // Collect table structure, row boundaries, repeating headers, and inner cell paragraph boundaries
+  // Collect table structure, row boundaries, repeating headers, and inner visual line boundaries
   const tableEls = Array.from(root.querySelectorAll('table')) as HTMLTableElement[];
   for (const tbl of tableEls) {
-    const trs = Array.from(tbl.querySelectorAll('tr')) as HTMLTableRowElement[];
+    const trs = Array.from(
+      tbl.querySelectorAll(':scope > thead > tr, :scope > tbody > tr, :scope > tfoot > tr, :scope > tr')
+    ) as HTMLTableRowElement[];
     if (trs.length === 0) continue;
 
     const tblRect = tbl.getBoundingClientRect();
@@ -335,6 +483,11 @@ function collectDomPaginationPlan(root: HTMLElement, scale: number): DomPaginati
       }
     }
 
+    const tableHeaderH =
+      headerTopPx !== undefined && headerBottomPx !== undefined
+        ? Math.max(0, headerBottomPx - headerTopPx)
+        : 0;
+
     tables.push({
       topPx: toCanvasY(tblRect.top),
       bottomPx: toCanvasY(tblRect.bottom),
@@ -346,24 +499,96 @@ function collectDomPaginationPlan(root: HTMLElement, scale: number): DomPaginati
       headerBottomPx,
     });
 
-    for (const tr of trs) {
+    for (let rIdx = 0; rIdx < trs.length; rIdx++) {
+      const tr = trs[rIdx];
       const r = tr.getBoundingClientRect();
       if (r.height < 2) continue;
       const topY = toCanvasY(r.top);
       const botY = toCanvasY(r.bottom);
       rowBreakSet.add(topY);
       rowBreakSet.add(botY);
-      rowRanges.push({ topPx: topY, bottomPx: botY });
 
-      // Inner paragraph/list boundaries inside tall cells (so oversized rows break between lines!)
-      if (r.height > 120) {
-        const innerLines = Array.from(tr.querySelectorAll('td p, td li, td div, th p')) as HTMLElement[];
-        for (const ln of innerLines) {
-          const lr = ln.getBoundingClientRect();
-          if (lr.height < 2) continue;
-          const ly = toCanvasY(lr.bottom);
-          if (ly > topY + 6 && ly < botY - 6) {
-            lineBreakSet.add(ly);
+      const hasExplicitCantSplit = tr.dataset.tmCantSplit !== undefined;
+      // If OOXML metadata exists, honor exact `<w:cantSplit/>`; otherwise default medium rows (<360px) to keep-together
+      const cantSplit = hasExplicitCantSplit ? tr.dataset.tmCantSplit === '1' : r.height <= 360;
+      const isHeader =
+        tr.dataset.tmRowHeader === '1' ||
+        (rIdx === 0 && headerTopPx !== undefined && Math.abs(topY - headerTopPx) <= 4);
+
+      rowRanges.push({
+        topPx: topY,
+        bottomPx: botY,
+        cantSplit,
+        isHeader,
+        tableHeaderH,
+      });
+
+      // Collect per-visual-line breaks inside splittable or tall rows so they split like Word
+      if (!cantSplit || r.height > 100) {
+        const directCells = Array.from(tr.querySelectorAll(':scope > td, :scope > th')) as HTMLElement[];
+        // Pre-measure every cell's visual line bands so we never slice through glyphs in a sibling cell
+        const allCellBands: VisualLineBand[][] = directCells.map((cell) =>
+          measureElementVisualLineBands(cell)
+        );
+        const candidateClientYs: number[] = [];
+
+        directCells.forEach((cell) => {
+          const innerBlocks = Array.from(
+            cell.querySelectorAll(':scope > p, :scope > li, :scope > div')
+          ) as HTMLElement[];
+          const blocksToMeasure = innerBlocks.length > 0 ? innerBlocks : [cell];
+
+          blocksToMeasure.forEach((blk, bIdx) => {
+            const br = blk.getBoundingClientRect();
+            if (br.height < 2) return;
+            const isSubheading =
+              blk.tagName === 'P' && isShortBoldSubheadingInCell(blk, blocksToMeasure, bIdx);
+
+            // Always allow breaking BEFORE a subheading or paragraph (keeps subheading with its body)
+            if (bIdx > 0) {
+              const prevRect = blocksToMeasure[bIdx - 1].getBoundingClientRect();
+              const prevIsSubheading =
+                blocksToMeasure[bIdx - 1].tagName === 'P' &&
+                isShortBoldSubheadingInCell(blocksToMeasure[bIdx - 1], blocksToMeasure, bIdx - 1);
+              if (!prevIsSubheading) {
+                const gapY = br.top >= prevRect.bottom ? (prevRect.bottom + br.top) / 2 : br.top;
+                candidateClientYs.push(gapY);
+              }
+            }
+
+            if (isSubheading) {
+              // Do NOT allow breaking inside or immediately after a bold subheading
+              return;
+            }
+
+            const bands = measureElementVisualLineBands(blk);
+            for (let i = 0; i < bands.length - 1; i++) {
+              const cutY =
+                bands[i + 1].top >= bands[i].bottom
+                  ? (bands[i].bottom + bands[i + 1].top) / 2
+                  : bands[i].bottom;
+              candidateClientYs.push(cutY);
+            }
+          });
+        });
+
+        // Keep only candidate cut Ys that stay strictly inside this row and don't bisect text in any cell
+        for (const cy of candidateClientYs) {
+          const canvasY = toCanvasY(cy);
+          if (canvasY <= topY + 6 || canvasY >= botY - 6) continue;
+          let bisectsGlyph = false;
+          for (const bands of allCellBands) {
+            for (const b of bands) {
+              // Cut slices a line if it lands strictly inside the inner core of a text band
+              if (cy > b.top + 2.5 && cy < b.bottom - 2.5) {
+                bisectsGlyph = true;
+                break;
+              }
+            }
+            if (bisectsGlyph) break;
+          }
+          if (!bisectsGlyph) {
+            lineBreakSet.add(canvasY);
           }
         }
       }
@@ -548,49 +773,26 @@ async function appendTallCanvasToPdf(
 
     if (idealEndY < canvas.height - 4) {
       if (domPlan) {
-        const minAcceptRowY = curY + Math.floor(availBodyPx * 0.25);
-        const minAcceptLineY = curY + Math.floor(availBodyPx * 0.45);
-
-        // 1. Check if idealEndY cuts through a medium table row that would fit intact on a fresh page
-        const straddlingRow = domPlan.rowRanges.find(
-          (r) => r.topPx > minAcceptRowY && r.topPx < idealEndY && r.bottomPx > idealEndY
-        );
-        const freshPageBudget = maxSlicePx - repeatHdrH;
-
-        if (straddlingRow && straddlingRow.bottomPx - straddlingRow.topPx <= freshPageBudget * 0.92) {
-          endY = straddlingRow.topPx;
-        } else {
-          // 2. Pick the lowest Priority 1 (block / table row) break that fits cleanly
-          let bestRowBreak = -1;
-          for (const bp of domPlan.rowBreaksPx) {
-            if (bp >= minAcceptRowY && bp <= idealEndY) {
-              bestRowBreak = bp;
-            }
-          }
-
-          // 3. Pick the lowest Priority 2 (paragraph/line inside tall cell) break
-          let bestLineBreak = -1;
-          for (const lp of domPlan.lineBreaksPx) {
-            if (lp >= minAcceptLineY && lp <= idealEndY) {
-              bestLineBreak = lp;
-            }
-          }
-
-          if (bestRowBreak > curY + 20 && bestRowBreak >= idealEndY - availBodyPx * 0.35) {
-            endY = bestRowBreak;
-          } else if (bestLineBreak > bestRowBreak && bestLineBreak > curY + 20) {
-            endY = bestLineBreak;
-          } else if (bestRowBreak > curY + 20) {
-            endY = bestRowBreak;
-          } else if (ctx) {
-            endY = findSmartPageCutY(
-              ctx,
-              canvas.width,
-              idealEndY,
-              curY + Math.floor(availBodyPx * 0.55),
-              idealEndY
-            );
-          }
+        const chosenY = chooseNextPageBreakY({
+          curY,
+          canvasHeight: canvas.height,
+          maxSlicePx,
+          repeatHdrH,
+          scale: domPlan.scale,
+          rowBreaksPx: domPlan.rowBreaksPx,
+          lineBreaksPx: domPlan.lineBreaksPx,
+          rowRanges: domPlan.rowRanges,
+        });
+        if (chosenY > curY + 20) {
+          endY = chosenY;
+        } else if (ctx) {
+          endY = findSmartPageCutY(
+            ctx,
+            canvas.width,
+            idealEndY,
+            curY + Math.floor(availBodyPx * 0.55),
+            idealEndY
+          );
         }
       } else if (ctx) {
         endY = findSmartPageCutY(
@@ -674,10 +876,10 @@ export async function renderDocxBufferToPdf(
   buffer: ArrayBuffer,
   title = 'document'
 ): Promise<Blob> {
-  const [{ renderAsync }, html2canvasMod, tableHints] = await Promise.all([
+  const [{ renderAsync }, html2canvasMod, layoutHints] = await Promise.all([
     import('docx-preview'),
     import('html2canvas-pro'),
-    extractDocxTableHints(buffer),
+    extractDocxLayoutHints(buffer),
   ]);
   const html2canvas = html2canvasMod.default || html2canvasMod.html2canvas;
 
@@ -722,10 +924,14 @@ export async function renderDocxBufferToPdf(
       section.tm-docx table {
         border-collapse: collapse !important;
       }
+      section.tm-docx tr {
+        text-align: initial;
+      }
     `;
     styleHost.appendChild(overrideStyle);
 
-    enhanceDocxTablesForPrint(bodyHost, tableHints, false);
+    calibrateDocxWordMetrics(bodyHost, styleHost);
+    enhanceDocxTablesForPrint(bodyHost, layoutHints.tables, false);
     await waitForImagesAndFonts(bodyHost);
 
     const sections = Array.from(bodyHost.querySelectorAll('section.tm-docx')) as HTMLElement[];
@@ -745,12 +951,20 @@ export async function renderDocxBufferToPdf(
       const nominalPageHpx =
         declaredMinHpx > 300
           ? Math.round(declaredMinHpx)
+          : layoutHints.pageHeightPt && layoutHints.pageHeightPt > 200
+          ? Math.round(layoutHints.pageHeightPt / PT_PER_PX)
           : secWpx > 950
           ? Math.round(210 * PX_PER_MM)
           : Math.round(297 * PX_PER_MM);
 
-      const pageWpt = secWpx * PT_PER_PX;
-      const pageHpt = nominalPageHpx * PT_PER_PX;
+      const pageWpt =
+        layoutHints.pageWidthPt && layoutHints.pageWidthPt > 200
+          ? layoutHints.pageWidthPt
+          : secWpx * PT_PER_PX;
+      const pageHpt =
+        layoutHints.pageHeightPt && layoutHints.pageHeightPt > 200
+          ? layoutHints.pageHeightPt
+          : nominalPageHpx * PT_PER_PX;
       const isOverflowingSection = Math.round(rect.height || sec.scrollHeight) > nominalPageHpx + 12;
 
       if (!isOverflowingSection) {
@@ -774,19 +988,25 @@ export async function renderDocxBufferToPdf(
         canvas.width = 0;
         canvas.height = 0;
       } else {
-        // Extract exact Word top/bottom page padding so EVERY paginated PDF page gets clean top & bottom margins!
+        // Use exact OOXML w:pgMar top/bottom margins when present, falling back to rendered section padding
         const padTopPx = parseFloat(computed.paddingTop) || 0;
         const padBottomPx = parseFloat(computed.paddingBottom) || 0;
-        const marginTopPt = Math.max(24, Math.min(85, (padTopPx > 4 ? padTopPx : 42.5) * PT_PER_PX));
-        const marginBottomPt = Math.max(
-          24,
-          Math.min(85, (padBottomPx > 4 ? padBottomPx : 42.5) * PT_PER_PX)
-        );
+        const marginTopPt =
+          layoutHints.marginsPt?.top !== undefined
+            ? Math.max(18, Math.min(110, layoutHints.marginsPt.top))
+            : Math.max(24, Math.min(85, (padTopPx > 4 ? padTopPx : 42.5) * PT_PER_PX));
+        const marginBottomPt =
+          layoutHints.marginsPt?.bottom !== undefined
+            ? Math.max(18, Math.min(110, layoutHints.marginsPt.bottom))
+            : Math.max(24, Math.min(85, (padBottomPx > 4 ? padBottomPx : 42.5) * PT_PER_PX));
 
         // Strip vertical padding from the single overflowing section (keeping left/right padding intact)
         sec.style.paddingTop = '0px';
         sec.style.paddingBottom = '0px';
         sec.style.minHeight = '0px';
+
+        // Keep STT / Model / Xuất xứ / ĐVT / SL visible on the first page of tall splittable rows
+        alignSplittableTallRowCells(sec, nominalPageHpx);
         await new Promise((r) => window.requestAnimationFrame(() => r(undefined)));
 
         const domPlan = collectDomPaginationPlan(sec, captureScale);
@@ -830,9 +1050,9 @@ export async function renderDocxBufferToStandaloneHtml(
   buffer: ArrayBuffer,
   title = 'document'
 ): Promise<{ html: string; orientation: 'portrait' | 'landscape' }> {
-  const [{ renderAsync }, tableHints] = await Promise.all([
+  const [{ renderAsync }, layoutHints] = await Promise.all([
     import('docx-preview'),
-    extractDocxTableHints(buffer),
+    extractDocxLayoutHints(buffer),
   ]);
   const stage = createOffscreenStage();
   const styleHost = document.createElement('div');
@@ -857,7 +1077,8 @@ export async function renderDocxBufferToStandaloneHtml(
       className: 'tm-docx',
     });
 
-    enhanceDocxTablesForPrint(bodyHost, tableHints, true);
+    calibrateDocxWordMetrics(bodyHost, styleHost);
+    enhanceDocxTablesForPrint(bodyHost, layoutHints.tables, true);
 
     const firstSec = bodyHost.querySelector('section.tm-docx') as HTMLElement | null;
     const isLandscape = firstSec ? firstSec.getBoundingClientRect().width > 950 : false;
