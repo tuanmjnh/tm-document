@@ -74,10 +74,10 @@ export const OPERATIONS: OperationDef[] = [
     label: 'Chuyển đổi văn bản giữ cấu trúc',
     labelEn: 'Structure-Preserving Document Conversion',
     description:
-      'Chuyển qua lại DOCX, PDF, Markdown, HTML, Excel, CSV, JSON, XML, TXT qua DocModel và áp Style Profile VN.',
+      'Chuyển qua lại PDF, DOCX, Markdown, HTML, Excel, CSV, JSON, XML, TXT qua DocModel, giữ nguyên format gốc hoặc kết hợp AI.',
     descriptionEn:
-      'Batch convert between DOCX, PDF, Markdown, HTML, Excel, CSV, JSON, XML, and TXT via DocModel with optional VN Style Profiles.',
-    inputs: ['docx', 'md', 'html', 'xlsx', 'csv', 'json', 'xml', 'txt'],
+      'Batch convert between PDF, DOCX, Markdown, HTML, Excel, CSV, JSON, XML, and TXT via DocModel with format preservation or Hybrid AI.',
+    inputs: ['pdf', 'docx', 'md', 'html', 'xlsx', 'csv', 'json', 'xml', 'txt'],
     outputs: ['docx', 'pdf', 'md', 'html', 'xlsx', 'csv', 'json', 'xml', 'txt'],
     runtime: 'browser',
     runtimeLabel: 'Xử lý trên máy bạn',
@@ -412,5 +412,5 @@ export const OPERATIONS: OperationDef[] = [
   },
 ];
 
-export const DOC_INPUT_FORMATS: FormatId[] = ['docx', 'md', 'html', 'xlsx', 'csv', 'json', 'xml', 'txt'];
+export const DOC_INPUT_FORMATS: FormatId[] = ['pdf', 'docx', 'md', 'html', 'xlsx', 'csv', 'json', 'xml', 'txt'];
 export const DOC_OUTPUT_FORMATS: FormatId[] = ['docx', 'pdf', 'md', 'html', 'xlsx', 'csv', 'json', 'xml', 'txt'];

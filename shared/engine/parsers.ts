@@ -3,6 +3,7 @@ import { XMLParser } from 'fast-xml-parser';
 import { marked } from 'marked';
 import type { Align, Block, DocModel, Inline, Mark, TableCell, TableRow } from '@/shared/docmodel/schema';
 import type { FormatId } from '@/shared/engine/registry';
+import { parsePdfBuffer, type PdfParseOptions } from '@/shared/engine/pdf-parser';
 
 const TWIPS_PER_MM = 56.6929;
 
@@ -73,7 +74,7 @@ export function detectFormatFromFilename(filename: string): FormatId {
   }
 }
 
-export interface XlsxParseOptions {
+export interface XlsxParseOptions extends PdfParseOptions {
   layout?: 'smart' | 'table';
   sheetNames?: string[];
 }
@@ -133,6 +134,11 @@ export async function parseFileToDocModel(
   if (fmt === 'xlsx') {
     const buffer = await file.arrayBuffer();
     return parseXlsxBuffer(buffer, title, options);
+  }
+  if (fmt === 'pdf') {
+    const buffer = await file.arrayBuffer();
+    const { model } = await parsePdfBuffer(buffer, title, options);
+    return model;
   }
 
   const text = await file.text();

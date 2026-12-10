@@ -29,6 +29,7 @@ const { parseCsvRows, readXlsxSheets } = await import('../shared/excel/excel-too
 const { extractDocxLayoutHints, chooseNextPageBreakY } = await import(
   '../lib/convert/docx-layout-hints.ts'
 );
+const { reconstructDocModelFromPdfPages } = await import('../shared/engine/pdf-parser.ts');
 
 async function buildStyledSampleXlsx() {
   const zip = new JSZip();
@@ -557,4 +558,166 @@ test('real quotation DOCX sample in workspace root converts cleanly across all f
     const pipes = line.replace(/\\\|/g, '').match(/\|/g) || [];
     assert.equal(pipes.length, 7, `Expected 7 pipe delimiters (6 cols) in: ${line.slice(0, 120)}`);
   }
+});
+
+test('reconstructDocModelFromPdfPages preserves callout, tables, colSpan, shading, multi-page dedup, and exports format-preserving DOCX/XLSX/CSV/MD/HTML', async () => {
+  const xCols = [42, 85, 340, 445, 553]; // 4 columns across A4 width (595pt)
+  const p1Rows = [140, 165, 190, 235]; // 3 rows on page 1: header, group row (colSpan=3), data row 1
+  const p2Rows = [60, 85, 125]; // 2 rows on page 2: repeated header + data row 2
+
+  const buildGridLines = (xs, ys, skipInnerVOnRowIdx = -1) => {
+    const hLines = ys.map((y) => ({ x1: xs[0], y1: y, x2: xs[xs.length - 1], y2: y }));
+    const vLines = [];
+    for (let r = 0; r < ys.length - 1; r++) {
+      for (let c = 0; c < xs.length; c++) {
+        // On merged group row, omit inner vertical dividers after column 1
+        if (r === skipInnerVOnRowIdx && c > 1 && c < xs.length - 1) continue;
+        vLines.push({ x1: xs[c], y1: ys[r], x2: xs[c], y2: ys[r + 1] });
+      }
+    }
+    return { hLines, vLines };
+  };
+
+  const p1Grid = buildGridLines(xCols, p1Rows, 1);
+  const p2Grid = buildGridLines(xCols, p2Rows);
+
+  const pages = [
+    {
+      pageNumber: 1,
+      widthPt: 595,
+      heightPt: 842,
+      spans: [
+        // Shaded callout letterhead box (y: 40..88)
+        { text: 'CÔNG TY TNHH MẪU PDF', x: 52, y: 48, width: 180, height: 12, fontSizePt: 11, fontName: 'TimesNewRomanPS-BoldMT' },
+        { text: 'Email: sales@example.com | ĐT: 0909.123.456', x: 52, y: 66, width: 220, height: 10, fontSizePt: 10, fontName: 'TimesNewRomanPSMT' },
+        // Centered bold document title
+        { text: 'PHIẾU BÁO GIÁ THIẾT BỊ', x: 205, y: 105, width: 185, height: 15, fontSizePt: 14, fontName: 'TimesNewRomanPS-BoldMT' },
+        // Page 1 Table Row 0 (Header)
+        { text: 'STT', x: 54, y: 147, width: 20, height: 11, fontSizePt: 10, fontName: 'TimesNewRomanPS-BoldMT' },
+        { text: 'Hàng hóa', x: 180, y: 147, width: 55, height: 11, fontSizePt: 10, fontName: 'TimesNewRomanPS-BoldMT' },
+        { text: 'Model', x: 375, y: 147, width: 35, height: 11, fontSizePt: 10, fontName: 'TimesNewRomanPS-BoldMT' },
+        { text: 'SL', x: 492, y: 147, width: 15, height: 11, fontSizePt: 10, fontName: 'TimesNewRomanPS-BoldMT' },
+        // Page 1 Table Row 1 (Group row with colSpan=3)
+        { text: 'I', x: 60, y: 172, width: 8, height: 11, fontSizePt: 10, fontName: 'TimesNewRomanPS-BoldMT' },
+        { text: 'Hạng mục màn hình LED', x: 92, y: 172, width: 150, height: 11, fontSizePt: 10, fontName: 'TimesNewRomanPS-BoldMT' },
+        // Page 1 Table Row 2 (Item 1)
+        { text: '1', x: 60, y: 198, width: 8, height: 10, fontSizePt: 10, fontName: 'TimesNewRomanPSMT' },
+        { text: 'Màn hình LED P3.0', x: 92, y: 198, width: 110, height: 10, fontSizePt: 10, fontName: 'TimesNewRomanPS-BoldMT' },
+        { text: '- Độ sáng: 1200 nit', x: 92, y: 214, width: 105, height: 10, fontSizePt: 10, fontName: 'TimesNewRomanPSMT' },
+        { text: 'Q3.0H', x: 374, y: 198, width: 38, height: 10, fontSizePt: 10, fontName: 'TimesNewRomanPSMT' },
+        { text: '700', x: 490, y: 198, width: 20, height: 10, fontSizePt: 10, fontName: 'TimesNewRomanPSMT' },
+      ],
+      hLines: [
+        // Callout box borders
+        { x1: 42, y1: 40, x2: 553, y2: 40 },
+        { x1: 42, y1: 88, x2: 553, y2: 88 },
+        ...p1Grid.hLines,
+      ],
+      vLines: [
+        { x1: 42, y1: 40, x2: 42, y2: 88 },
+        { x1: 553, y1: 40, x2: 553, y2: 88 },
+        ...p1Grid.vLines,
+      ],
+      filledRects: [
+        { x: 42, y: 40, width: 511, height: 48, colorHex: '#F4F7FA' },
+        { x: 42, y: 140, width: 511, height: 25, colorHex: '#1B365D' },
+        { x: 42, y: 165, width: 511, height: 25, colorHex: '#DCE6F1' },
+      ],
+    },
+    {
+      pageNumber: 2,
+      widthPt: 595,
+      heightPt: 842,
+      spans: [
+        // Repeated header on Page 2 (should be deduplicated when merged into Page 1 table!)
+        { text: 'STT', x: 54, y: 67, width: 20, height: 11, fontSizePt: 10, fontName: 'TimesNewRomanPS-BoldMT' },
+        { text: 'Hàng hóa', x: 180, y: 67, width: 55, height: 11, fontSizePt: 10, fontName: 'TimesNewRomanPS-BoldMT' },
+        { text: 'Model', x: 375, y: 67, width: 35, height: 11, fontSizePt: 10, fontName: 'TimesNewRomanPS-BoldMT' },
+        { text: 'SL', x: 492, y: 67, width: 15, height: 11, fontSizePt: 10, fontName: 'TimesNewRomanPS-BoldMT' },
+        // Continuation Row (Item 2)
+        { text: '2', x: 60, y: 98, width: 8, height: 10, fontSizePt: 10, fontName: 'TimesNewRomanPSMT' },
+        { text: 'Bộ xử lý hình ảnh', x: 92, y: 98, width: 100, height: 10, fontSizePt: 10, fontName: 'TimesNewRomanPSMT' },
+        { text: 'VX600', x: 374, y: 98, width: 36, height: 10, fontSizePt: 10, fontName: 'TimesNewRomanPSMT' },
+        { text: '2', x: 494, y: 98, width: 10, height: 10, fontSizePt: 10, fontName: 'TimesNewRomanPSMT' },
+        // 2-column borderless terms + signature footer
+        { text: 'Điều kiện thương mại: Bảo hành 24 tháng', x: 44, y: 180, width: 200, height: 10, fontSizePt: 10, fontName: 'TimesNewRomanPSMT' },
+        { text: 'ĐẠI DIỆN CÔNG TY', x: 390, y: 180, width: 115, height: 10, fontSizePt: 10, fontName: 'TimesNewRomanPS-BoldMT' },
+        { text: 'Hiệu lực báo giá: 15 ngày', x: 44, y: 198, width: 140, height: 10, fontSizePt: 10, fontName: 'TimesNewRomanPSMT' },
+        { text: 'Nguyễn Văn A', x: 410, y: 198, width: 75, height: 10, fontSizePt: 10, fontName: 'TimesNewRomanPS-BoldMT' },
+      ],
+      hLines: p2Grid.hLines,
+      vLines: p2Grid.vLines,
+      filledRects: [
+        { x: 42, y: 60, width: 511, height: 25, colorHex: '#1B365D' },
+      ],
+    },
+  ];
+
+  const { model, pdfMeta } = reconstructDocModelFromPdfPages(pages, 'Bao_Gia_Tu_PDF');
+  assert.equal(pdfMeta.isScannedLikely, false);
+  assert.equal(pdfMeta.parsedPages, 2);
+  assert.equal(model.page.orientation, 'portrait');
+  assert.equal(model.page.fontFamily, 'Times New Roman');
+
+  // Verify callout box, merged 4-row main table (repeated header deduplicated!), and borderless 2-col footer
+  const tables = model.body.filter((b) => b.type === 'table');
+  assert.equal(tables.length, 3, `Expected 3 tables (callout + merged data table + 2-col footer), got ${tables.length}`);
+  assert.equal(tables[0].borders, 'outer');
+  assert.equal(tables[0].rows[0].cells[0].bgColor, '#F4F7FA');
+
+  const mainTable = tables[1];
+  assert.equal(mainTable.rows.length, 4, 'Expected repeated page-2 header to be deduplicated into 4 total rows');
+  assert.equal(mainTable.rows[0].cells[0].bgColor, '#1B365D');
+  assert.equal(mainTable.rows[0].cells[0].header, true);
+  assert.equal(mainTable.rows[1].cells[1].colSpan, 3);
+  assert.equal(mainTable.columnWidthsMm?.length, 4);
+  assert.equal(tables[2].borders, 'none');
+
+  // Export PDF DocModel -> DOCX and inspect real OOXML formatting
+  const docxRes = await renderDocModel(model, 'docx');
+  const docxZip = await JSZip.loadAsync(new Uint8Array(await docxRes.blob.arrayBuffer()));
+  const docXml = await docxZip.file('word/document.xml').async('string');
+  assert.match(docXml, /w:fill="1B365D"/i, 'DOCX must preserve dark navy header shading');
+  assert.match(docXml, /w:color w:val="FFFFFF"/i, 'DOCX must use white text on dark header shading');
+  assert.match(docXml, /w:gridSpan w:val="3"/, 'DOCX must preserve horizontal merged cells');
+  assert.match(docXml, /w:fill="F4F7FA"/i, 'DOCX must preserve callout box shading');
+  assert.match(docXml, /PHIẾU BÁO GIÁ THIẾT BỊ/);
+  assert.match(docXml, /Bộ xử lý hình ảnh/);
+  assert.match(docXml, /ĐẠI DIỆN CÔNG TY/);
+
+  // Export PDF DocModel -> CSV, XLSX, MD, HTML cleanly
+  const csvRes = await renderDocModel(model, 'csv');
+  assert.match(csvRes.previewText || '', /CÔNG TY TNHH MẪU PDF/);
+  assert.match(csvRes.previewText || '', /Bộ xử lý hình ảnh/);
+
+  const xlsxRes = await renderDocModel(model, 'xlsx');
+  const xlsxSheets = await readXlsxSheets(new Uint8Array(await xlsxRes.blob.arrayBuffer()));
+  assert.equal(xlsxSheets.length, 2);
+  assert.equal(xlsxSheets[1].rows.length, 4);
+  assert.equal(xlsxSheets[1].rows[3][2], 'VX600');
+
+  const mdRes = await renderDocModel(model, 'md');
+  assert.match(mdRes.previewText || '', /\| \*\*STT\*\* \| \*\*Hàng hóa\*\* \| \*\*Model\*\* \| \*\*SL\*\* \|/);
+
+  const htmlRes = await renderDocModel(model, 'html');
+  assert.match(htmlRes.previewText || '', /colspan="3"/);
+});
+
+test('reconstructDocModelFromPdfPages flags scanned PDFs with empty text layer for Hybrid Vision AI', () => {
+  const scanned = reconstructDocModelFromPdfPages(
+    [
+      {
+        pageNumber: 1,
+        widthPt: 595,
+        heightPt: 842,
+        spans: [],
+        hLines: [],
+        vLines: [],
+        filledRects: [],
+      },
+    ],
+    'Hoa_Don_Scan'
+  );
+  assert.equal(scanned.pdfMeta.isScannedLikely, true);
+  assert.equal(scanned.pdfMeta.avgCharsPerPage, 0);
 });

@@ -1589,6 +1589,16 @@ export async function buildPrintFidelityHtmlForSource(source: {
         orientation: bundle.sheets[0]?.orientation || 'portrait',
       };
     }
+    if (fmt === 'pdf') {
+      const { parsePdfBuffer } = await import('@/shared/engine/pdf-parser');
+      const { renderDocModel } = await import('@/shared/engine/renderers');
+      const { model } = await parsePdfBuffer(await source.file.arrayBuffer(), title);
+      const htmlRes = await renderDocModel(model, 'html');
+      return {
+        html: htmlRes.previewText || '',
+        orientation: model.page.orientation === 'landscape' ? 'landscape' : 'portrait',
+      };
+    }
     const txt = await source.file.text();
     return buildPrintHtmlFromTextFormat(txt, fmt, title);
   }

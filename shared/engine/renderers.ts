@@ -129,7 +129,36 @@ export async function renderDocModel(
   }
 }
 
-function inlinesToTextRuns(inlines: Inline[], font: string, sizeHalfPt: number): TextRun[] {
+function normalizeHexColor(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const clean = raw.trim().replace(/^#/, '');
+  if (/^[0-9a-f]{6}$/i.test(clean)) return clean.toUpperCase();
+  if (/^[0-9a-f]{3}$/i.test(clean)) {
+    return clean
+      .split('')
+      .map((ch) => ch + ch)
+      .join('')
+      .toUpperCase();
+  }
+  return undefined;
+}
+
+function isDarkHexBg(hex?: string): boolean {
+  const clean = normalizeHexColor(hex);
+  if (!clean) return false;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
+  return luminance < 135;
+}
+
+function inlinesToTextRuns(
+  inlines: Inline[],
+  font: string,
+  sizeHalfPt: number,
+  colorHex?: string
+): TextRun[] {
   const runs: TextRun[] = [];
   for (const node of inlines) {
     if (node.type === 'text') {
@@ -138,6 +167,7 @@ function inlinesToTextRuns(inlines: Inline[], font: string, sizeHalfPt: number):
           text: node.text,
           font,
           size: sizeHalfPt,
+          color: colorHex,
           bold: node.marks?.includes('bold'),
           italics: node.marks?.includes('italic'),
           underline: node.marks?.includes('underline') ? {} : undefined,
@@ -147,7 +177,7 @@ function inlinesToTextRuns(inlines: Inline[], font: string, sizeHalfPt: number):
     } else if (node.type === 'break') {
       runs.push(new TextRun({ break: 1 }));
     } else if (node.type === 'link') {
-      runs.push(...inlinesToTextRuns(node.content, font, sizeHalfPt));
+      runs.push(...inlinesToTextRuns(node.content, font, sizeHalfPt, colorHex));
     }
   }
   return runs;
@@ -333,27 +363,38 @@ async function renderToDocx(
     }
     if (blk.type === 'heading') {
       const headingLvl = blk.level === 1 ? HeadingLevel.HEADING_1 : HeadingLevel.HEADING_2;
+      const headingHalfPt = blk.level === 1 ? Math.max(bodyHalfPt + 6, 30) : Math.max(bodyHalfPt + 2, 24);
+      const headingColor = blk.level === 1 && !profile ? '1B365D' : undefined;
       children.push(
         new Paragraph({
           heading: headingLvl,
+          alignment: blk.level === 1 ? AlignmentType.CENTER : AlignmentType.LEFT,
           spacing: { before: 160, after: 100 },
-          children: inlinesToTextRuns(blk.content, font, bodyHalfPt),
+          children: inlinesToTextRuns(blk.content, font, headingHalfPt, headingColor),
         })
       );
     } else if (blk.type === 'paragraph') {
-      const align = blk.style?.align || 'justify';
+      const align = blk.style?.align || (profile ? 'justify' : 'left');
       const firstLineMm =
         blk.style?.firstLineIndentMm !== undefined
           ? blk.style.firstLineIndentMm
-          : align === 'justify'
+          : align === 'justify' && profile
           ? 10
           : 0;
+      const paraHalfPt =
+        !profile && blk.style?.fontSizePt && blk.style.fontSizePt >= 7 && blk.style.fontSizePt <= 36
+          ? Math.round(blk.style.fontSizePt * 2)
+          : bodyHalfPt;
       children.push(
         new Paragraph({
           alignment: mapAlignment(align),
           indent: firstLineMm > 0 ? { firstLine: mmToTwips(firstLineMm) } : undefined,
-          spacing: { after: 100, line: Math.round((blk.style?.lineSpacing ?? 1.2) * 240) },
-          children: inlinesToTextRuns(blk.content, font, bodyHalfPt),
+          spacing: {
+            before: blk.style?.spaceBeforePt ? Math.round(blk.style.spaceBeforePt * 20) : undefined,
+            after: blk.style?.spaceAfterPt !== undefined ? Math.round(blk.style.spaceAfterPt * 20) : 80,
+            line: Math.round((blk.style?.lineSpacing ?? 1.15) * 240),
+          },
+          children: inlinesToTextRuns(blk.content, font, paraHalfPt),
         })
       );
     } else if (blk.type === 'list') {
@@ -374,41 +415,61 @@ async function renderToDocx(
     } else if (blk.type === 'table') {
       const useStyledColors = options?.tableStyle === 'styled';
       const isBorderless = blk.borders === 'none';
+      const isCalloutOuter = blk.borders === 'outer' && blk.rows.length === 1 && blk.rows[0].cells.length === 1;
       const cellBorder = isBorderless
         ? noBorder
+        : isCalloutOuter
+        ? {
+            top: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+            right: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+            left: { style: BorderStyle.SINGLE, size: 18, color: '1B365D' },
+            bottom: { style: BorderStyle.SINGLE, size: 12, color: '1B365D' },
+          }
         : {
-            top: { style: BorderStyle.SINGLE, size: 4, color: useStyledColors ? 'CBD5E1' : '000000' },
-            bottom: { style: BorderStyle.SINGLE, size: 4, color: useStyledColors ? 'CBD5E1' : '000000' },
-            left: { style: BorderStyle.SINGLE, size: 4, color: useStyledColors ? 'CBD5E1' : '000000' },
-            right: { style: BorderStyle.SINGLE, size: 4, color: useStyledColors ? 'CBD5E1' : '000000' },
+            top: { style: BorderStyle.SINGLE, size: 4, color: useStyledColors ? 'CBD5E1' : '8C9BA5' },
+            bottom: { style: BorderStyle.SINGLE, size: 4, color: useStyledColors ? 'CBD5E1' : '8C9BA5' },
+            left: { style: BorderStyle.SINGLE, size: 4, color: useStyledColors ? 'CBD5E1' : '8C9BA5' },
+            right: { style: BorderStyle.SINGLE, size: 4, color: useStyledColors ? 'CBD5E1' : '8C9BA5' },
           };
 
       const totalCols = Math.max(
         1,
         ...blk.rows.map((r) => r.cells.reduce((sum, c) => sum + (c.colSpan || 1), 0))
       );
-      // Estimate proportional column weights based on non-merged cells
-      const colWeights = new Array<number>(totalCols).fill(8);
-      for (const r of blk.rows) {
-        let colPtr = 0;
-        for (const c of r.cells) {
-          const span = c.colSpan || 1;
-          if (span === 1 && colPtr < totalCols) {
-            const firstLine = inlineToPlainText(c.content).split('\n')[0] || '';
-            const w = Math.min(48, Math.max(6, firstLine.length));
-            colWeights[colPtr] = Math.max(colWeights[colPtr], w);
+
+      let columnWidths: number[];
+      if (blk.columnWidthsMm && blk.columnWidthsMm.length === totalCols) {
+        const declaredSum = blk.columnWidthsMm.reduce((a, b) => a + Math.max(4, b), 0) || 1;
+        columnWidths = blk.columnWidthsMm.map((mm) =>
+          Math.max(420, Math.round((Math.max(4, mm) / declaredSum) * printableWidthTwips))
+        );
+      } else {
+        // Estimate proportional column weights based on non-merged cells
+        const colWeights = new Array<number>(totalCols).fill(8);
+        for (const r of blk.rows) {
+          let colPtr = 0;
+          for (const c of r.cells) {
+            const span = c.colSpan || 1;
+            if (span === 1 && colPtr < totalCols) {
+              const firstLine = inlineToPlainText(c.content).split('\n')[0] || '';
+              const w = Math.min(48, Math.max(6, firstLine.length));
+              colWeights[colPtr] = Math.max(colWeights[colPtr], w);
+            }
+            colPtr += span;
           }
-          colPtr += span;
         }
+        const weightSum = colWeights.reduce((a, b) => a + b, 0) || totalCols;
+        columnWidths = colWeights.map((w) =>
+          Math.max(480, Math.round((w / weightSum) * printableWidthTwips))
+        );
       }
-      const weightSum = colWeights.reduce((a, b) => a + b, 0) || totalCols;
-      const columnWidths = colWeights.map((w) =>
-        Math.max(480, Math.round((w / weightSum) * printableWidthTwips))
-      );
+
+      const cellHalfPt = Math.min(bodyHalfPt, 22);
 
       const inlinesToCellParagraphs = (
         inlines: Inline[],
-        align: 'left' | 'center' | 'right' | 'justify' | undefined
+        align: 'left' | 'center' | 'right' | 'justify' | undefined,
+        textColorHex?: string
       ) => {
         const groups: Inline[][] = [[]];
         for (const node of inlines) {
@@ -422,34 +483,42 @@ async function renderToDocx(
           (g) =>
             new Paragraph({
               alignment: mapAlignment(align || 'left'),
-              spacing: { before: 20, after: 20 },
-              children: inlinesToTextRuns(g, font, 22),
+              spacing: { before: 20, after: 30, line: 270 },
+              children: inlinesToTextRuns(g, font, cellHalfPt, textColorHex),
             })
         );
       };
 
       const rows = blk.rows.map((r) => {
         const isHeaderRow = r.cells.length > 0 && r.cells.every((c) => Boolean(c.header));
+        const rowCharLen = r.cells.reduce((acc, c) => acc + inlineToPlainText(c.content).length, 0);
+        // Allow very long multi-paragraph specification rows (>900 chars) to flow naturally across Word pages
+        const keepRowTogether = rowCharLen <= 900;
         let colPtr = 0;
         return new TableRow({
           tableHeader: isHeaderRow,
-          cantSplit: true,
+          cantSplit: keepRowTogether,
           children: r.cells.map((c) => {
             const span = c.colSpan && c.colSpan > 1 ? c.colSpan : 1;
             const cellWidthTwips = columnWidths
               .slice(colPtr, colPtr + span)
               .reduce((a, b) => a + b, 0);
             colPtr += span;
+            const explicitFill = normalizeHexColor(c.bgColor);
+            const resolvedFill =
+              explicitFill || (useStyledColors && c.header ? 'EFF6FF' : undefined);
+            const textColorHex = isDarkHexBg(resolvedFill) ? 'FFFFFF' : undefined;
             return new TableCell({
               columnSpan: span > 1 ? span : undefined,
               width: { size: cellWidthTwips, type: WidthType.DXA },
               borders: cellBorder,
-              shading:
-                useStyledColors && c.header
-                  ? { fill: 'EFF6FF', type: ShadingType.CLEAR, color: 'auto' }
-                  : undefined,
-              margins: { top: 70, bottom: 70, left: 90, right: 90 },
-              children: inlinesToCellParagraphs(c.content, c.align),
+              shading: resolvedFill
+                ? { fill: resolvedFill, type: ShadingType.CLEAR, color: 'auto' }
+                : undefined,
+              margins: isCalloutOuter
+                ? { top: 100, bottom: 100, left: 140, right: 140 }
+                : { top: 65, bottom: 65, left: 80, right: 80 },
+              children: inlinesToCellParagraphs(c.content, c.align, textColorHex),
             });
           }),
         });
