@@ -1368,8 +1368,9 @@ function parseMarkdown(md: string, title?: string): DocModel {
 function domNodeToInlines(node: Node, inheritedMarks: Mark[] = []): Inline[] {
   const out: Inline[] = [];
   if (node.nodeType === 3) {
-    const text = (node.textContent || '').replace(/\r\n/g, '\n');
-    if (text) {
+    // Normalize HTML source newlines & indentation to single spaces (standard HTML whitespace collapsing)
+    const text = (node.textContent || '').replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ');
+    if (text && (text.trim().length > 0 || text === ' ')) {
       out.push(
         inheritedMarks.length > 0
           ? { type: 'text', text, marks: [...inheritedMarks] }
@@ -1417,14 +1418,31 @@ function domNodeToInlines(node: Node, inheritedMarks: Mark[] = []): Inline[] {
 
 function cleanCellInlines(inlines: Inline[]): Inline[] {
   const compacted = compactInlines(inlines);
-  // Trim leading/trailing break nodes and whitespace-only runs around breaks
-  while (compacted.length > 0 && compacted[0].type === 'break') {
-    compacted.shift();
+  // Trim leading/trailing break nodes and whitespace around breaks
+  const cleaned: Inline[] = [];
+  for (let i = 0; i < compacted.length; i++) {
+    const cur = compacted[i];
+    if (cur.type === 'text') {
+      const prevIsEdge = cleaned.length === 0 || cleaned[cleaned.length - 1].type === 'break';
+      const nextIsEdge = i === compacted.length - 1 || compacted[i + 1].type === 'break';
+      let txt = cur.text;
+      if (prevIsEdge) txt = txt.replace(/^ +/, '');
+      if (nextIsEdge) txt = txt.replace(/ +$/, '');
+      if (txt.length > 0) {
+        cleaned.push(cur.marks ? { type: 'text', text: txt, marks: cur.marks } : { type: 'text', text: txt });
+      }
+    } else if (cur.type === 'break') {
+      if (cleaned.length > 0 && cleaned[cleaned.length - 1].type !== 'break') {
+        cleaned.push(cur);
+      }
+    } else {
+      cleaned.push(cur);
+    }
   }
-  while (compacted.length > 0 && compacted[compacted.length - 1].type === 'break') {
-    compacted.pop();
+  while (cleaned.length > 0 && cleaned[cleaned.length - 1].type === 'break') {
+    cleaned.pop();
   }
-  return compacted.length > 0 ? compacted : [{ type: 'text', text: '' }];
+  return cleaned.length > 0 ? cleaned : [{ type: 'text', text: '' }];
 }
 
 function parseCssAlignFromElement(el: Element): Align | undefined {
@@ -1434,6 +1452,45 @@ function parseCssAlignFromElement(el: Element): Align | undefined {
   const raw = m?.[1] || attrAlign;
   if (raw === 'left' || raw === 'center' || raw === 'right' || raw === 'justify') return raw;
   return undefined;
+}
+
+function parseCssBgHexFromElement(el: Element): string | undefined {
+  const style = el.getAttribute('style') || '';
+  const bgAttr = el.getAttribute('bgcolor') || '';
+  const hexMatch =
+    style.match(/background(?:-color)?\s*:\s*(#[0-9a-f]{3,6})\b/i)?.[1] ||
+    (bgAttr.match(/^#?[0-9a-f]{6}$/i)?.[0] ? `#${bgAttr.replace(/^#/, '')}` : undefined);
+  if (!hexMatch) return undefined;
+  const clean = hexMatch.replace('#', '').toUpperCase();
+  if (clean.length === 3) {
+    return `#${clean[0]}${clean[0]}${clean[1]}${clean[1]}${clean[2]}${clean[2]}`;
+  }
+  if (clean.length === 6 && clean !== 'FFFFFF') {
+    return `#${clean}`;
+  }
+  return undefined;
+}
+
+function parseCssTextIndentMm(el: Element): number | undefined {
+  const style = (el.getAttribute('style') || '').toLowerCase();
+  const m = style.match(/text-indent\s*:\s*([\d.]+)\s*(mm|cm|pt|px|em)/);
+  if (!m) return undefined;
+  const val = Number(m[1]);
+  if (!Number.isFinite(val) || val <= 0) return undefined;
+  switch (m[2]) {
+    case 'mm':
+      return Math.min(25, Math.round(val));
+    case 'cm':
+      return Math.min(25, Math.round(val * 10));
+    case 'pt':
+      return Math.min(25, Math.round((val * 25.4) / 72));
+    case 'px':
+      return Math.min(25, Math.round((val * 25.4) / 96));
+    case 'em':
+      return Math.min(25, Math.round(val * 4.2));
+    default:
+      return undefined;
+  }
 }
 
 function parseHtml(rawHtml: string, title?: string): DocModel {
@@ -1459,10 +1516,12 @@ function parseHtml(rawHtml: string, title?: string): DocModel {
       const inlines = cleanCellInlines(domNodeToInlines(el, ['bold']));
       const text = inlines.map((i) => (i.type === 'text' ? i.text : '')).join('').trim();
       if (!text) return null;
+      const align = parseCssAlignFromElement(el);
       return {
         type: 'heading',
         level: lvl,
         content: inlines,
+        ...(align ? { style: { align } } : {}),
       };
     }
     if (tag === 'p' || tag === 'blockquote' || tag === 'pre') {
@@ -1470,10 +1529,11 @@ function parseHtml(rawHtml: string, title?: string): DocModel {
       const text = inlines.map((i) => (i.type === 'text' ? i.text : '')).join('').trim();
       if (!text) return null;
       const align = parseCssAlignFromElement(el);
+      const firstLineIndentMm = parseCssTextIndentMm(el) ?? 0;
       return {
         type: 'paragraph',
         content: inlines,
-        style: { align: align || 'left', firstLineIndentMm: 0, lineSpacing: 1.3 },
+        style: { align: align || 'left', firstLineIndentMm, lineSpacing: 1.3 },
       };
     }
     if (tag === 'ul' || tag === 'ol') {
@@ -1491,19 +1551,28 @@ function parseHtml(rawHtml: string, title?: string): DocModel {
     if (tag === 'table') {
       const rows: TableRow[] = [];
       const tableStyle = (el.getAttribute('style') || '').toLowerCase();
-      const isBorderless = /border\s*:\s*(none|0\b)/.test(tableStyle);
+      const borderAttr = (el.getAttribute('border') || '').trim();
+      const isBorderless =
+        borderAttr === '0' ||
+        /border\s*:\s*(none|0\b)/.test(tableStyle) ||
+        /border-style\s*:\s*none/.test(tableStyle);
 
       el.querySelectorAll('tr').forEach((tr) => {
         const cells: TableCell[] = Array.from(tr.querySelectorAll(':scope > th, :scope > td')).map((cell) => {
           const isTh = cell.tagName.toLowerCase() === 'th';
           const colSpanAttr = Number(cell.getAttribute('colspan') || 1);
           const rowSpanAttr = Number(cell.getAttribute('rowspan') || 1);
-          const align = parseCssAlignFromElement(cell);
+          const firstChildEl = cell.firstElementChild;
+          const align =
+            parseCssAlignFromElement(cell) ||
+            (firstChildEl ? parseCssAlignFromElement(firstChildEl) : undefined);
+          const bgColor = parseCssBgHexFromElement(cell);
           const inlines = cleanCellInlines(domNodeToInlines(cell, isTh ? ['bold'] : []));
           return {
             content: inlines,
             ...(isTh ? { header: true } : {}),
             ...(align ? { align } : {}),
+            ...(bgColor ? { bgColor } : {}),
             ...(Number.isFinite(colSpanAttr) && colSpanAttr > 1 ? { colSpan: colSpanAttr } : {}),
             ...(Number.isFinite(rowSpanAttr) && rowSpanAttr > 1 ? { rowSpan: rowSpanAttr } : {}),
           };
@@ -1692,23 +1761,9 @@ function parsePlainText(text: string, title?: string): DocModel {
 }
 
 function enrichVnFieldsFromBody(model: DocModel): DocModel {
-  if (model.meta.vn) return model;
-  const fullText = model.body
-    .filter((b) => b.type === 'paragraph' || b.type === 'heading')
-    .slice(0, 8)
-    .map((b) => ('content' in b ? b.content.map((i) => (i.type === 'text' ? i.text : '')).join('') : ''))
-    .join('\n');
-
-  const soMatch = fullText.match(/Số:\s*([^\n,;]+)/i);
-  const vvMatch = fullText.match(/(V\/v|Về việc)\s+([^\n]+)/i);
-  if (soMatch || vvMatch || /CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM/i.test(fullText)) {
-    model.meta.vn = {
-      tenCoQuan: model.meta.title?.toUpperCase() || 'CƠ QUAN BAN HÀNH',
-      soKyHieu: soMatch?.[1]?.trim(),
-      trichYeu: vvMatch ? `${vvMatch[1]} ${vvMatch[2].trim()}` : model.meta.title,
-      diaDanh: 'Hà Nội',
-      ngayThangNam: new Date().toISOString().slice(0, 10),
-    };
-  }
+  // Never fabricate synthetic `meta.vn` headers (e.g. hardcoded "Hà Nội", today's date,
+  // or filename as agency name) when parsing an existing document whose header is already
+  // part of `model.body`. `meta.vn` should only come from explicit VN JSON templates or
+  // manual Document Editor fields.
   return model;
 }

@@ -29,7 +29,11 @@ const { parseCsvRows, readXlsxSheets } = await import('../shared/excel/excel-too
 const { extractDocxLayoutHints, chooseNextPageBreakY } = await import(
   '../lib/convert/docx-layout-hints.ts'
 );
-const { reconstructDocModelFromPdfPages } = await import('../shared/engine/pdf-parser.ts');
+const {
+  reconstructDocModelFromPdfPages,
+  parsePdfBuffer,
+  estimateOcrCorruptionRatio,
+} = await import('../shared/engine/pdf-parser.ts');
 
 async function buildStyledSampleXlsx() {
   const zip = new JSZip();
@@ -720,4 +724,67 @@ test('reconstructDocModelFromPdfPages flags scanned PDFs with empty text layer f
   );
   assert.equal(scanned.pdfMeta.isScannedLikely, true);
   assert.equal(scanned.pdfMeta.avgCharsPerPage, 0);
+});
+
+test('parseTextToDocModel + renderDocModel never fabricates phantom Hà Nội / today header on Vietnamese administrative documents', async () => {
+  const vnAdminText = [
+    'UBND XÃ THƯỢNG MINH',
+    'PHÒNG VĂN HÓA - XÃ HỘI',
+    'CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM',
+    'Độc lập - Tự do - Hạnh phúc',
+    'Số: 32 /QĐ-VHXH',
+    'Thượng Minh, ngày 06 tháng 12 năm 2026',
+    'QUYẾT ĐỊNH',
+    'Về việc Chỉ định thầu gói thầu: Mua sắm Trang thiết bị tập luyện thể thao đơn giản',
+    'Điều 1. Chỉ định thầu gói thầu.',
+  ].join('\n\n');
+
+  const model = parseTextToDocModel(vnAdminText, 'md', '32 QUYET DINH CHI DINH GOI THAU001');
+  assert.equal(model.meta.vn, undefined, 'Parser must not fabricate synthetic meta.vn header');
+
+  const docxRes = await renderDocModel(model, 'docx');
+  const docxZip = await JSZip.loadAsync(new Uint8Array(await docxRes.blob.arrayBuffer()));
+  const docXml = await docxZip.file('word/document.xml').async('string');
+
+  assert.doesNotMatch(docXml, /Hà Nội/, 'DOCX must never inject fabricated Hà Nội location');
+  assert.match(docXml, /Thượng Minh, ngày 06 tháng 12 năm 2026/);
+  const quocHieuCount = (docXml.match(/CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM/g) || []).length;
+  assert.equal(quocHieuCount, 1, 'Quốc hiệu must not be duplicated');
+});
+
+test('estimateOcrCorruptionRatio distinguishes clean Vietnamese legal PDFs from garbled scanner OCR PDFs', async () => {
+  const cleanSpans = [
+    'Căn cứ Luật Đấu thầu số 22/2023/QH15 được sửa đổi, bổ sung bởi Luật số 90/2025/QH15;',
+    'Căn cứ Nghị định số 214/2025/NĐ-CP ngày 04 tháng 8 năm 2025 của Chính phủ;',
+    'Căn cứ Thông tư 79/2025/TT-BTC và Quyết định số 634/QĐ-UBND ngày 13/8/2026 của UBND xã Thượng Minh.',
+  ].map((text, idx) => ({ text, x: 40, y: 40 + idx * 14, width: 400, height: 12, fontSizePt: 12 }));
+  assert.ok(
+    estimateOcrCorruptionRatio(cleanSpans) < 0.03,
+    'Clean Vietnamese legal text must have near-zero OCR noise ratio'
+  );
+
+  const garbledSpans = [
+    'Cdn c* Quytit dinh sii OSltgO-UAlfO ngdy t3/8/2026 cia TJBND xd Thrqng Minh vi viQc phdn td',
+    'Doanh nghiQp tu nhdn nQi thdt Sen Tu6n d4o g6i thAu c6c th6n tr6n ilia bhn',
+  ].map((text, idx) => ({ text, x: 40, y: 40 + idx * 14, width: 400, height: 12, fontSizePt: 12 }));
+  assert.ok(
+    estimateOcrCorruptionRatio(garbledSpans) >= 0.2,
+    'Garbled scanner OCR text must trigger high OCR noise ratio'
+  );
+
+  // Verify directly on the real scanned PDF sample if present in workspace root
+  const samplePdfPath = path.join(ROOT, '32 QUYET DINH CHI DINH GOI THAU001.pdf');
+  if (!fs.existsSync(samplePdfPath)) return;
+  const raw = fs.readFileSync(samplePdfPath);
+  const buf = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+  const parsed = await parsePdfBuffer(buf, '32 QUYET DINH CHI DINH GOI THAU001');
+  assert.equal(parsed.pdfMeta.totalPages, 3);
+  assert.equal(parsed.pdfMeta.hasInvisibleOcrLayer, true);
+  assert.equal(parsed.pdfMeta.isGarbledOcrLikely, true);
+  assert.equal(parsed.pdfMeta.isScannedLikely, true);
+  assert.ok(
+    parsed.pdfMeta.ocrNoiseRatio >= 0.1,
+    `Expected high OCR noise ratio on garbled scanner PDF, got ${parsed.pdfMeta.ocrNoiseRatio}`
+  );
+  assert.equal(parsed.model.meta.vn, undefined);
 });

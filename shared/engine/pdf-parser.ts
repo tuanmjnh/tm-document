@@ -43,6 +43,10 @@ export interface ExtractedPdfPageData {
   hLines: PdfVectorSegment[];
   vLines: PdfVectorSegment[];
   filledRects: PdfFilledRect[];
+  /** Number of raster image paint ops on the page */
+  imageOpCount?: number;
+  /** True when the page uses PDF text render mode 3 (invisible OCR text over a scanned image) */
+  hasInvisibleTextLayer?: boolean;
 }
 
 export interface PdfParseOptions {
@@ -57,6 +61,12 @@ export interface PdfParseMeta {
   parsedPages: number;
   avgCharsPerPage: number;
   isScannedLikely: boolean;
+  /** True when the PDF has an embedded OCR text layer with garbled/corrupted characters */
+  isGarbledOcrLikely: boolean;
+  /** True when the PDF uses invisible text (renderMode=3) over scanned page images */
+  hasInvisibleOcrLayer: boolean;
+  /** Estimated fraction (0..1) of tokens exhibiting scanner-OCR corruption */
+  ocrNoiseRatio: number;
   detectedTables: number;
 }
 
@@ -833,7 +843,18 @@ export function reconstructDocModelFromPdfPages(
   const mergedBlocks = mergeContinuationTablesAcrossPages(rawBlocks);
   const totalChars = allSpans.reduce((s, sp) => s + sp.text.replace(/\s+/g, '').length, 0);
   const avgCharsPerPage = pages.length > 0 ? Math.round(totalChars / pages.length) : 0;
-  const isScannedLikely = pages.length > 0 && avgCharsPerPage < 25;
+
+  // Detect both pure image-only scans AND searchable scanned PDFs with invisible/garbled OCR layers
+  const hasInvisibleOcrLayer = pages.some(
+    (p) => Boolean(p.hasInvisibleTextLayer) && (p.imageOpCount ?? 0) > 0
+  );
+  const ocrNoiseRatio = estimateOcrCorruptionRatio(allSpans);
+  const isGarbledOcrLikely =
+    pages.length > 0 &&
+    (ocrNoiseRatio >= 0.08 || (hasInvisibleOcrLayer && ocrNoiseRatio >= 0.03));
+  const isScannedLikely =
+    pages.length > 0 &&
+    (avgCharsPerPage < 25 || hasInvisibleOcrLayer || isGarbledOcrLikely);
 
   const model: DocModel = {
     schemaVersion: 1,
@@ -856,7 +877,11 @@ export function reconstructDocModelFromPdfPages(
         blockIndex: 0,
         source: 'parser',
         confidence: isScannedLikely ? 0.25 : 0.9,
-        note: isScannedLikely
+        note: isGarbledOcrLikely
+          ? `PDF ảnh scan có lớp chữ OCR lỗi mã hóa (~${Math.round(ocrNoiseRatio * 100)}% từ nhiễu); cần dùng Vision AI đọc trực tiếp ảnh trang gốc.`
+          : hasInvisibleOcrLayer
+          ? 'PDF ảnh scan có lớp văn bản ẩn từ máy quét; khuyên dùng Kết hợp AI Vision để đảm bảo chính xác tuyệt đối.'
+          : isScannedLikely
           ? 'PDF dạng ảnh scan (ít hoặc không có lớp chữ); nên dùng chế độ Kết hợp AI Vision để nhận diện chính xác.'
           : `Trích xuất cục bộ từ ${pages.length} trang PDF (${detectedTables} bảng/khung).`,
       },
@@ -870,9 +895,73 @@ export function reconstructDocModelFromPdfPages(
       parsedPages: pages.length,
       avgCharsPerPage,
       isScannedLikely,
+      isGarbledOcrLikely,
+      hasInvisibleOcrLayer,
+      ocrNoiseRatio,
       detectedTables,
     },
   };
+}
+
+/**
+ * Estimates the fraction of tokens showing classic scanner-OCR corruption (e.g. broken Vietnamese
+ * diacritics, stray symbols inside words, digits replacing accented vowels like "h6a", "g6i",
+ * "c6c", "d6ng", or internal uppercase letters inside lowercase words like "nghiQp", "DiCu").
+ */
+export function estimateOcrCorruptionRatio(spans: PdfRawTextSpan[]): number {
+  const joined = spans.map((s) => s.text).join(' ');
+  const tokens = joined
+    .split(/\s+/)
+    .map((t) => t.replace(/^[("'«„\-–—•]+|[.,;:!?)"'»“”]+$/g, ''))
+    .filter((t) => t.length >= 2);
+  if (tokens.length < 10) return 0;
+
+  // Exclude valid legal/product/model/date codes (e.g. "22/2023/QH15", "Q3.0H", "NĐ-CP", "ISO9001", "A4")
+  const isLikelyValidCode = (tok: string) =>
+    /^(?:[A-ZĐ]{1,6}[-/]?[0-9]+(?:[./-][A-Z0-9Đ]+)*|[0-9]+(?:[.,:/-][0-9A-ZĐ]+)+|[A-Z0-9]{2,6}\d+[A-Z]?)$/.test(
+      tok
+    );
+
+  let suspectCount = 0;
+  for (const tok of tokens) {
+    if (isLikelyValidCode(tok)) continue;
+
+    // 1. Replacement char or rare OCR garbage symbols inside/attached to letters
+    if (/[\uFFFD€£¥¢§¶\\{}|~^*`_]/.test(tok) && /[A-Za-zÀ-ỹ]/.test(tok)) {
+      suspectCount++;
+      continue;
+    }
+
+    // 2. Digit embedded inside a lowercase/mixed alphabetic word (e.g. "h6a", "g6i", "c6c", "d6ng", "th5", "d4o", "s6")
+    if (
+      /[a-zà-ỹ][0-9][a-zà-ỹ]/.test(tok) ||
+      (/^[a-zà-ỹ]{1,3}[0-9]$/.test(tok) && !/^(m2|m3|p[1-9]|c[1-9]|k[1-9]|q[1-9]|b[1-9])$/i.test(tok))
+    ) {
+      suspectCount++;
+      continue;
+    }
+
+    // 3. Lowercase -> Uppercase -> Lowercase inside a single word (e.g. "nghiQp", "duyQt", "DiCu", "nQi", "tQp", "vO")
+    // Allow common camelCase tech terms only if pure ASCII >= 5 chars starting with known prefixes
+    if (/[a-zà-ỹ][A-Z][a-zà-ỹ]/.test(tok) || /^[a-zà-ỹ]{1,2}[A-Z][a-zà-ỹ]{1,4}$/.test(tok)) {
+      suspectCount++;
+      continue;
+    }
+
+    // 4. Stray punctuation wedged inside a word (e.g. "ct)a", "s*a", "X,l,", "tO", "m7t")
+    if (/[A-Za-zÀ-ỹ][()[\]$%#@!][A-Za-zÀ-ỹ]/.test(tok)) {
+      suspectCount++;
+      continue;
+    }
+
+    // 5. Classic non-Vietnamese scanner OCR substitutions
+    if (/^(?:Cdn|Quyiit|Quytit|ngdy|thdng|ndm|tlinh|sii|si\|?|nhd|thdu|thiu|tQp|luyQn|diiu|viQc|hdp|ddng)$/i.test(tok)) {
+      suspectCount++;
+      continue;
+    }
+  }
+
+  return Math.round((suspectCount / tokens.length) * 1000) / 1000;
 }
 
 function parsePageRangeLocal(rangeStr: string, totalPages: number): number[] {
@@ -919,10 +1008,18 @@ function extractVectorGeometryFromOperatorList(
   opList: { fnArray: number[]; argsArray: unknown[][] },
   OPS: Record<string, number>,
   pageHeightPt: number
-): { hLines: PdfVectorSegment[]; vLines: PdfVectorSegment[]; filledRects: PdfFilledRect[] } {
+): {
+  hLines: PdfVectorSegment[];
+  vLines: PdfVectorSegment[];
+  filledRects: PdfFilledRect[];
+  imageOpCount: number;
+  hasInvisibleTextLayer: boolean;
+} {
   const hLines: PdfVectorSegment[] = [];
   const vLines: PdfVectorSegment[] = [];
   const filledRects: PdfFilledRect[] = [];
+  let imageOpCount = 0;
+  let hasInvisibleTextLayer = false;
 
   const stack: Array<{ ctm: Matrix6; fillHex: string }> = [];
   let ctm: Matrix6 = [1, 0, 0, 1, 0, 0];
@@ -1087,10 +1184,19 @@ function extractVectorGeometryFromOperatorList(
       clearPath();
     } else if (fn === OPS.endPath) {
       clearPath();
+    } else if (
+      fn === OPS.paintImageXObject ||
+      fn === OPS.paintJpegXObject ||
+      fn === OPS.paintInlineImageXObject ||
+      fn === OPS.paintImageMaskXObject
+    ) {
+      imageOpCount++;
+    } else if (fn === OPS.setTextRenderingMode && Number(args[0]) === 3) {
+      hasInvisibleTextLayer = true;
     }
   }
 
-  return { hLines, vLines, filledRects };
+  return { hLines, vLines, filledRects, imageOpCount, hasInvisibleTextLayer };
 }
 
 /**
@@ -1183,12 +1289,16 @@ export async function parsePdfBuffer(
         let hLines: PdfVectorSegment[] = [];
         let vLines: PdfVectorSegment[] = [];
         let filledRects: PdfFilledRect[] = [];
+        let imageOpCount = 0;
+        let hasInvisibleTextLayer = false;
         try {
           const opList = await page.getOperatorList();
           const geom = extractVectorGeometryFromOperatorList(opList, OPS, vp.height);
           hLines = geom.hLines;
           vLines = geom.vLines;
           filledRects = geom.filledRects;
+          imageOpCount = geom.imageOpCount;
+          hasInvisibleTextLayer = geom.hasInvisibleTextLayer;
         } catch {
           // Operator list extraction is best-effort; fallback still reconstructs text & 2-col layout
         }
@@ -1201,6 +1311,8 @@ export async function parsePdfBuffer(
           hLines,
           vLines,
           filledRects,
+          imageOpCount,
+          hasInvisibleTextLayer,
         });
       } finally {
         page.cleanup();
@@ -1214,4 +1326,13 @@ export async function parsePdfBuffer(
     await pdf.cleanup();
     await loadingTask.destroy();
   }
+}
+
+/**
+ * Fast lightweight pre-check on page 1 of a PDF to immediately detect pure scans or
+ * searchable scanned PDFs with corrupted embedded OCR layers before conversion starts.
+ */
+export async function inspectPdfScanStatus(buffer: ArrayBuffer): Promise<PdfParseMeta> {
+  const { pdfMeta } = await parsePdfBuffer(buffer, 'inspect', { maxPages: 1 });
+  return pdfMeta;
 }

@@ -32,7 +32,11 @@ import {
   parseFileToDocModel,
   parseTextToDocModel,
 } from '@/shared/engine/parsers';
-import { parsePdfBuffer, type PdfParseMeta } from '@/shared/engine/pdf-parser';
+import {
+  inspectPdfScanStatus,
+  parsePdfBuffer,
+  type PdfParseMeta,
+} from '@/shared/engine/pdf-parser';
 import { renderDocModel, type RenderResult } from '@/shared/engine/renderers';
 import {
   buildPrintFidelityHtmlForSource,
@@ -290,6 +294,9 @@ export function ConverterStudioView({
   const [scannedPdfWarning, setScannedPdfWarning] = useState<{
     filename: string;
     avgChars: number;
+    isGarbledOcr: boolean;
+    hasInvisibleOcr: boolean;
+    ocrNoisePct: number;
   } | null>(null);
 
   const [a4PreviewOpen, setA4PreviewOpen] = useState(false);
@@ -317,9 +324,30 @@ export function ConverterStudioView({
     setScannedPdfWarning(null);
     setError(null);
     // Smart target default: if user uploads PDF while target is PDF, auto-switch target to DOCX
-    const incomingHasPdf = incoming.some((f) => detectFormatFromFilename(f.name) === 'pdf');
-    if (incomingHasPdf && targetFormat === 'pdf') {
+    const firstPdf = incoming.find((f) => detectFormatFromFilename(f.name) === 'pdf');
+    if (firstPdf && targetFormat === 'pdf') {
       setTargetFormat('docx');
+    }
+    // Lightweight page-1 scan/OCR pre-check so scanned or garbled-OCR PDFs are flagged immediately!
+    if (firstPdf) {
+      void (async () => {
+        try {
+          const meta = await inspectPdfScanStatus(await firstPdf.arrayBuffer());
+          if (meta.isScannedLikely || meta.isGarbledOcrLikely || meta.hasInvisibleOcrLayer) {
+            setScannedPdfWarning({
+              filename: firstPdf.name,
+              avgChars: meta.avgCharsPerPage,
+              isGarbledOcr: meta.isGarbledOcrLikely,
+              hasInvisibleOcr: meta.hasInvisibleOcrLayer,
+              ocrNoisePct: Math.round(meta.ocrNoiseRatio * 100),
+            });
+            // Auto-enable Vision AI so Hybrid mode reads high-res page images directly instead of garbled OCR
+            setHybridUseVision(true);
+          }
+        } catch {
+          // Ignore non-fatal pre-inspection errors
+        }
+      })();
     }
   };
 
@@ -606,10 +634,16 @@ export function ConverterStudioView({
               model = parsed.model;
               pdfMeta = parsed.pdfMeta;
 
-              if (pdfMeta.isScannedLikely && engineMode === 'code') {
+              if (
+                (pdfMeta.isScannedLikely || pdfMeta.isGarbledOcrLikely || pdfMeta.hasInvisibleOcrLayer) &&
+                engineMode === 'code'
+              ) {
                 setScannedPdfWarning({
                   filename: entry.file.name,
                   avgChars: pdfMeta.avgCharsPerPage,
+                  isGarbledOcr: pdfMeta.isGarbledOcrLikely,
+                  hasInvisibleOcr: pdfMeta.hasInvisibleOcrLayer,
+                  ocrNoisePct: Math.round(pdfMeta.ocrNoiseRatio * 100),
                 });
               }
             } else if (entry.file) {
@@ -628,9 +662,16 @@ export function ConverterStudioView({
                 sourceFile: entry.file,
                 sourceFormat: sourceFmt,
                 targetFormat,
+                pdfMeta,
                 preset: hybridPreset,
                 customPrompt: hybridPrompt,
-                useVisionForPdf: hybridUseVision || Boolean(pdfMeta?.isScannedLikely),
+                useVisionForPdf:
+                  hybridUseVision ||
+                  Boolean(
+                    pdfMeta?.isScannedLikely ||
+                      pdfMeta?.isGarbledOcrLikely ||
+                      pdfMeta?.hasInvisibleOcrLayer
+                  ),
                 pdfPageRange: pdfPageRange.trim() || undefined,
                 aiProviders,
                 providerId: selectedProviderId,
@@ -1286,41 +1327,54 @@ export function ConverterStudioView({
                     </div>
                   )}
 
-                  {/* Scanned PDF Warning Banner in Code Mode with 1-click switch to Hybrid Vision AI */}
-                  {scannedPdfWarning && engineMode === 'code' && (
+                  {/* Scanned / Garbled-OCR PDF Notice Banner */}
+                  {scannedPdfWarning && (
                     <div className="rounded-xl border border-amber-300/80 dark:border-amber-800/70 bg-amber-50/80 dark:bg-amber-950/30 p-3.5 space-y-2.5">
                       <div className="flex items-start gap-2 text-xs text-amber-900 dark:text-amber-200">
                         <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
                         <div className="space-y-1">
                           <p className="font-medium">
-                            {isEn
-                              ? `Scanned PDF detected (${scannedPdfWarning.filename})`
+                            {scannedPdfWarning.isGarbledOcr || scannedPdfWarning.hasInvisibleOcr
+                              ? isEn
+                                ? `Scanned PDF with corrupted scanner OCR layer (${scannedPdfWarning.filename})`
+                                : `Phát hiện PDF ảnh scan có lớp chữ OCR bị lỗi (${scannedPdfWarning.filename})`
+                              : isEn
+                              ? `Scanned image PDF detected (${scannedPdfWarning.filename})`
                               : `Phát hiện PDF dạng ảnh scan (${scannedPdfWarning.filename})`}
                           </p>
                           <p className="text-[11px] text-amber-800/90 dark:text-amber-300/90">
-                            {isEn
+                            {engineMode === 'hybrid'
+                              ? isEn
+                                ? 'Vision AI has been automatically enabled to read the high-resolution page images directly and ignore the corrupted scanner OCR layer so all numbers, dates, and names stay exact.'
+                                : 'Đã tự động bật Vision AI để đọc trực tiếp ảnh trang độ phân giải cao và bỏ qua lớp OCR nhiễu từ máy quét, đảm bảo giữ đúng từng số hiệu văn bản, ngày tháng và họ tên.'
+                              : scannedPdfWarning.isGarbledOcr || scannedPdfWarning.hasInvisibleOcr
+                              ? isEn
+                                ? `This PDF contains a scanned page image with a corrupted hidden OCR layer (~${scannedPdfWarning.ocrNoisePct}% garbled tokens). Switch to Hybrid (Code + AI Vision) so Vision AI reads the original page images accurately.`
+                                : `Tệp là bản scan có lớp chữ OCR ẩn bị lỗi dấu/mã hóa (~${scannedPdfWarning.ocrNoisePct}% từ nhiễu). Hãy chuyển sang Kết hợp (Code + AI Vision) để AI đọc trực tiếp ảnh trang gốc chuẩn xác thay vì lấy lớp chữ lỗi.`
+                              : isEn
                               ? `Only ~${scannedPdfWarning.avgChars} selectable characters/page were found. Switch to Hybrid (Code + AI Vision) so AI reads page images and rebuilds exact Word/Excel formatting.`
                               : `Tệp chỉ có ~${scannedPdfWarning.avgChars} ký tự văn bản/trang. Hãy chuyển sang chế độ Kết hợp (Code + AI Vision) để AI đọc trực tiếp ảnh trang PDF và tái tạo đúng định dạng Word/Excel.`}
                           </p>
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEngineMode('hybrid');
-                          setHybridUseVision(true);
-                          setHybridPreset('preserve-format');
-                          setScannedPdfWarning(null);
-                        }}
-                        className="btn-glass-primary h-7 px-3"
-                      >
-                        <Sparkles className="h-3.5 w-3.5" />
-                        <span>
-                          {isEn
-                            ? 'Switch to Hybrid (Code + AI Vision)'
-                            : 'Chuyển sang Kết hợp (Code + AI Vision)'}
-                        </span>
-                      </button>
+                      {engineMode === 'code' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEngineMode('hybrid');
+                            setHybridUseVision(true);
+                            setHybridPreset('preserve-format');
+                          }}
+                          className="btn-glass-primary h-7 px-3"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          <span>
+                            {isEn
+                              ? 'Switch to Hybrid (Code + AI Vision)'
+                              : 'Chuyển sang Kết hợp (Code + AI Vision)'}
+                          </span>
+                        </button>
+                      )}
                     </div>
                   )}
 
@@ -1469,8 +1523,8 @@ export function ConverterStudioView({
                           />
                           <span className="leading-snug">
                             {isEn
-                              ? 'Use Vision AI on PDF page images (recommended for scanned PDFs or complex multi-column layouts, up to 6 pages/pass)'
-                              : 'Dùng Vision AI đọc ảnh trang PDF (khuyên bật cho PDF scan hoặc bố cục nhiều cột phức tạp, tối đa 6 trang/lần)'}
+                              ? 'Use Vision AI on PDF page images (auto-enabled for scanned or corrupted-OCR PDFs, up to 10 pages/pass)'
+                              : 'Dùng Vision AI đọc trực tiếp ảnh trang PDF (tự bật cho PDF scan hoặc lớp OCR lỗi, tối đa 10 trang/lần)'}
                           </span>
                         </label>
                       )}
