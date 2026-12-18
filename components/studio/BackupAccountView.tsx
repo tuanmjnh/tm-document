@@ -29,6 +29,7 @@ import { toast } from 'sonner';
 import pkg from '@/package.json';
 import { useI18n } from '@/lib/i18n/I18nProvider';
 import { useFirebaseAuth } from '@/components/auth/FirebaseAuthProvider';
+import { getFirebaseConfigDiagnostics } from '@/lib/firebase/client';
 import {
   ALL_BACKUP_SECTION_KEYS,
   BACKUP_SECTIONS,
@@ -139,6 +140,7 @@ export function BackupAccountView({
     pageOptions: 0,
     notifications: 0,
     jobs: 0,
+    biddingProjects: 0,
   });
   const [selectedSections, setSelectedSections] = useState<BackupSectionKey[]>(
     ALL_BACKUP_SECTION_KEYS
@@ -569,6 +571,14 @@ export function BackupAccountView({
                   : 'Khách (Cục bộ)'}
               </span>
             </div>
+
+            {!getFirebaseConfigDiagnostics().configured && !user && (
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] leading-relaxed text-amber-800 dark:text-amber-200">
+                {isEn
+                  ? `Google Sign-In requires Firebase client env vars (${getFirebaseConfigDiagnostics().missingVars.join(', ')}). Configure them in .env / hosting settings and add your domain to Firebase Authorized Domains.`
+                  : `Đăng nhập Google đang thiếu cấu hình Firebase (${getFirebaseConfigDiagnostics().missingVars.join(', ')}). Hãy khai báo trong .env / biến môi trường deploy và thêm tên miền vào Firebase Authorized Domains.`}
+              </div>
+            )}
 
             {authError && (
               <div className="flex items-start justify-between gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300">

@@ -41,6 +41,9 @@ import {
   FileSignature,
   Eye,
   SlidersHorizontal,
+  GitBranch,
+  Briefcase,
+  Inbox,
 } from 'lucide-react';
 import {
   ensureSeededData,
@@ -183,6 +186,27 @@ const ContractStudioView = dynamic(
     ),
   { ssr: false, loading: StudioViewFallback }
 );
+const BiddingStudioView = dynamic(
+  () =>
+    loadWithChunkRetry(() =>
+      import('@/components/studio/bidding/BiddingStudioView').then((m) => m.BiddingStudioView)
+    ),
+  { ssr: false, loading: StudioViewFallback }
+);
+const CapacityStudioView = dynamic(
+  () =>
+    loadWithChunkRetry(() =>
+      import('@/components/studio/capacity/CapacityStudioView').then((m) => m.CapacityStudioView)
+    ),
+  { ssr: false, loading: StudioViewFallback }
+);
+const DispatchStudioView = dynamic(
+  () =>
+    loadWithChunkRetry(() =>
+      import('@/components/studio/dispatch/DispatchStudioView').then((m) => m.DispatchStudioView)
+    ),
+  { ssr: false, loading: StudioViewFallback }
+);
 const TemplatesView = dynamic(
   () =>
     loadWithChunkRetry(() =>
@@ -235,6 +259,9 @@ export type ViewId =
   | 'editor'
   | 'viewer'
   | 'contracts'
+  | 'bidding'
+  | 'capacity'
+  | 'dispatch'
   | 'templates'
   | 'compare'
   | 'excel'
@@ -252,6 +279,9 @@ const VALID_VIEWS: ViewId[] = [
   'editor',
   'viewer',
   'contracts',
+  'bidding',
+  'capacity',
+  'dispatch',
   'templates',
   'compare',
   'excel',
@@ -395,6 +425,21 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
         id: 'contracts',
         label: isEn ? 'Contract Studio' : 'Bộ Hợp đồng',
         icon: FileSignature,
+      },
+      {
+        id: 'bidding',
+        label: isEn ? 'Bidding Tracker' : 'Quản lý Đấu thầu',
+        icon: GitBranch,
+      },
+      {
+        id: 'capacity',
+        label: t.nav.capacity,
+        icon: Briefcase,
+      },
+      {
+        id: 'dispatch',
+        label: t.nav.dispatch,
+        icon: Inbox,
       },
       {
         id: 'templates',
@@ -906,6 +951,9 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
   const isSecondaryMobileView =
     activeView === 'viewer' ||
     activeView === 'contracts' ||
+    activeView === 'bidding' ||
+    activeView === 'capacity' ||
+    activeView === 'dispatch' ||
     activeView === 'templates' ||
     activeView === 'compare' ||
     activeView === 'excel' ||
@@ -942,7 +990,7 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
         }`}
       >
         <div
-          className={`flex h-12 shrink-0 items-center border-b border-slate-200/70 dark:border-white/[0.06] ${
+          className={`flex min-h-12 h-[calc(3rem+env(safe-area-inset-top,0px))] pwa-header shrink-0 items-center border-b border-slate-200/70 dark:border-white/[0.06] ${
             sidebarMode === 'rail' ? 'justify-center px-2' : 'gap-2.5 px-4'
           }`}
         >
@@ -1387,7 +1435,7 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
       <div className="relative flex flex-1 flex-col min-w-0 min-h-0 h-full">
         {/* Minimal floating exit control in Focus / Zen Mode */}
         {focusMode && (
-          <div className="fixed top-3 right-3 z-40">
+          <div className="fixed top-[max(0.75rem,env(safe-area-inset-top,0px))] right-[max(0.75rem,env(safe-area-inset-right,0px))] z-40">
             <button
               type="button"
               onClick={() => setFocusMode(false)}
@@ -1405,7 +1453,7 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
 
         {/* Compact Linear Glass Header */}
         {!focusMode && (
-        <header className="shrink-0 z-20 flex h-12 items-center justify-between gap-2 border-b glass-bar px-3 sm:px-5">
+        <header className="shrink-0 z-20 flex min-h-12 h-[calc(3rem+env(safe-area-inset-top,0px))] pwa-header items-center justify-between gap-2 border-b glass-bar px-3 sm:px-5">
           <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
@@ -1642,6 +1690,28 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
                   onDataChanged={loadWorkspaceData}
                 />
               )}
+              {activeView === 'bidding' && (
+                <BiddingStudioView
+                  aiProviders={aiProviders}
+                  selectedProviderId={effectiveProviderId}
+                  selectedModel={effectiveModel}
+                  isOnline={isOnline}
+                  onNavigate={navigate}
+                  onDataChanged={loadWorkspaceData}
+                />
+              )}
+              {activeView === 'capacity' && (
+                <CapacityStudioView
+                  onNavigate={navigate}
+                  onDataChanged={loadWorkspaceData}
+                />
+              )}
+              {activeView === 'dispatch' && (
+                <DispatchStudioView
+                  onNavigate={navigate}
+                  onDataChanged={loadWorkspaceData}
+                />
+              )}
               {activeView === 'templates' && (
                 <TemplatesView
                   aiProviders={aiProviders}
@@ -1754,7 +1824,7 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
       {!focusMode && (
       <nav
         aria-label={t.nav.mobileNavigation}
-        className="fixed bottom-0 inset-x-0 z-30 lg:hidden glass-bar border-t pb-safe"
+        className="fixed bottom-0 inset-x-0 z-30 lg:hidden glass-bar border-t pwa-bottom-nav"
       >
         <div className="grid grid-cols-5 h-15 items-center px-1">
           {mobilePrimaryTabs.map((tab) => {
@@ -1915,6 +1985,21 @@ export function TmDocumentShell({ routeView = 'dashboard' }: { routeView?: ViewI
                     id: 'contracts',
                     label: isEn ? 'Contract Studio' : 'Bộ Hợp đồng',
                     icon: FileSignature,
+                  },
+                  {
+                    id: 'bidding',
+                    label: isEn ? 'Bidding Tracker' : 'Quản lý Đấu thầu',
+                    icon: GitBranch,
+                  },
+                  {
+                    id: 'capacity',
+                    label: t.nav.capacity,
+                    icon: Briefcase,
+                  },
+                  {
+                    id: 'dispatch',
+                    label: t.nav.dispatch,
+                    icon: Inbox,
                   },
                   {
                     id: 'templates',

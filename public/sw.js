@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'tm-document-v6';
+const CACHE_VERSION = 'tm-document-v7';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const PAGE_CACHE = `${CACHE_VERSION}-pages`;
 const RSC_CACHE = `${CACHE_VERSION}-rsc`;
@@ -14,12 +14,14 @@ const PRECACHE_ASSETS = [
   '/pwa-512x512.png',
   '/pwa-maskable-512x512.png',
   '/apple-touch-icon.png',
+  '/apple-touch-icon-167x167.png',
+  '/apple-touch-icon-152x152.png',
   '/favicon.ico',
   '/manifest.webmanifest',
   '/api/pdf-worker',
 ];
 
-const PRECACHE_PAGES = ['/'];
+const PRECACHE_PAGES = ['/', '/?source=pwa'];
 
 const PUBLIC_CACHEABLE_API_PREFIXES = ['/api/v1/icons', '/api/v1/capabilities'];
 
@@ -144,6 +146,21 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
+
+  // 0. NetworkOnly bypass for Firebase Auth Reverse Proxy & Google OAuth endpoints
+  // (NEVER intercept or cache /__/auth/*, /__/firebase/*, accounts.google.com, or Firebase Auth APIs)
+  if (
+    url.pathname.startsWith('/__/auth') ||
+    url.pathname.startsWith('/__/firebase') ||
+    url.hostname === 'accounts.google.com' ||
+    url.hostname === 'apis.google.com' ||
+    url.hostname === 'identitytoolkit.googleapis.com' ||
+    url.hostname === 'securetoken.googleapis.com' ||
+    url.hostname.endsWith('.firebaseapp.com') ||
+    url.hostname.endsWith('.web.app')
+  ) {
+    return;
+  }
 
   // 1. Cache-First for Google Fonts so typography renders cleanly offline
   if (

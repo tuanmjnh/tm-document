@@ -38,6 +38,9 @@ import {
   FileSignature,
   Eye,
   SlidersHorizontal,
+  GitBranch,
+  Briefcase,
+  Inbox,
   type LucideIcon,
 } from 'lucide-react';
 import {
@@ -197,6 +200,42 @@ export function CommandPalette({
         onSelect: closeAnd(() => onNavigate('contracts')),
       },
       {
+        id: 'nav-bidding',
+        group: routeGroup,
+        label: isEn
+          ? 'Bidding Tracker (Law 22/2023 & e-GP Workflow)'
+          : 'Quản lý Đấu thầu (Luật 22/2023 & Quy trình e-GP)',
+        subtitle: '/bidding',
+        keywords:
+          'bidding dau thau e-gp e-hsmt e-hsdt khlcnt chu dau tu nha thau chi dinh thau kqlcnt',
+        icon: GitBranch,
+        onSelect: closeAnd(() => onNavigate('bidding')),
+      },
+      {
+        id: 'nav-capacity',
+        group: routeGroup,
+        label: isEn
+          ? 'Contractor Capacity Dossier (E-HSDT)'
+          : 'Hồ sơ Năng lực Nhà thầu (HĐ tương tự, Nhân sự, Tài chính)',
+        subtitle: '/capacity',
+        keywords:
+          'capacity ho so nang luc nha thau hop dong tuong tu nhan su chung chi tai chinh tin dung e-hsdt',
+        icon: Briefcase,
+        onSelect: closeAnd(() => onNavigate('capacity')),
+      },
+      {
+        id: 'nav-dispatch',
+        group: routeGroup,
+        label: isEn
+          ? 'Incoming & Outgoing Dispatch Register'
+          : 'Sổ Công văn Đến / Đi (Cấp số NĐ 30 & SLA)',
+        subtitle: '/dispatch',
+        keywords:
+          'dispatch cong van den cong van di so van ban nghi dinh 30 han tra loi sla',
+        icon: Inbox,
+        onSelect: closeAnd(() => onNavigate('dispatch')),
+      },
+      {
         id: 'nav-templates',
         group: routeGroup,
         label: isEn ? 'Word & Excel Template Manager' : 'Kho mẫu Template Word & Excel',
@@ -348,6 +387,26 @@ export function CommandPalette({
         keywords: 'guide huong dan docs help',
         icon: BookOpen,
         onSelect: closeAnd(() => onOpenExternalPath('/guide')),
+      },
+      {
+        id: 'nav-guide-bidding',
+        group: routeGroup,
+        label: isEn ? 'Bidding Management Guide (Law 22/2023)' : 'Hướng dẫn Quản lý Đấu thầu (Luật 22/2023)',
+        subtitle: '/guide/07-bidding-tracker',
+        keywords: 'guide huong dan dau thau bidding e-gp e-tbmt e-hsdt bao lanh sla',
+        icon: BookOpen,
+        onSelect: closeAnd(() => onOpenExternalPath('/guide/07-bidding-tracker')),
+      },
+      {
+        id: 'nav-guide-capacity-dispatch',
+        group: routeGroup,
+        label: isEn
+          ? 'Capacity, Dispatch & Bid Price Guide'
+          : 'Hướng dẫn Hồ sơ Năng lực, Công văn & Đối chiếu Giá thầu',
+        subtitle: '/guide/08-capacity-and-dispatch',
+        keywords: 'guide huong dan nang luc cong van doi chieu gia e-hsmt e-hsdt giai ngan',
+        icon: BookOpen,
+        onSelect: closeAnd(() => onOpenExternalPath('/guide/08-capacity-and-dispatch')),
       },
     ];
 

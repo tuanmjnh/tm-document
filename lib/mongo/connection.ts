@@ -72,6 +72,9 @@ export interface TmBackupCounts {
   autoSaveDrafts?: number;
   contractLibrary?: number;
   contractCases?: number;
+  biddingProjects?: number;
+  capacityProfile?: number;
+  dispatchRecords?: number;
   profiles: number;
   aiPresets: number;
   aiProviders: number;
@@ -115,6 +118,9 @@ const TmBackupSchema = new Schema<TmBackupDoc>(
       autoSaveDrafts: { type: Number, default: 0 },
       contractLibrary: { type: Number, default: 0 },
       contractCases: { type: Number, default: 0 },
+      biddingProjects: { type: Number, default: 0 },
+      capacityProfile: { type: Number, default: 0 },
+      dispatchRecords: { type: Number, default: 0 },
       profiles: { type: Number, default: 0 },
       aiPresets: { type: Number, default: 0 },
       aiProviders: { type: Number, default: 0 },
@@ -162,10 +168,36 @@ const TmContractWorkspaceSchema = new Schema<TmContractWorkspaceDoc>(
   }
 );
 
+// --- Bidding Tracker Per-User Workspace Schema (tm_bidding_workspaces) ---
+export interface TmBiddingWorkspaceDoc {
+  uid: string;
+  email: string;
+  projects: unknown[];
+  sizeBytes: number;
+  lastSyncedAt: Date;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const TmBiddingWorkspaceSchema = new Schema<TmBiddingWorkspaceDoc>(
+  {
+    uid: { type: String, required: true, unique: true, index: true, maxlength: 128 },
+    email: { type: String, default: '', maxlength: 256 },
+    projects: { type: Schema.Types.Mixed, default: () => [] },
+    sizeBytes: { type: Number, default: 0 },
+    lastSyncedAt: { type: Date, default: () => new Date() },
+  },
+  {
+    collection: 'tm_bidding_workspaces',
+    timestamps: true,
+  }
+);
+
 export function getMongoModels(conn: Connection): {
   Account: Model<TmAccountDoc>;
   Backup: Model<TmBackupDoc>;
   ContractWorkspace: Model<TmContractWorkspaceDoc>;
+  BiddingWorkspace: Model<TmBiddingWorkspaceDoc>;
 } {
   const Account =
     (conn.models.TmAccount as Model<TmAccountDoc> | undefined) ||
@@ -176,6 +208,9 @@ export function getMongoModels(conn: Connection): {
   const ContractWorkspace =
     (conn.models.TmContractWorkspace as Model<TmContractWorkspaceDoc> | undefined) ||
     conn.model<TmContractWorkspaceDoc>('TmContractWorkspace', TmContractWorkspaceSchema);
+  const BiddingWorkspace =
+    (conn.models.TmBiddingWorkspace as Model<TmBiddingWorkspaceDoc> | undefined) ||
+    conn.model<TmBiddingWorkspaceDoc>('TmBiddingWorkspace', TmBiddingWorkspaceSchema);
 
-  return { Account, Backup, ContractWorkspace };
+  return { Account, Backup, ContractWorkspace, BiddingWorkspace };
 }

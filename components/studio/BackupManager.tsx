@@ -57,6 +57,7 @@ const EMPTY_COUNTS: BackupCounts = {
   pageOptions: 0,
   notifications: 0,
   jobs: 0,
+  biddingProjects: 0,
 };
 
 export function BackupManager({ onDataChanged, onStatusMessage }: BackupManagerProps) {

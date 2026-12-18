@@ -11,6 +11,7 @@ import {
   ArrowDown,
   ArrowLeftRight,
   ArrowUp,
+  Banknote,
   BookOpen,
   Building2,
   Calendar,
@@ -54,9 +55,11 @@ import { BasePage, BentoCard, CompactButton, PageHeader } from '@/components/ui/
 import { TextArea, TextInput } from '@/components/ui/FormControls';
 import { AppSelect } from '@/components/ui/select';
 import { ConfirmModal, Modal } from '@/components/ui/Overlays';
-import { saveJob, saveLibraryFile } from '@/lib/cache/offline-db';
+import { getKvValue, saveJob, saveLibraryFile, setKvValue } from '@/lib/cache/offline-db';
+import { CONTRACT_OPEN_CASE_KV_KEY } from '@/lib/bidding/bidding-store';
 import {
   addDaysToIsoDate,
+  computeContractSettlementSummary,
   computeContractTotals,
   formatContractMoney,
   formatLegalCitationDisplayLine,
@@ -122,6 +125,7 @@ import {
 } from '@/components/studio/contracts/ContractSmartExtractModal';
 import { ContractDiffAndShareModal } from '@/components/studio/contracts/ContractDiffAndShareModal';
 import { ContractFormatSettingsModal } from '@/components/studio/contracts/ContractFormatSettingsModal';
+import { ContractSettlementModal } from '@/components/studio/contracts/ContractSettlementModal';
 import {
   exportContractItemsToXlsx,
   parseContractItemsFromFile,
@@ -453,6 +457,7 @@ export function ContractStudioView({
   const [smartExtractOpen, setSmartExtractOpen] = useState(false);
   const [diffShareOpen, setDiffShareOpen] = useState(false);
   const [formatSettingsOpen, setFormatSettingsOpen] = useState(false);
+  const [settlementOpen, setSettlementOpen] = useState(false);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [deleteCaseConfirmOpen, setDeleteCaseConfirmOpen] = useState(false);
   const [tiptapOverrideOpen, setTiptapOverrideOpen] = useState(false);
@@ -487,9 +492,17 @@ export function ContractStudioView({
         setCatalog(loadedCatalog);
         setAllClauses(loadedClauses);
 
+        const stagedCaseId = await getKvValue<string | null>(CONTRACT_OPEN_CASE_KV_KEY, null);
+        if (stagedCaseId) {
+          await setKvValue(CONTRACT_OPEN_CASE_KV_KEY, null);
+        }
+
         if (loadedCases.length > 0) {
           setCases(loadedCases);
-          setActiveCaseId(loadedCases[0].id);
+          const matchedStaged = stagedCaseId
+            ? loadedCases.find((c) => c.id === stagedCaseId)
+            : undefined;
+          setActiveCaseId(matchedStaged ? matchedStaged.id : loadedCases[0].id);
         } else {
           const sysFmt = readAppFormatSettings();
           const demo = createDemoContractCaseForPack(
@@ -948,6 +961,9 @@ export function ContractStudioView({
       },
       citations: [addendumCitation, ...activeCase.citations],
       docOverrides: {},
+      paymentMilestones: [],
+      parentCaseId: activeCase.id,
+      adjustmentOriginalTotal: totals?.totalValue ?? 0,
     };
     const nextList = await saveContractCase(addendumCase);
     setCases(nextList);
@@ -1229,6 +1245,24 @@ export function ContractStudioView({
                   <Languages className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                 )}
                 <span>{isEn ? 'Translate EN' : 'Dịch sang EN'}</span>
+              </CompactButton>
+
+              <CompactButton
+                type="button"
+                variant="secondary"
+                size="xs"
+                onClick={() => setSettlementOpen(true)}
+                title={
+                  isEn
+                    ? 'Track disbursement installments, warranty & addendum delta'
+                    : 'Theo dõi các đợt giải ngân, hạn bảo hành & chênh lệch phụ lục'
+                }
+              >
+                <Banknote className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                <span>
+                  {isEn ? 'Settlement' : 'Giải ngân'} (
+                  {computeContractSettlementSummary(activeCase).paidPercent}%)
+                </span>
               </CompactButton>
 
               <CompactButton
@@ -3365,6 +3399,14 @@ export function ContractStudioView({
               }
             : undefined
         }
+        isEn={isEn}
+      />
+
+      <ContractSettlementModal
+        open={settlementOpen}
+        onClose={() => setSettlementOpen(false)}
+        activeCase={activeCase}
+        onUpdateCase={updateActiveCase}
         isEn={isEn}
       />
 

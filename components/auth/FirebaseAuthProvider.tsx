@@ -6,15 +6,21 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
+import { toast } from 'sonner';
 import {
   FIREBASE_PROJECT_META,
   getCurrentIdToken,
   getFirebaseAuth,
-  signInWithGooglePopup,
+  getFirebaseConfigDiagnostics,
+  handleGoogleRedirectResult,
+  isFirebaseClientConfigured,
+  isRedirectingGoogleAuth,
+  signInWithGoogleSmart,
   signOutGoogle,
 } from '@/lib/firebase/client';
 
@@ -64,6 +70,33 @@ const DEFAULT_MONGO_STATUS: MongoServerStatus = {
 
 const FirebaseAuthContext = createContext<FirebaseAuthContextValue | null>(null);
 
+function mapFirebaseAuthError(err: unknown): string | null {
+  const code = (err as { code?: string })?.code || '';
+  if (
+    code === 'auth/popup-closed-by-user' ||
+    code === 'auth/cancelled-popup-request' ||
+    code === 'auth/user-cancelled'
+  ) {
+    return null;
+  }
+  if (code === 'auth/firebase-not-configured') {
+    const { missingVars } = getFirebaseConfigDiagnostics();
+    return `Đăng nhập Google chưa được kích hoạt: thiếu biến môi trường (${missingVars.join(', ')}).`;
+  }
+  if (code === 'auth/popup-blocked') {
+    return 'Trình duyệt đang chặn cửa sổ đăng nhập Google. Hãy cho phép popup hoặc mở ứng dụng ở tab riêng rồi thử lại.';
+  }
+  if (code === 'auth/unauthorized-domain') {
+    return 'Tên miền hiện tại chưa được cấp phép trong Firebase Console -> Authentication -> Settings -> Authorized domains.';
+  }
+  if (code === 'auth/operation-not-allowed') {
+    return 'Đăng nhập Google chưa được bật trong Firebase Authentication Console.';
+  }
+  return err instanceof Error
+    ? err.message
+    : 'Đăng nhập Google không thành công. Vui lòng thử lại.';
+}
+
 export function FirebaseAuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [account, setAccount] = useState<MongoAccountProfile | null>(null);
@@ -71,6 +104,7 @@ export function FirebaseAuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const syncedUserTokenRef = useRef<string | null>(null);
 
   const syncAccountWithServer = useCallback(async (firebaseUser: User | null, upsert = false) => {
     try {
@@ -119,22 +153,87 @@ export function FirebaseAuthProvider({ children }: { children: ReactNode }) {
     let active = true;
     let unsubscribe: (() => void) | null = null;
 
+    if (!isFirebaseClientConfigured()) {
+      Promise.resolve()
+        .then(() => (active ? syncAccountWithServer(null, false) : undefined))
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+      return () => {
+        active = false;
+      };
+    }
+
+    const wasRedirecting = isRedirectingGoogleAuth();
+    if (wasRedirecting) {
+      Promise.resolve().then(() => {
+        if (active && !redirectHandled) setSigningIn(true);
+      });
+    }
+
+    let redirectHandled = false;
+    let authStateReceived = false;
+    const maybeFinishLoading = () => {
+      if (active && redirectHandled && authStateReceived) {
+        setLoading(false);
+      }
+    };
+
     try {
       const auth = getFirebaseAuth();
+
+      // 1. Handle OAuth redirect return once at startup (iOS Safari / PWA standalone / Mobile)
+      handleGoogleRedirectResult()
+        .then(async (redirectUser) => {
+          if (!active) return;
+          if (redirectUser) {
+            syncedUserTokenRef.current = `${redirectUser.uid}:redirect`;
+            setUser(redirectUser);
+            await syncAccountWithServer(redirectUser, true);
+          }
+        })
+        .catch((err) => {
+          if (!active) return;
+          const mapped = mapFirebaseAuthError(err);
+          if (mapped) {
+            setAuthError(mapped);
+            toast.error(mapped);
+          }
+        })
+        .finally(() => {
+          redirectHandled = true;
+          if (active) {
+            setSigningIn(false);
+            maybeFinishLoading();
+          }
+        });
+
+      // 2. Listen to persistent Firebase auth state
       unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
         if (!active) return;
         setUser(nextUser);
         if (!nextUser) {
+          syncedUserTokenRef.current = null;
           setAccount(null);
+          await syncAccountWithServer(null, false);
+        } else {
+          const syncKey = `${nextUser.uid}:redirect`;
+          const alreadySyncedRedirect = syncedUserTokenRef.current === syncKey;
+          if (!alreadySyncedRedirect) {
+            await syncAccountWithServer(nextUser, true);
+          }
         }
-        await syncAccountWithServer(nextUser, Boolean(nextUser));
-        if (active) setLoading(false);
+        authStateReceived = true;
+        maybeFinishLoading();
       });
     } catch {
       Promise.resolve()
         .then(() => (active ? syncAccountWithServer(null, false) : undefined))
         .finally(() => {
-          if (active) setLoading(false);
+          if (active) {
+            setSigningIn(false);
+            setLoading(false);
+          }
         });
     }
 
@@ -147,28 +246,29 @@ export function FirebaseAuthProvider({ children }: { children: ReactNode }) {
   const signInWithGoogle = useCallback(async (): Promise<boolean> => {
     setSigningIn(true);
     setAuthError(null);
+    let startedRedirect = false;
+
     try {
-      const signedInUser = await signInWithGooglePopup();
+      const signedInUser = await signInWithGoogleSmart();
+      if (!signedInUser) {
+        // Redirect flow triggered; browser will navigate to Google /__/auth/handler
+        startedRedirect = true;
+        return false;
+      }
       setUser(signedInUser);
       await syncAccountWithServer(signedInUser, true);
       return true;
     } catch (err) {
-      const code = (err as { code?: string })?.code || '';
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        return false;
-      }
-      if (code === 'auth/popup-blocked') {
-        setAuthError('Trình duyệt đang chặn cửa sổ đăng nhập Google. Hãy cho phép popup rồi thử lại.');
-      } else if (code === 'auth/unauthorized-domain') {
-        setAuthError('Tên miền hiện tại chưa được cấp phép đăng nhập Google. Vui lòng liên hệ quản trị viên.');
-      } else {
-        setAuthError(
-          err instanceof Error ? err.message : 'Đăng nhập Google không thành công. Vui lòng thử lại.'
-        );
+      const mapped = mapFirebaseAuthError(err);
+      if (mapped) {
+        setAuthError(mapped);
+        toast.error(mapped);
       }
       return false;
     } finally {
-      setSigningIn(false);
+      if (!startedRedirect) {
+        setSigningIn(false);
+      }
     }
   }, [syncAccountWithServer]);
 
@@ -176,6 +276,7 @@ export function FirebaseAuthProvider({ children }: { children: ReactNode }) {
     setAuthError(null);
     try {
       await signOutGoogle();
+      syncedUserTokenRef.current = null;
       setUser(null);
       setAccount(null);
       await syncAccountWithServer(null, false);

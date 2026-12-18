@@ -55,6 +55,21 @@ import {
   type ContractLibrarySnapshot,
 } from '@/lib/contracts/contract-store';
 import type { ContractCase } from '@/shared/contracts/schema';
+import {
+  listBiddingProjects,
+  restoreBiddingProjectsSnapshot,
+} from '@/lib/bidding/bidding-store';
+import type { BiddingProject } from '@/shared/bidding/schema';
+import {
+  loadCapacityProfile,
+  restoreCapacityProfileSnapshot,
+} from '@/lib/capacity/capacity-store';
+import type { CapacityProfile } from '@/shared/capacity/schema';
+import {
+  listDispatchRecords,
+  restoreDispatchRecordsSnapshot,
+} from '@/lib/dispatch/dispatch-store';
+import type { DispatchRecord } from '@/shared/dispatch/schema';
 
 export type BackupSectionKey =
   | 'docs'
@@ -63,6 +78,9 @@ export type BackupSectionKey =
   | 'autoSaveDrafts'
   | 'contractLibrary'
   | 'contractCases'
+  | 'biddingProjects'
+  | 'capacityProfile'
+  | 'dispatchRecords'
   | 'profiles'
   | 'aiPresets'
   | 'aiProviders'
@@ -127,6 +145,30 @@ export const BACKUP_SECTIONS: BackupSectionDescriptor[] = [
     labelEn: 'Contract Cases & Dossiers',
     description: 'Toàn bộ các bộ hợp đồng đa chứng từ đã soạn trong Contract Studio.',
     descriptionEn: 'All multi-document contract dossiers authored in Contract Studio.',
+    important: true,
+  },
+  {
+    key: 'biddingProjects',
+    label: 'Hồ sơ Đấu thầu & Tiến độ',
+    labelEn: 'Bidding Projects & Checklists',
+    description: 'Toàn bộ gói thầu, tiến độ 7 giai đoạn Chủ đầu tư/Nhà thầu và tệp đính kèm.',
+    descriptionEn: 'All bidding packages, 7-stage investor/contractor workflows, and deliverables.',
+    important: true,
+  },
+  {
+    key: 'capacityProfile',
+    label: 'Hồ sơ Năng lực Nhà thầu',
+    labelEn: 'Contractor Capacity Profile',
+    description: 'Danh sách hợp đồng tương tự, nhân sự chủ chốt, chứng chỉ và tài chính 3 năm.',
+    descriptionEn: 'Similar contracts, key personnel certificates, and multi-year financial capacity.',
+    important: true,
+  },
+  {
+    key: 'dispatchRecords',
+    label: 'Sổ Công văn Đến / Đi',
+    labelEn: 'Dispatch Book Records',
+    description: 'Toàn bộ sổ đăng ký công văn đến/đi, hạn xử lý SLA và liên kết gói thầu.',
+    descriptionEn: 'Incoming/outgoing dispatch registers, SLA deadlines, and package links.',
     important: true,
   },
   {
@@ -200,6 +242,9 @@ export interface BackupCounts {
   autoSaveDrafts?: number;
   contractLibrary?: number;
   contractCases?: number;
+  biddingProjects?: number;
+  capacityProfile?: number;
+  dispatchRecords?: number;
   profiles: number;
   aiPresets: number;
   aiProviders: number;
@@ -216,6 +261,9 @@ export interface BackupPayloadData {
   autoSaveDrafts?: AutoSaveDraftBundle;
   contractLibrary?: ContractLibrarySnapshot;
   contractCases?: ContractCase[];
+  biddingProjects?: BiddingProject[];
+  capacityProfile?: CapacityProfile;
+  dispatchRecords?: DispatchRecord[];
   profiles?: StyleProfile[];
   aiPresets?: AiPromptPreset[];
   aiProviders?: UserAiProvider[];
@@ -455,6 +503,9 @@ export async function getLiveBackupCounts(): Promise<BackupCounts> {
     autoDrafts,
     contractLib,
     contractCases,
+    biddingProjects,
+    capacityProfile,
+    dispatchRecords,
     profiles,
     aiPresets,
     aiProviders,
@@ -474,6 +525,9 @@ export async function getLiveBackupCounts(): Promise<BackupCounts> {
       customPacks: [],
     })),
     listContractCases().catch(() => []),
+    listBiddingProjects().catch(() => []),
+    loadCapacityProfile().catch(() => null),
+    listDispatchRecords().catch(() => []),
     listProfiles(),
     listAiPresets(),
     listAiProviders(),
@@ -491,6 +545,11 @@ export async function getLiveBackupCounts(): Promise<BackupCounts> {
     autoSaveDrafts: countAutoDrafts(autoDrafts),
     contractLibrary: libCount,
     contractCases: contractCases.length,
+    biddingProjects: biddingProjects.length,
+    capacityProfile: capacityProfile
+      ? capacityProfile.similarContracts.length + capacityProfile.personnel.length
+      : 0,
+    dispatchRecords: dispatchRecords.length,
     profiles: profiles.length,
     aiPresets: aiPresets.length,
     aiProviders: aiProviders.length,
@@ -516,6 +575,9 @@ export async function collectBackupSnapshot(options: {
     autoSaveDrafts: 0,
     contractLibrary: 0,
     contractCases: 0,
+    biddingProjects: 0,
+    capacityProfile: 0,
+    dispatchRecords: 0,
     profiles: 0,
     aiPresets: 0,
     aiProviders: 0,
@@ -557,6 +619,22 @@ export async function collectBackupSnapshot(options: {
     const contractCases = await listContractCases(true);
     data.contractCases = contractCases;
     counts.contractCases = contractCases.filter((c) => !c.deletedAt).length;
+  }
+  if (uniqueSections.includes('biddingProjects')) {
+    const biddingProjects = await listBiddingProjects(true);
+    data.biddingProjects = biddingProjects;
+    counts.biddingProjects = biddingProjects.filter((p) => !p.deletedAt).length;
+  }
+  if (uniqueSections.includes('capacityProfile')) {
+    const capacityProfile = await loadCapacityProfile();
+    data.capacityProfile = capacityProfile;
+    counts.capacityProfile =
+      capacityProfile.similarContracts.length + capacityProfile.personnel.length;
+  }
+  if (uniqueSections.includes('dispatchRecords')) {
+    const dispatchRecords = await listDispatchRecords();
+    data.dispatchRecords = dispatchRecords;
+    counts.dispatchRecords = dispatchRecords.length;
   }
   if (uniqueSections.includes('profiles')) {
     const profiles = await listProfiles();
@@ -699,6 +777,12 @@ export function parseAndValidateBackupJson(rawText: string): TmBackupArchive {
         (data.contractLibrary.customPacks?.length || 0)
       : 0,
     contractCases: Array.isArray(data.contractCases) ? data.contractCases.length : 0,
+    biddingProjects: Array.isArray(data.biddingProjects) ? data.biddingProjects.length : 0,
+    capacityProfile: data.capacityProfile
+      ? (data.capacityProfile.similarContracts?.length || 0) +
+        (data.capacityProfile.personnel?.length || 0)
+      : 0,
+    dispatchRecords: Array.isArray(data.dispatchRecords) ? data.dispatchRecords.length : 0,
     profiles: Array.isArray(data.profiles) ? data.profiles.length : 0,
     aiPresets: Array.isArray(data.aiPresets) ? data.aiPresets.length : 0,
     aiProviders: Array.isArray(data.aiProviders) ? data.aiProviders.length : 0,
@@ -818,6 +902,22 @@ export async function restoreBackupSnapshot(
   if (selectedSections.includes('contractCases') && Array.isArray(data.contractCases)) {
     itemCount += await restoreContractCasesSnapshot(data.contractCases, mode);
     restoredSections.push('contractCases');
+  }
+
+  if (selectedSections.includes('biddingProjects') && Array.isArray(data.biddingProjects)) {
+    itemCount += await restoreBiddingProjectsSnapshot(data.biddingProjects, mode);
+    restoredSections.push('biddingProjects');
+  }
+
+  if (selectedSections.includes('capacityProfile') && data.capacityProfile) {
+    const ok = await restoreCapacityProfileSnapshot(data.capacityProfile);
+    if (ok) itemCount += 1;
+    restoredSections.push('capacityProfile');
+  }
+
+  if (selectedSections.includes('dispatchRecords') && Array.isArray(data.dispatchRecords)) {
+    itemCount += await restoreDispatchRecordsSnapshot(data.dispatchRecords, mode);
+    restoredSections.push('dispatchRecords');
   }
 
   if (selectedSections.includes('profiles') && Array.isArray(data.profiles)) {

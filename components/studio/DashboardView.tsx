@@ -21,11 +21,17 @@ import {
   Pin,
   Tag,
   FileSignature,
+  GitBranch,
 } from 'lucide-react';
 import { OPERATIONS, type OperationDef } from '@/shared/engine/registry';
 import type { JobRecord, StoredDoc } from '@/lib/cache/offline-db';
 import { listContractCases } from '@/lib/contracts/contract-store';
 import { computeContractTotals, type ContractCase } from '@/shared/contracts/schema';
+import { listBiddingProjects } from '@/lib/bidding/bidding-store';
+import {
+  collectUpcomingBiddingDeadlines,
+  type BiddingProject,
+} from '@/shared/bidding/schema';
 import type { UserAiProvider, UserStorageProvider } from '@/shared/providers/catalog';
 import type { ProviderDisplayMode } from '@/components/studio/QuickSettingsSlideover';
 import { ModelSelector } from '@/components/ai/ModelSelector';
@@ -71,6 +77,7 @@ export function DashboardView({
   const [query, setQuery] = useState('');
   const [docFilter, setDocFilter] = useState<string>('all');
   const [contractCases, setContractCases] = useState<ContractCase[]>([]);
+  const [biddingProjects, setBiddingProjects] = useState<BiddingProject[]>([]);
 
   useEffect(() => {
     let active = true;
@@ -79,10 +86,20 @@ export function DashboardView({
         if (active) setContractCases(list);
       })
       .catch(() => undefined);
+    listBiddingProjects()
+      .then((list) => {
+        if (active) setBiddingProjects(list);
+      })
+      .catch(() => undefined);
     return () => {
       active = false;
     };
   }, []);
+
+  const upcomingBiddingAlerts = useMemo(
+    () => collectUpcomingBiddingDeadlines(biddingProjects, 6),
+    [biddingProjects]
+  );
 
   const upcomingContracts = useMemo(() => {
     const nowStart = new Date();
@@ -224,6 +241,16 @@ export function DashboardView({
                 type="button"
                 variant="secondary"
                 size="md"
+                onClick={() => onNavigate('bidding')}
+                className="hidden sm:inline-flex"
+              >
+                <GitBranch className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                <span>{locale === 'en' ? 'Bidding Tracker' : 'Quản lý Đấu thầu'}</span>
+              </CompactButton>
+              <CompactButton
+                type="button"
+                variant="secondary"
+                size="md"
                 onClick={() => onNavigate('templates')}
                 className="hidden sm:inline-flex"
               >
@@ -249,6 +276,12 @@ export function DashboardView({
                       label: locale === 'en' ? 'Contract Studio (9 Packs)' : 'Bộ Hợp đồng (9 ngành)',
                       icon: FileSignature,
                       onClick: () => onNavigate('contracts'),
+                    },
+                    {
+                      id: 'hero-bidding',
+                      label: locale === 'en' ? 'Bidding Tracker' : 'Quản lý Đấu thầu',
+                      icon: GitBranch,
+                      onClick: () => onNavigate('bidding'),
                     },
                     {
                       id: 'hero-templates',
@@ -580,6 +613,89 @@ export function DashboardView({
                         : locale === 'en'
                         ? `${daysLeft}d left`
                         : `Còn ${daysLeft} ngày`}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </BentoCard>
+      )}
+
+      {/* Bidding Tracker Deadlines & Statutory SLA Widget */}
+      {upcomingBiddingAlerts.length > 0 && (
+        <BentoCard
+          title={
+            locale === 'en'
+              ? 'Bidding Tracker — Bid Closing & SLA Milestones'
+              : 'Quản lý Đấu thầu — Lịch đóng thầu & Mốc SLA sắp tới'
+          }
+          noPadding
+          actions={
+            <button
+              type="button"
+              onClick={() => onNavigate('bidding')}
+              className="text-xs font-normal text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
+            >
+              {locale === 'en' ? 'Open Bidding Tracker' : 'Mở Quản lý Đấu thầu'}
+            </button>
+          }
+        >
+          <div className="divide-y divide-slate-200/60 dark:divide-white/[0.06]">
+            {upcomingBiddingAlerts.map((alert) => {
+              const isOverdue = alert.daysLeft < 0;
+              const isSoon = alert.daysLeft >= 0 && alert.daysLeft <= 3;
+              return (
+                <button
+                  key={alert.id}
+                  type="button"
+                  onClick={() => onNavigate('bidding')}
+                  className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left hover:bg-slate-100/60 dark:hover:bg-slate-800/50 transition-colors"
+                >
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <GitBranch
+                      className={`h-4 w-4 shrink-0 mt-0.5 ${
+                        isOverdue
+                          ? 'text-red-600 dark:text-red-400'
+                          : isSoon
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : 'text-blue-600 dark:text-blue-400'
+                      }`}
+                    />
+                    <div className="min-w-0">
+                      <p className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                        {alert.title}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                        {alert.packageCode ? `${alert.packageCode} · ` : ''}
+                        {alert.packageName}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0 text-[11px] font-mono-tabular">
+                    <span className="hidden sm:inline text-slate-500 dark:text-slate-400">
+                      {alert.dueDate}
+                    </span>
+                    <span
+                      className={`rounded-md px-2 py-0.5 ${
+                        isOverdue
+                          ? 'bg-red-500/12 text-red-700 dark:text-red-300'
+                          : isSoon
+                          ? 'bg-amber-500/12 text-amber-700 dark:text-amber-300'
+                          : 'bg-blue-500/12 text-blue-700 dark:text-blue-300'
+                      }`}
+                    >
+                      {isOverdue
+                        ? locale === 'en'
+                          ? `Overdue ${Math.abs(alert.daysLeft)}d`
+                          : `Quá hạn ${Math.abs(alert.daysLeft)} ngày`
+                        : alert.daysLeft === 0
+                        ? locale === 'en'
+                          ? 'Due today'
+                          : 'Hôm nay'
+                        : locale === 'en'
+                        ? `${alert.daysLeft}d left`
+                        : `Còn ${alert.daysLeft} ngày`}
                     </span>
                   </div>
                 </button>

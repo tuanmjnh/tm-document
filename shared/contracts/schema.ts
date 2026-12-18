@@ -339,6 +339,19 @@ export const ContractCaseMetaSchema = z.object({
 });
 export type ContractCaseMeta = z.infer<typeof ContractCaseMetaSchema>;
 
+export const ContractPaymentMilestoneSchema = z.object({
+  id: z.string().min(1).max(120),
+  title: z.string().min(1).max(200),
+  stageType: z.enum(['advance', 'installment', 'acceptance', 'warranty']).default('installment'),
+  percent: z.number().min(0).max(100).default(0),
+  amount: z.number().min(0).default(0),
+  dueDate: z.string().max(32).default(''),
+  paidDate: z.string().max(32).default(''),
+  status: z.enum(['planned', 'invoiced', 'paid']).default('planned'),
+  note: z.string().max(300).default(''),
+});
+export type ContractPaymentMilestone = z.infer<typeof ContractPaymentMilestoneSchema>;
+
 export const ContractCaseSchema = z.object({
   id: z.string().min(1).max(120),
   packId: z.string().min(1).max(120),
@@ -356,6 +369,11 @@ export const ContractCaseSchema = z.object({
   useCustomClausesInWord: z.boolean().default(false),
   enabledDocCodes: z.array(z.string()).default([]),
   docOverrides: z.record(z.string().max(60), z.string().max(100000)).default({}),
+  paymentMilestones: z.array(ContractPaymentMilestoneSchema).optional(),
+  warrantyMonths: z.number().int().min(0).max(120).optional(),
+  warrantyEndDate: z.string().max(32).optional(),
+  parentCaseId: z.string().max(120).optional(),
+  adjustmentOriginalTotal: z.number().min(0).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
   deletedAt: z.string().nullable().optional(),
@@ -1000,3 +1018,126 @@ export function parseContractNumberInput(
   const parsed = parseVietnameseAmount(raw);
   return parsed !== null && parsed >= 0 ? parsed : 0;
 }
+
+// ============================================================================
+// SETTLEMENT, DISBURSEMENT & WARRANTY HELPERS
+// ============================================================================
+
+export interface ContractSettlementSummary {
+  totalValue: number;
+  paidAmount: number;
+  invoicedAmount: number;
+  remainingAmount: number;
+  paidPercent: number;
+  milestoneCount: number;
+  overdueCount: number;
+  warrantyEndDate?: string;
+  adjustmentDelta: number | null;
+  adjustmentDeltaPct: number | null;
+}
+
+export function buildDefaultContractMilestones(
+  totalValue: number,
+  dates?: { startDate?: string; handoverDate?: string; liquidationDate?: string }
+): ContractPaymentMilestone[] {
+  const safeTotal = Math.max(0, totalValue);
+  const advanceAmt = Math.round(safeTotal * 0.3);
+  const acceptAmt = Math.round(safeTotal * 0.5);
+  const finalAmt = Math.max(0, safeTotal - advanceAmt - acceptAmt);
+
+  return [
+    {
+      id: `ms-adv-${Date.now()}`,
+      title: 'Đợt 1: Tạm ứng hợp đồng (30%)',
+      stageType: 'advance',
+      percent: 30,
+      amount: advanceAmt,
+      dueDate: dates?.startDate || '',
+      paidDate: '',
+      status: 'planned',
+      note: 'Kèm bảo lãnh tạm ứng nếu giá trị vượt mức quy định',
+    },
+    {
+      id: `ms-acc-${Date.now() + 1}`,
+      title: 'Đợt 2: Nghiệm thu bàn giao (50%)',
+      stageType: 'acceptance',
+      percent: 50,
+      amount: acceptAmt,
+      dueDate: dates?.handoverDate || '',
+      paidDate: '',
+      status: 'planned',
+      note: 'Xuất hóa đơn GTGT + Biên bản nghiệm thu bàn giao',
+    },
+    {
+      id: `ms-fin-${Date.now() + 2}`,
+      title: 'Đợt 3: Quyết toán & Thanh lý (20%)',
+      stageType: 'warranty',
+      percent: 20,
+      amount: finalAmt,
+      dueDate: dates?.liquidationDate || '',
+      paidDate: '',
+      status: 'planned',
+      note: 'Giữ lại hoặc phát hành bảo lãnh bảo hành (thường 12 tháng)',
+    },
+  ];
+}
+
+export function computeContractSettlementSummary(
+  contractCase: Pick<
+    ContractCase,
+    'items' | 'meta' | 'dates' | 'paymentMilestones' | 'warrantyMonths' | 'warrantyEndDate' | 'adjustmentOriginalTotal'
+  >
+): ContractSettlementSummary {
+  const totals = computeContractTotals(contractCase);
+  const milestones = contractCase.paymentMilestones || [];
+  const todayIso = new Date().toISOString().slice(0, 10);
+
+  const milestonePaid = milestones
+    .filter((m) => m.status === 'paid')
+    .reduce((s, m) => s + Math.max(0, m.amount || 0), 0);
+  const invoicedAmount = milestones
+    .filter((m) => m.status === 'invoiced')
+    .reduce((s, m) => s + Math.max(0, m.amount || 0), 0);
+
+  const paidAmount =
+    milestones.length > 0 ? milestonePaid : Math.max(0, contractCase.meta.paidAmount || 0);
+  const remainingAmount = Math.max(0, totals.totalValue - paidAmount);
+  const paidPercent =
+    totals.totalValue > 0 ? Math.min(100, Math.round((paidAmount / totals.totalValue) * 100)) : 0;
+
+  const overdueCount = milestones.filter(
+    (m) => m.status !== 'paid' && Boolean(m.dueDate) && m.dueDate < todayIso
+  ).length;
+
+  let warrantyEndDate = contractCase.warrantyEndDate;
+  if (!warrantyEndDate && contractCase.warrantyMonths && contractCase.warrantyMonths > 0) {
+    const baseDate = contractCase.dates.handoverDate || contractCase.dates.signDate;
+    if (baseDate) {
+      warrantyEndDate = addDaysToIsoDate(baseDate, contractCase.warrantyMonths * 30);
+    }
+  }
+
+  let adjustmentDelta: number | null = null;
+  let adjustmentDeltaPct: number | null = null;
+  if (typeof contractCase.adjustmentOriginalTotal === 'number') {
+    adjustmentDelta = totals.totalValue - contractCase.adjustmentOriginalTotal;
+    adjustmentDeltaPct =
+      contractCase.adjustmentOriginalTotal > 0
+        ? Number(((adjustmentDelta / contractCase.adjustmentOriginalTotal) * 100).toFixed(2))
+        : 0;
+  }
+
+  return {
+    totalValue: totals.totalValue,
+    paidAmount,
+    invoicedAmount,
+    remainingAmount,
+    paidPercent,
+    milestoneCount: milestones.length,
+    overdueCount,
+    warrantyEndDate,
+    adjustmentDelta,
+    adjustmentDeltaPct,
+  };
+}
+

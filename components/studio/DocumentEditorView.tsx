@@ -29,6 +29,7 @@ import {
   FileDiff,
   BookmarkPlus,
   MessageSquareText,
+  GitBranch,
 } from 'lucide-react';
 import {
   createSampleCongVan,
@@ -134,6 +135,15 @@ const EditorFloatingAiMenu = dynamic(
   () =>
     import('@/components/studio/editor/EditorFloatingAiMenu').then(
       (m) => m.EditorFloatingAiMenu
+    ),
+  { ssr: false }
+);
+
+import type { BiddingInsertPayload } from '@/components/studio/editor/EditorBiddingInsertModal';
+const EditorBiddingInsertModal = dynamic(
+  () =>
+    import('@/components/studio/editor/EditorBiddingInsertModal').then(
+      (m) => m.EditorBiddingInsertModal
     ),
   { ssr: false }
 );
@@ -253,6 +263,7 @@ export function DocumentEditorView({
   const [jsonTemplateModalOpen, setJsonTemplateModalOpen] = useState(false);
   const [jsonTemplateInitialTab, setJsonTemplateInitialTab] =
     useState<VnJsonTemplateModalTab>('browse');
+  const [biddingInsertOpen, setBiddingInsertOpen] = useState(false);
   const importFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // 30-second periodic IndexedDB draft auto-save state
@@ -1053,6 +1064,48 @@ export function DocumentEditorView({
     });
   };
 
+  const handleApplyBiddingInsert = (payload: BiddingInsertPayload) => {
+    updateModel((m) => {
+      if (
+        (payload.applyMode === 'fill_header' || payload.applyMode === 'both') &&
+        payload.vnHeaderPatch
+      ) {
+        const currentVn = m.meta.vn || { tenCoQuan: 'ĐƠN VỊ BAN HÀNH' };
+        m.meta.vn = {
+          ...currentVn,
+          ...(payload.vnHeaderPatch.tenCoQuan
+            ? { tenCoQuan: payload.vnHeaderPatch.tenCoQuan }
+            : {}),
+          ...(payload.vnHeaderPatch.kinhGui
+            ? { kinhGui: payload.vnHeaderPatch.kinhGui }
+            : {}),
+          ...(payload.vnHeaderPatch.trichYeu
+            ? { trichYeu: payload.vnHeaderPatch.trichYeu }
+            : {}),
+        };
+      }
+
+      if (
+        (payload.applyMode === 'insert_body' || payload.applyMode === 'both') &&
+        payload.bodyParagraphs.length > 0
+      ) {
+        const newBlocks: Block[] = payload.bodyParagraphs.map((text) => ({
+          type: 'paragraph',
+          content: [{ type: 'text', text }],
+          style: { align: 'justify', firstLineIndentMm: 10, lineSpacing: 1.3 },
+        }));
+        const trailingBlocks = m.body.filter(
+          (b) => b.type === 'recipients' || b.type === 'signature'
+        );
+        const mainBlocks = m.body.filter(
+          (b) => b.type !== 'recipients' && b.type !== 'signature'
+        );
+        m.body = [...mainBlocks, ...newBlocks, ...trailingBlocks];
+      }
+      return m;
+    });
+  };
+
   if (!activeDoc || !activeProfile) {
     return (
       <div className="glass-surface rounded-2xl p-10 text-center">
@@ -1201,6 +1254,15 @@ export function DocumentEditorView({
             <FileJson className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" />
             <span>{isEn ? 'Decree 30 Templates' : 'Mẫu JSON NĐ 30'}</span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => setBiddingInsertOpen(true)}
+            className="hidden lg:inline-flex btn-glass h-8 px-3 whitespace-nowrap"
+          >
+            <GitBranch className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+            <span>{isEn ? 'Insert Bidding Info' : 'Chèn Gói thầu'}</span>
+          </button>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 lg:justify-end">
@@ -1304,6 +1366,12 @@ export function DocumentEditorView({
                       setJsonTemplateInitialTab('browse');
                       setJsonTemplateModalOpen(true);
                     },
+                  },
+                  {
+                    id: 'm-bidding-insert',
+                    label: isEn ? 'Insert Bidding / Party Info' : 'Chèn biến Gói thầu & Đối tác',
+                    icon: GitBranch,
+                    onClick: () => setBiddingInsertOpen(true),
                   },
                   {
                     id: 'm-save-json-template',
@@ -2889,6 +2957,14 @@ export function DocumentEditorView({
           currentProfileId={activeDoc.profileId}
           currentModel={activeDoc.model}
           onApplyTemplate={handleApplyJsonTemplate}
+        />
+      )}
+
+      {biddingInsertOpen && (
+        <EditorBiddingInsertModal
+          open={biddingInsertOpen}
+          onOpenChange={setBiddingInsertOpen}
+          onApply={handleApplyBiddingInsert}
         />
       )}
 

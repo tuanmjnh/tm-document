@@ -57,6 +57,8 @@ export const TRANSLATIONS = {
     nav: {
       dashboard: 'Tổng quan',
       editor: 'Soạn thảo & Thể thức',
+      capacity: 'Hồ sơ Năng lực',
+      dispatch: 'Sổ Công văn Đến/Đi',
       convert: 'Chuyển đổi tài liệu',
       pdf: 'Công cụ PDF & DOCX',
       image: 'Studio Ảnh & Icon',
@@ -984,6 +986,8 @@ export const TRANSLATIONS = {
     nav: {
       dashboard: 'Overview',
       editor: 'Editor & Formatting',
+      capacity: 'Contractor Capacity',
+      dispatch: 'Dispatch Register',
       convert: 'Document Converter',
       pdf: 'PDF & DOCX Tools',
       image: 'Image & Icon Studio',

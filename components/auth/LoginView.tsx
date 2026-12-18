@@ -63,7 +63,7 @@ export function LoginView() {
   ];
 
   return (
-    <main className="relative flex min-h-dvh items-center justify-center overflow-hidden px-4 py-10">
+    <main className="relative flex min-h-dvh items-center justify-center overflow-hidden px-4 pt-[max(2.5rem,env(safe-area-inset-top,0px))] pb-[max(2.5rem,env(safe-area-inset-bottom,0px))]">
       <div className="pointer-events-none absolute inset-x-0 top-0 h-64 bg-[radial-gradient(circle_at_top,rgba(59,130,246,0.12),transparent_65%)]" aria-hidden="true" />
       <section className="glass-surface relative w-full max-w-md rounded-lg p-5 sm:p-6" aria-labelledby="login-title">
         <div className="flex items-center gap-3">

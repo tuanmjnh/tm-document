@@ -15,6 +15,7 @@ import {
   Table2,
   FileJson,
   FileText,
+  Scale,
 } from 'lucide-react';
 import {
   createDemoSpreadsheets,
@@ -31,6 +32,7 @@ import { saveJob, saveLibraryFile } from '@/lib/cache/offline-db';
 import { useI18n } from '@/lib/i18n/I18nProvider';
 import { BentoCard, CompactButton } from '@/components/ui/BasePage';
 import { AppSelect } from '@/components/ui/select';
+import { BidPriceComparePanel } from '@/components/studio/excel/BidPriceComparePanel';
 
 interface ExcelToolsViewProps {
   onDataChanged: () => Promise<void>;
@@ -52,6 +54,7 @@ export function ExcelToolsView({ onDataChanged }: ExcelToolsViewProps) {
   const [activeSheetIdx, setActiveSheetIdx] = useState(0);
   const [isDragOver, setIsDragOver] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [excelMode, setExcelMode] = useState<'merge' | 'bid-compare'>('merge');
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
@@ -234,26 +237,61 @@ export function ExcelToolsView({ onDataChanged }: ExcelToolsViewProps) {
               : 'Gộp nhiều tệp .xlsx / .csv hoàn toàn trên máy, lọc dòng trùng, chuẩn hóa SĐT (+84 → 0), ngày DD/MM/YYYY và tiền tệ về số.'}
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <CompactButton onClick={handleLoadDemo} disabled={busy}>
-            <Sparkles className="h-3.5 w-3.5" />
-            <span>{isEn ? 'Load 2 demo files' : 'Nạp 2 file ví dụ'}</span>
-          </CompactButton>
-          {sources.length > 0 && (
-            <CompactButton
-              variant="ghost"
-              onClick={() => {
-                setSources([]);
-                setStatusMessage(null);
-                setError(null);
-              }}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center gap-1 rounded-md border border-slate-200/80 dark:border-white/[0.08] bg-slate-100/70 dark:bg-slate-900/60 p-0.5">
+            <button
+              type="button"
+              onClick={() => setExcelMode('merge')}
+              className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-normal whitespace-nowrap transition-colors ${
+                excelMode === 'merge'
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+              }`}
             >
-              <Trash2 className="h-3.5 w-3.5" />
-              <span>{isEn ? 'Clear all' : 'Xóa tất cả'}</span>
-            </CompactButton>
+              <Table2 className="h-3.5 w-3.5" />
+              <span>{isEn ? 'Merge & Clean' : 'Gộp & Chuẩn hóa VN'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setExcelMode('bid-compare')}
+              className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-normal whitespace-nowrap transition-colors ${
+                excelMode === 'bid-compare'
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+              }`}
+            >
+              <Scale className="h-3.5 w-3.5" />
+              <span>{isEn ? 'Bid Price Compare' : 'Đối chiếu E-HSMT / E-HSDT'}</span>
+            </button>
+          </div>
+          {excelMode === 'merge' && (
+            <>
+              <CompactButton onClick={handleLoadDemo} disabled={busy}>
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>{isEn ? 'Load 2 demo files' : 'Nạp 2 file ví dụ'}</span>
+              </CompactButton>
+              {sources.length > 0 && (
+                <CompactButton
+                  variant="ghost"
+                  onClick={() => {
+                    setSources([]);
+                    setStatusMessage(null);
+                    setError(null);
+                  }}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>{isEn ? 'Clear all' : 'Xóa tất cả'}</span>
+                </CompactButton>
+              )}
+            </>
           )}
         </div>
       </div>
+
+      {excelMode === 'bid-compare' ? (
+        <BidPriceComparePanel isEn={isEn} onDataChanged={onDataChanged} />
+      ) : (
+        <>
 
       {error && (
         <div className="flex items-start gap-2 rounded-xl border border-rose-200 dark:border-rose-900/70 bg-rose-50/90 dark:bg-rose-950/35 px-4 py-3 text-xs text-rose-800 dark:text-rose-200">
@@ -721,6 +759,8 @@ export function ExcelToolsView({ onDataChanged }: ExcelToolsViewProps) {
           </BentoCard>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 }

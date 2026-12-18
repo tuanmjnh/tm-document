@@ -69,7 +69,10 @@ async function loadLucideCatalog(): Promise<{
   let files: string[];
   try {
     files = (await fs.readdir(iconsDir)).filter(
-      (file) => file.endsWith('.js') && file !== 'index.js'
+      (file) =>
+        (file.endsWith('.js') || file.endsWith('.mjs')) &&
+        file !== 'index.js' &&
+        file !== 'index.mjs'
     );
   } catch {
     return { list: [], byId: new Map(), unavailableOnDisk: true };
@@ -82,10 +85,12 @@ async function loadLucideCatalog(): Promise<{
     files.map(async (file) => {
       try {
         const src = await fs.readFile(path.join(iconsDir, file), 'utf8');
-        const match = src.match(/const __iconNode = (\[[\s\S]*?\]);/);
+        const match =
+          src.match(/const __iconData\s*=\s*\{[\s\S]*?\bnode:\s*(\[[\s\S]*?\])\s*\};/) ||
+          src.match(/const __iconNode\s*=\s*(\[[\s\S]*?\]);/);
         if (!match) return;
 
-        const name = file.slice(0, -3);
+        const name = file.replace(/\.(mjs|js)$/, '');
         const normalizedJson = match[1].replace(/([{,\s])([a-zA-Z0-9_]+)\s*:/g, '$1"$2":');
         const rawNodes = JSON.parse(normalizedJson) as Array<[string, Record<string, unknown>]>;
 

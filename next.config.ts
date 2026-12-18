@@ -77,6 +77,21 @@ const nextConfig: NextConfig = {
   // của app giữ nguyên kiến trúc browser-local mà không phải cấu hình DASHBOARD_ORIGINS.
   // Trên Vercel/Netlify/Cloudflare chỉ bật rewrite khi khai báo FREELLMAPI_ORIGIN tường minh.
   async rewrites() {
+    const rewrites: Array<{ source: string; destination: string }> = [];
+
+    // Reverse Proxy /__/auth/* giúp Firebase Auth Redirect hoạt động first-party trên
+    // mọi domain (Vercel, Netlify, Cloudflare, Custom Domain) và vượt chặn ITP của Safari iOS.
+    const firebaseProjectId =
+      process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID?.trim() ||
+      process.env.FIREBASE_PROJECT_ID?.trim() ||
+      "";
+    if (firebaseProjectId && /^[a-z0-9-]+$/i.test(firebaseProjectId)) {
+      rewrites.push({
+        source: "/__/auth/:path*",
+        destination: `https://${firebaseProjectId}.firebaseapp.com/__/auth/:path*`,
+      });
+    }
+
     const rawOrigin = process.env.FREELLMAPI_ORIGIN?.trim() || "";
     const isCloudBuild = Boolean(
       process.env.VERCEL ||
@@ -100,16 +115,14 @@ const nextConfig: NextConfig = {
     }
 
     normalizedOrigin = normalizedOrigin.replace(/\/+$/, "");
-    if (!normalizedOrigin || !/^https?:\/\//i.test(normalizedOrigin)) {
-      return [];
-    }
-
-    return [
-      {
+    if (normalizedOrigin && /^https?:\/\//i.test(normalizedOrigin)) {
+      rewrites.push({
         source: "/freellmapi/:path*",
         destination: `${normalizedOrigin}/:path*`,
-      },
-    ];
+      });
+    }
+
+    return rewrites;
   },
   async headers() {
     return [
@@ -120,6 +133,10 @@ const nextConfig: NextConfig = {
             key: "Content-Security-Policy",
             value:
               "frame-ancestors 'self' https://aistudio.google.com https://*.google.com https://*.googleusercontent.com https://*.usercontent.goog https://*.run.app http://localhost:* http://127.0.0.1:*;",
+          },
+          {
+            key: "Cross-Origin-Opener-Policy",
+            value: "same-origin-allow-popups",
           },
           {
             key: "Permissions-Policy",

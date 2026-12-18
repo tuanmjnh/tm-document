@@ -1,6 +1,6 @@
 'use client';
 
-export const OFFLINE_CACHE_VERSION = 'tm-document-v6';
+export const OFFLINE_CACHE_VERSION = 'tm-document-v7';
 const PAGE_CACHE = `${OFFLINE_CACHE_VERSION}-pages`;
 const STATIC_CACHE = `${OFFLINE_CACHE_VERSION}-static`;
 const API_CACHE = `${OFFLINE_CACHE_VERSION}-api`;
@@ -17,6 +17,9 @@ export const OFFLINE_APP_ROUTES: OfflineRouteItem[] = [
   { path: '/editor', labelVi: 'Soạn thảo & Thể thức', labelEn: 'Editor & Style' },
   { path: '/viewer', labelVi: 'Xem & Sửa trực tiếp', labelEn: 'Viewer & Signer' },
   { path: '/contracts', labelVi: 'Hợp đồng & Biên bản', labelEn: 'Contract Studio' },
+  { path: '/bidding', labelVi: 'Quy trình Đấu thầu', labelEn: 'Bidding Tracker' },
+  { path: '/capacity', labelVi: 'Hồ sơ Năng lực', labelEn: 'Contractor Capacity' },
+  { path: '/dispatch', labelVi: 'Sổ Công văn Đến / Đi', labelEn: 'Dispatch Book' },
   { path: '/templates', labelVi: 'Mẫu Word & Excel', labelEn: 'Word & Excel Templates' },
   { path: '/compare', labelVi: 'So sánh văn bản', labelEn: 'Compare Documents' },
   { path: '/excel', labelVi: 'Gộp & Chuẩn hóa Excel', labelEn: 'Excel Merger & Cleaner' },
@@ -39,6 +42,8 @@ const OFFLINE_CORE_ASSETS = [
   '/pwa-512x512.png',
   '/pwa-maskable-512x512.png',
   '/apple-touch-icon.png',
+  '/apple-touch-icon-167x167.png',
+  '/apple-touch-icon-152x152.png',
   '/favicon.ico',
 ];
 

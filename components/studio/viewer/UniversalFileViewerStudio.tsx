@@ -38,6 +38,7 @@ import {
 import dynamic from 'next/dynamic';
 import type { SpreadsheetTemplateSheet } from '@/shared/templates/template-engine';
 import { saveJob, saveLibraryFile, type LibraryFileRecord } from '@/lib/cache/offline-db';
+import { consumePendingViewerFile } from '@/lib/viewer/viewer-handoff';
 import { useI18n } from '@/lib/i18n/I18nProvider';
 
 const PdfDirectSignViewer = dynamic(
@@ -597,6 +598,27 @@ export function UniversalFileViewerStudio({
       richEditRef.current.innerHTML = docxEditableHtml || '<p></p>';
     }
   }, [kind, mode, docxEditableHtml, loading]);
+
+  // Auto-load any staged file handed off from Bidding Tracker or other workspace modules
+  useEffect(() => {
+    let active = true;
+    consumePendingViewerFile()
+      .then((staged) => {
+        if (!active || !staged) return;
+        void loadFileIntoViewer(staged.file);
+        if (staged.sourceLabel) {
+          setNotice(
+            isEn
+              ? `Opened "${staged.sourceLabel}" for viewing / signing.`
+              : `Đã mở "${staged.sourceLabel}" để xem và ký số.`
+          );
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [isEn, loadFileIntoViewer]);
 
   // Live preview for Markdown / HTML / JSON
   useEffect(() => {
