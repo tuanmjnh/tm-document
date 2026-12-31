@@ -4,7 +4,7 @@
   "license": "Apache-2.0",
   "private": true,
   "engines": {
-    "node": ">=20.9.0"
+    "node": ">=24.0.0"
   },
   "scripts": {
     "dev": "NODE_OPTIONS=--max-old-space-size=1152 next dev --port 3000 --hostname 0.0.0.0",
