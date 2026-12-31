@@ -17,6 +17,5 @@ firebase-adminsdk-*.json
 *serviceAccount*.json
 bun.lock
 bun.lockb
-pnpm-lock.yaml
 package-lock.json
 private

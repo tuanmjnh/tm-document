@@ -1,29 +1,29 @@
-# 01. Tổng quan & Bắt đầu nhanh
+# 01. Overview & Quick Start
 
-Chào mừng bạn đến với **TM Document** — Studio xử lý văn bản, chuẩn hóa thể thức hành chính Việt Nam, chuyển đổi tài liệu và công cụ PDF/Ảnh hoạt động mượt mà cả khi ngoại tuyến (PWA).
+Welcome to **TM Document** — a document studio for Vietnamese administrative formatting, multi-format document conversion, contract & bidding workflows, and PDF/Image tools that works smoothly even offline (PWA).
 
-## Các phân hệ chính
+## Core Modules
 
-| Phân hệ | Đường dẫn | Chức năng chính |
+| Module | Route | Main Capabilities |
 | :--- | :--- | :--- |
-| **Tổng quan** | `/` | Bảng điều khiển nhanh, lịch đóng thầu/SLA, model AI đang dùng và công cụ tìm kiếm |
-| **Soạn thảo & Thể thức** | `/editor` | Soạn thảo văn bản theo khối, tự động kiểm tra & sửa lỗi thể thức NĐ 30/2020 |
-| **Xem, Sửa & Ký số PDF** | `/viewer` | Mở & chỉnh sửa trực tiếp PDF, DOCX, XLSX, Markdown, HTML và ký số USB Token / `.p12` |
-| **Bộ Hợp đồng (Contract)** | `/contracts` | Tạo trọn bộ 3–5 chứng từ `.docx`/`.zip`, theo dõi giải ngân đợt, bảo hành & phụ lục điều chỉnh |
-| **Quản lý Đấu thầu** | `/bidding` | Theo dõi quy trình 7 giai đoạn / 4 bước (Luật 22/2023), tính bảo lãnh, xuất Excel & ZIP |
-| **Hồ sơ Năng lực** | `/capacity` | Lưu hợp đồng tương tự, cảnh báo chứng chỉ nhân sự, tài chính 3 năm & xuất bảng E-HSDT |
-| **Sổ Công văn Đến / Đi** | `/dispatch` | Cấp số NĐ 30, nhắc hạn trả lời SLA, liên kết gói thầu & tạo công văn phúc đáp 1 chạm |
-| **So sánh & Đối chiếu** | `/compare` | Đối chiếu khác biệt câu chữ, điều khoản giữa các phiên bản văn bản/hợp đồng |
-| **Excel & Đối chiếu E-HSMT** | `/excel` | Gộp `.xlsx`/`.csv`, chuẩn hóa VN và đối chiếu bảng giá E-HSMT vs E-HSDT (lệch KL, lỗi nhân) |
-| **Chuyển đổi tài liệu** | `/convert` | Chuyển đổi qua lại giữa DOCX, Markdown, HTML, CSV, JSON, XML, PDF & OCR AI |
-| **Công cụ PDF & DOCX** | `/pdf` | Ghép PDF, tách trang, xoay trang, ký tên, đóng dấu đỏ, QR và chuyển ảnh sang PDF |
-| **Studio Ảnh & Icon** | `/image` | Cắt, đổi kích thước, xóa nền, tạo bộ icon PWA/Favicon/ICO |
-| **Tiện ích mở rộng** | `/utilities` | Soát lỗi chính tả VI/EN, xử lý văn bản, mã hóa, Hash/JWT và thư viện Icon |
-| **Thư viện & Nhật ký** | `/library` | Quản lý tệp đầu vào/đầu ra, thùng rác và lịch sử tác vụ |
-| **Bộ quy chuẩn VN** | `/profiles` | Quản lý các bộ quy tắc thể thức (NĐ 30/2020, 05-HD/VPTW) và tạo bản tùy biến |
-| **AI, Storage & PWA** | `/settings` | Cấu hình đa nhà cung cấp AI/Storage, sao lưu đám mây, kiểm tra quota & cache PWA |
+| **Dashboard** | `/` | Quick launcher, bidding/SLA deadline tracker, active AI model selector, and global search |
+| **Document Editor & Formatting** | `/editor` | Block-based editing with automated Decree 30/2020 compliance checks & fixes |
+| **Viewer, Editor & PDF Signing** | `/viewer` | Open and edit PDF, DOCX, XLSX, Markdown, and HTML files, plus USB Token / `.p12` digital signing |
+| **Contract Studio** | `/contracts` | Generate complete 3–5 document `.docx`/`.zip` bundles, track payment milestones, warranties & addenda |
+| **Bidding Tracker** | `/bidding` | Track 7-stage standard / 4-step simplified workflows (Law 22/2023), guarantee calculators, Excel & ZIP exports |
+| **Contractor Capacity** | `/capacity` | Manage similar contracts, personnel certificate expiry alerts, 3-year financials & E-HSDT exports |
+| **Dispatch Book (In / Out)** | `/dispatch` | Decree 30 auto-numbering, SLA reply reminders, bidding links & one-click reply drafting |
+| **Compare & Diff** | `/compare` | Compare wording and clause differences across document or contract versions |
+| **Excel & E-HSMT Comparison** | `/excel` | Merge `.xlsx`/`.csv`, apply VN normalization, and compare E-HSMT vs. E-HSDT pricing tables |
+| **Document Converter** | `/convert` | Convert between DOCX, Markdown, HTML, CSV, JSON, XML, PDF & AI OCR |
+| **PDF & DOCX Tools** | `/pdf` | Merge, split, rotate, sign, stamp, add QR codes, and convert images to PDF |
+| **Image & Icon Studio** | `/image` | Crop, resize, remove backgrounds, and generate PWA/Favicon/ICO icon packs |
+| **Utilities** | `/utilities` | VI/EN spellcheck, text helpers, encoding, Hash/JWT tools, and icon library |
+| **Library & Activity Log** | `/library` | Manage input/output files, restore from trash, and review task history |
+| **Vietnamese Style Profiles** | `/profiles` | Manage formatting rule sets (Decree 30/2020, 05-HD/VPTW) and create custom profiles |
+| **AI, Storage & PWA** | `/settings` | Configure AI/Storage providers, cloud backups, quota checks & PWA offline caching |
 
-## Điều hướng & Lưu trạng thái trang
-- Mỗi phân hệ đều có đường dẫn URL riêng (ví dụ `/editor`, `/convert`, `/settings`).
-- Khi bạn nhấn **F5** (tải lại trang), ứng dụng giữ nguyên đúng trang và tab bạn đang làm việc.
-- Cài đặt giao diện **Sáng / Tối / Hệ thống** và ngôn ngữ **Tiếng Việt / English** được lưu tự động tại góc phải trên cùng (**Cài đặt nhanh hệ thống**).
+## Navigation & State Persistence
+- Every module has its own dedicated URL route (e.g., `/editor`, `/convert`, `/settings`).
+- Pressing **F5** (refresh) keeps you on the exact page and tab you were working on.
+- **Light / Dark / System** theme and **Tiếng Việt / English** language settings are saved automatically from **Quick System Settings** in the top-right header.

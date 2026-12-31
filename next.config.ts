@@ -72,15 +72,15 @@ const nextConfig: NextConfig = {
       },
     ],
   },
-  // FreeLLMAPI chỉ cho CORS đúng origin dashboard của nó (localhost:5173), nên gọi
-  // thẳng http://127.0.0.1:31415 từ trình duyệt sẽ bị chặn. Proxy qua chính origin
-  // của app giữ nguyên kiến trúc browser-local mà không phải cấu hình DASHBOARD_ORIGINS.
-  // Trên Vercel/Netlify/Cloudflare chỉ bật rewrite khi khai báo FREELLMAPI_ORIGIN tường minh.
+  // FreeLLMAPI only permits CORS from its own dashboard origin (localhost:5173), so direct browser
+  // requests to http://127.0.0.1:31415 are blocked. Proxying through the app origin preserves the
+  // browser-local architecture without modifying DASHBOARD_ORIGINS.
+  // On Vercel/Netlify/Cloudflare, enable this rewrite only when FREELLMAPI_ORIGIN is explicitly set.
   async rewrites() {
     const rewrites: Array<{ source: string; destination: string }> = [];
 
-    // Reverse Proxy /__/auth/* giúp Firebase Auth Redirect hoạt động first-party trên
-    // mọi domain (Vercel, Netlify, Cloudflare, Custom Domain) và vượt chặn ITP của Safari iOS.
+    // Reverse proxy /__/auth/* keeps Firebase Auth Redirect first-party across all domains
+    // (Vercel, Netlify, Cloudflare, custom domains) and bypasses Safari iOS ITP restrictions.
     const firebaseProjectId =
       process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID?.trim() ||
       process.env.FIREBASE_PROJECT_ID?.trim() ||

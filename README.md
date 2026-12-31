@@ -1,101 +1,120 @@
 # TM Document
 
-**TM Document** là ứng dụng web-first & PWA xử lý văn bản, chuẩn hóa thể thức hành chính Việt Nam (Nghị định 30/2020/NĐ-CP & Hướng dẫn 05-HD/VPTW), chuyển đổi tài liệu đa định dạng, công cụ PDF/Ảnh/Icon và trợ lý AI văn thư — hoạt động mượt mà cả khi ngoại tuyến.
+**TM Document** is a web-first & PWA document studio for Vietnamese administrative formatting (Decree 30/2020/NĐ-CP & Guideline 05-HD/VPTW), multi-format document conversion, contract & bidding workflows, PDF/Image/Icon tools, and AI writing assistance — designed to work smoothly even offline.
 
 ---
 
-## Tính năng chính
+## Key Features
 
-- **Soạn thảo & Kiểm tra thể thức VN (`/editor`)**: Biên tập văn bản theo khối, nhập thông tin thể thức (Cơ quan chủ quản, Số/Ký hiệu, Địa danh, Trích yếu, Chữ ký), tự động phát hiện & chuẩn hóa lỗi, xuất DOCX/HTML/Markdown/JSON.
-- **Chuyển đổi tài liệu (`/convert`)**: Chuyển đổi trực tiếp trên trình duyệt giữa DOCX, XLSX/CSV, Markdown, HTML, JSON, XML, TXT và áp dụng Style Profile VN.
-- **Công cụ PDF & DOCX (`/pdf`)**: Ghép PDF, tách trang theo khoảng, xoay góc `0°–270°`, đóng dấu trang (watermark), đánh số trang và chuyển ảnh sang PDF.
-- **Studio Ảnh & Icon (`/image`)**: Cắt, đổi kích thước, chuyển định dạng (PNG/JPEG/WebP), xóa nền cục bộ và xuất bộ icon PWA/Favicon (`.zip`).
-- **Thư viện & Nhật ký (`/library`)**: Quản lý tệp đầu vào/đầu ra, thùng rác khôi phục và lịch sử xử lý.
-- **Bộ quy chuẩn VN (`/profiles`)**: Quản lý các bộ quy chuẩn JSON mặc định và nhân bản thành profile tùy biến.
-- **AI, Storage & PWA (`/settings`)**: Quản lý đa nhà cung cấp AI (Google Gemini Server, OpenAI-compatible, Anthropic, Ollama cục bộ), kiểm tra kết nối & quota (`HTTP 429`), Storage (IndexedDB / S3 / R2), thông báo đẩy và sao lưu dữ liệu.
-- **Hướng dẫn sử dụng (`/guide`) & Pháp lý (`/privacy`, `/terms`)**: Đọc trực tiếp từ nguồn `.md` trong `docs/`.
-- **Bộ Hợp đồng & Chứng từ Tự động (`/contracts`)**: Tạo nhanh trọn bộ hợp đồng đa ngành (`.docx` / `.zip` / PDF Ký đóng dấu), hỗ trợ tùy chỉnh định dạng ngày (`dd/mm/yyyy`), đa loại tiền tệ (`VNĐ`, `USD`, `EUR`, `JPY`...), ngày tháng để trống hiển thị `...`.
+- **Document Editor & VN Formatting (`/editor`)**: Block-based document editing with Vietnamese administrative metadata (governing agency, issuing agency, document code/symbol, place & date, subject, signature blocks), automated formatting checks & normalization, and export to DOCX/HTML/Markdown/JSON.
+- **Document Viewer & PDF Signing (`/viewer`)**: Open and inspect PDF, DOCX, XLSX, Markdown, and HTML files, plus digital signature workflows with USB Token / `.p12`.
+- **Contract Studio (`/contracts`)**: Generate complete multi-document contract bundles (`.docx` / `.zip` / signed PDF), track payment milestones, warranty dates, and addendum value deltas, with custom date formats (`dd/mm/yyyy`), multi-currency support (`VND`, `USD`, `EUR`, `JPY`, etc.), and blank date parts rendered as `...`.
+- **Bidding Tracker (`/bidding`)**: Track the 7-stage standard or 4-step simplified procurement lifecycle (Law on Bidding 22/2023/QH15 & Decree 24/2024/NĐ-CP), compute statutory guarantees, track SLA deadlines, and export Excel checklists & `.zip` dossiers.
+- **Contractor Capacity Profile (`/capacity`)**: Maintain reusable similar contracts, key personnel with certificate expiry alerts, 3-year financial summaries, and export E-HSDT-ready `.xlsx` / `.docx` files.
+- **Incoming / Outgoing Dispatch Book (`/dispatch`)**: Decree 30 auto-numbering, SLA deadline alerts, links to bidding/editor/viewer records, one-click reply drafting in `/editor`, and Excel register exports.
+- **Document Comparison (`/compare`)**: Diff wording and clause changes across versions of documents and contracts.
+- **Excel Tools & E-HSMT/E-HSDT Comparison (`/excel`)**: Merge `.xlsx`/`.csv`, apply Vietnamese normalization, and compare E-HSMT vs. E-HSDT pricing tables to flag quantity mismatches, math errors, missing items, and extra rows.
+- **Document Converter (`/convert`)**: Client-side conversion between DOCX, XLSX/CSV, Markdown, HTML, JSON, XML, PDF, and AI OCR with optional Vietnamese Style Profiles.
+- **PDF & DOCX Tools (`/pdf`)**: Merge PDFs, split page ranges, rotate (`0°–270°`), watermark/stamp, add page numbers, add QR codes, and convert images to PDF.
+- **Image & Icon Studio (`/image`)**: Crop, resize, convert formats (PNG/JPEG/WebP), remove backgrounds locally, and export PWA/Favicon icon packs (`.zip`).
+- **Utilities (`/utilities`)**: VI/EN spellcheck, text processing, encoding, Hash/JWT helpers, and an icon library.
+- **Library & Activity Log (`/library`)**: Manage input/output files, restore from trash, and inspect processing history.
+- **Vietnamese Style Profiles (`/profiles`)**: Manage built-in JSON formatting rule sets and duplicate them into custom profiles.
+- **AI, Storage & PWA (`/settings`)**: Manage multiple AI providers (Google Gemini Server, Chrome Built-in AI offline, OpenAI-compatible, Anthropic, local Ollama), test latency & quota (`HTTP 429`), configure storage (IndexedDB / S3 / R2), push notifications, and cloud/JSON backups.
+- **User Guide (`/guide`) & Legal Pages (`/privacy`, `/terms`)**: Rendered directly from Markdown sources inside `docs/`.
 
 ---
 
-## Công nghệ sử dụng
+## Tech Stack
 
 - **Framework**: Next.js 15 (App Router), React 19, TypeScript 5
 - **UI & Styling**: Tailwind CSS v4, `@tailwindcss/typography`, Radix UI (`Dialog`, `Popover`, `DropdownMenu`, `Select`, `Tabs`, `Switch`), `class-variance-authority`, `sonner`, `lucide-react`, `motion`
-- **Xử lý tài liệu & Media cục bộ**: `docx`, `mammoth`, `pdf-lib`, `jszip`, `marked`, `fast-xml-parser`, `idb`
-- **AI**: `@google/genai` (server-side route `/api/v1/ai/tasks`), hỗ trợ OpenAI-compatible, Anthropic & Ollama
+- **Client-Side Document & Media Processing**: `docx`, `mammoth`, `pdf-lib`, `pdfjs-dist`, `jszip`, `marked`, `fast-xml-parser`, `idb`, `tinymce`, `@tiptap/*`
+- **AI & Cloud**: `@google/genai` (server route `/api/v1/ai/tasks`), `@tuanmjnh/tm-ai-client`, OpenAI-compatible, Anthropic, Ollama, Firebase Auth, MongoDB (`mongoose`)
 
 ---
 
-## Chạy ứng dụng
+## Getting Started
 
-### 1. Chạy trên máy Local (`pnpm`)
+### 1. Local Development (`pnpm`)
 
 ```bash
-# 1. Cài đặt dependencies
-pnpm install
+# 1. Install dependencies
+pnpm install --frozen-lockfile
 
-# 2. Cấu hình biến môi trường (tùy chọn cho AI máy chủ)
+# 2. Configure environment variables (optional for server-side AI / auth / backups)
 cp .env.example .env
 
-# 3. Chạy môi trường phát triển
+# 3. Start the development server
 pnpm dev
 ```
 
-Các lệnh kiểm tra & build ở local:
+Useful verification and build commands:
 
 ```bash
-pnpm run typecheck   # Kiểm tra TypeScript
-pnpm run lint        # Kiểm tra ESLint
-pnpm run build       # Build production
-pnpm start           # Chạy production server
+pnpm run check:boundary   # Verify client/server import boundaries
+pnpm run typecheck        # Run TypeScript checks
+pnpm run lint             # Run ESLint
+pnpm test                 # Run unit test suite
+pnpm run build            # Build production bundle
+pnpm start                # Start production server
 ```
 
-### 2. Chạy trên Google AI Studio (`bun` hoặc `npm`)
-Dự án cấu hình sẵn `.npmrc` (`legacy-peer-deps=true`), `bunfig.toml`, `allowedDevOrigins` và `Content-Security-Policy` (`frame-ancestors`) trong `next.config.ts` (không khóa `packageManager` và bỏ qua mọi lockfile trong `.gitignore`) để chạy trực tiếp bằng `bun` hoặc `npm` trên [Google AI Studio](https://aistudio.google.com/) và bằng `pnpm` trên máy local mà không xung đột.
+### 2. Google AI Studio (`npm` / `bun`) & Lockfile Policy
+The repository includes `.npmrc` (`legacy-peer-deps=true`), `bunfig.toml`, `allowedDevOrigins`, and `Content-Security-Policy` (`frame-ancestors`) in `next.config.ts` so it runs seamlessly in [Google AI Studio](https://aistudio.google.com/) and locally with `pnpm`.
+
+Per `AGENTS.md`, **`pnpm-lock.yaml` is the single committed lockfile** (`package-lock.json`, `bun.lock`, and `bun.lockb` are gitignored). If an external tool updates `package.json`, run `pnpm install` locally and commit both `package.json` and `pnpm-lock.yaml` before pushing to GitHub CI.
 
 ---
 
-## Triển khai đa nền tảng (Multi-Cloud Deploy)
+## Multi-Cloud Deployment
 
-| Nền tảng | File cấu hình | Ghi chú |
+| Platform | Config File | Notes |
 | :--- | :--- | :--- |
-| **Vercel** | `vercel.json` | Framework `nextjs`, `outputFileTracingIncludes` đầy đủ cho PDF/TinyMCE/Icons/Docs |
-| **Netlify** | `netlify.toml` | `npm run build`, Node 22, `NPM_FLAGS="--legacy-peer-deps"`, plugin `@netlify/plugin-nextjs` |
-| **Cloudflare Workers** | `open-next.config.ts`, `wrangler.jsonc` | Chạy `pnpm run cf-build` hoặc `npm run cf-build` (tự gọi `@opennextjs/cloudflare` & `wrangler` theo nhu cầu, không làm nặng cài đặt local/AI Studio) |
+| **Vercel** | `vercel.json` | Framework `nextjs`, full `outputFileTracingIncludes` for PDF/TinyMCE/Icons/Docs |
+| **Netlify** | `netlify.toml` | `npm run build`, Node 22+, `NPM_FLAGS="--legacy-peer-deps"`, plugin `@netlify/plugin-nextjs` |
+| **Cloudflare Workers** | `open-next.config.ts`, `wrangler.jsonc` | Run `pnpm run cf-build` or `npm run cf-build` (invokes `@opennextjs/cloudflare` & `wrangler` on demand) |
 
 ---
 
-## Đăng ký ứng dụng trên Google Cloud Console
+## Google Cloud Console OAuth Setup
 
-Khi khai báo **OAuth Consent Screen** tại [Google Cloud Console APIs](https://console.cloud.google.com/apis/dashboard), sử dụng các đường dẫn công khai có sẵn:
+When configuring the **OAuth Consent Screen** in the [Google Cloud Console](https://console.cloud.google.com/apis/dashboard), use the built-in public routes:
 
 - **Application home page**: `https://<domain>/`
-- **Application privacy policy link**: `https://<domain>/privacy` (nguồn: `docs/legal/privacy.md`)
-- **Application terms of service link**: `https://<domain>/terms` (nguồn: `docs/legal/terms.md`)
+- **Application privacy policy link**: `https://<domain>/privacy` (source: `docs/legal/privacy.md`)
+- **Application terms of service link**: `https://<domain>/terms` (source: `docs/legal/terms.md`)
 
 ---
 
-## Cấu trúc thư mục `docs/`
+## Documentation Structure (`docs/`)
 
 ```text
 docs/
 ├── architecture/
-│   └── UI_ARCHITECTURE_GUIDE.md   # Chuẩn UI, Layout, Radix, Flat Glass CSS & Deploy
+│   ├── CONTRACT_STUDIO_SPEC.md    # Contract Studio multi-industry specification
+│   └── UI_ARCHITECTURE_GUIDE.md   # UI, Layout, Radix, Flat Glass CSS & Deploy standards
 ├── guide/
-│   ├── 01-getting-started.md      # Tổng quan & Bắt đầu nhanh
-│   ├── 02-document-editor.md      # Soạn thảo & Thể thức NĐ 30/2020
-│   ├── 03-converter-and-pdf.md    # Chuyển đổi tài liệu & Công cụ PDF
-│   ├── 04-image-studio.md         # Studio Ảnh & Tạo Icon
-│   ├── 05-ai-and-storage.md       # Cấu hình AI, Storage & PWA
-│   └── 06-contract-studio.md      # Bộ Hợp đồng & Chứng từ Tự động (/contracts)
-└── legal/
-    ├── privacy.md                 # Chính sách Bảo mật (/privacy)
-    └── terms.md                   # Điều khoản Dịch vụ (/terms)
+│   ├── 01-getting-started.md      # Overview & quick start
+│   ├── 02-document-editor.md      # Document editor & Decree 30/2020 formatting
+│   ├── 03-converter-and-pdf.md    # Document converter & PDF tools
+│   ├── 04-image-studio.md         # Image Studio & icon generator
+│   ├── 05-ai-and-storage.md       # AI providers, Chrome AI, Storage & PWA
+│   ├── 06-contract-studio.md      # Contract Studio (/contracts)
+│   ├── 07-bidding-tracker.md      # Bidding lifecycle tracker (/bidding)
+│   └── 08-capacity-and-dispatch.md # Contractor capacity, dispatch book & bid tools
+├── legal/
+│   ├── privacy.md                 # Privacy Policy (/privacy)
+│   └── terms.md                   # Terms of Service (/terms)
+├── plans/
+│   └── CONTRACT_STUDIO_PLAN.md    # Contract Studio implementation checklist
+├── FIREBASE GOOGLE OAUTH & PWA ĐA NỀN TẢNG.md
+├── UI_SHELL_ARCHITECTURE.md       # Adaptive desktop/mobile shell architecture
+└── quy-trinh-dau-thau-master-data.md # Bidding workflow master data (Law 22/2023)
 ```
 
 ---
 
-## Giấy phép (License)
+## License
 
-Dự án **TM Document** được phát hành theo giấy phép **Apache License 2.0** — xem chi tiết tại [LICENSE](LICENSE).
+**TM Document** is released under the **Apache License 2.0** — see [LICENSE](LICENSE) for details.

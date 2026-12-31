@@ -1,59 +1,59 @@
-# 08. Hồ sơ Năng lực, Sổ Công văn & Tiện ích Đấu thầu mở rộng
+# 08. Contractor Capacity, Dispatch Book & Extended Bidding Tools
 
-Ngoài quy trình 7 giai đoạn tại [Quản lý Đấu thầu (`/bidding`)](/guide/07-bidding-tracker), **TM Document** tích hợp 2 phân hệ độc lập và 3 công cụ nâng cấp để khép kín vòng đời chuẩn bị E-HSDT, văn thư hành chính và thanh quyết toán hợp đồng.
-
----
-
-## 1. Hồ sơ Năng lực Nhà thầu (`/capacity`)
-
-Kho lưu trữ tập trung minh chứng năng lực dùng lại cho nhiều gói thầu E-HSDT:
-
-- **Hợp đồng tương tự**: Lưu số hợp đồng, chủ đầu tư, lĩnh vực, vai trò (độc lập / đứng đầu liên danh / thành viên liên danh / thầu phụ), tỷ lệ đảm nhận `%`, giá trị và tệp scan nghiệm thu từ `/library`. Hệ thống tự quy đổi giá trị theo tỷ lệ đảm nhận.
-- **Nhân sự chủ chốt & Cảnh báo Chứng chỉ**: Tự động đánh dấu cảnh báo khi chứng chỉ hành nghề **sắp hết hạn trong 30 ngày** hoặc **đã hết hạn** để kịp gia hạn trước ngày đóng thầu.
-- **Năng lực tài chính & Tín dụng**: Tổng hợp doanh thu 3–5 năm gần nhất, tài sản ròng, lợi nhuận sau thuế, hạn mức cam kết tín dụng ngân hàng và tình trạng hoàn thành nghĩa vụ thuế.
-- **Xuất hồ sơ tức thì**:
-  - **Xuất bảng E-HSDT (`.xlsx`)**: 4 sheet (*Tổng quan*, *Hợp đồng tương tự*, *Nhân sự chủ chốt*, *Năng lực tài chính*).
-  - **Xuất Word (`.docx`)** hoặc **Mở trong Editor** để chèn thẳng vào hồ sơ dự thầu.
+Alongside the 7-stage workflow in [Bidding Tracker (`/bidding`)](/guide/07-bidding-tracker), **TM Document** provides 2 dedicated modules and 3 workflow upgrades covering E-HSDT preparation, administrative correspondence, and contract settlement.
 
 ---
 
-## 2. Sổ Công văn Đến / Đi (`/dispatch`)
+## 1. Contractor Capacity Profile (`/capacity`)
 
-Quản lý văn thư hành chính và công văn làm rõ E-HSMT/E-HSDT theo **Nghị định 30/2020/NĐ-CP**:
+Centralized repository of reusable qualification evidence across E-HSDT submissions:
 
-- **Cấp số sổ tự động theo năm**: Phân tách riêng Sổ Đến (`ĐẾN-01/2026`) và Sổ Đi (`ĐI-01/2026`) kèm gợi ý số/ký hiệu văn bản đi.
-- **Theo dõi Hạn xử lý (SLA)**: Hiển thị dải cảnh báo ngay trên đầu trang cho văn bản quá hạn hoặc còn ≤ 7 ngày phải phản hồi.
-- **Liên kết 3 chiều**: Gắn trực tiếp công văn vào **Mã E-TBMT (`/bidding`)**, **Văn bản soạn thảo (`/editor`)** và **Tệp scan PDF (`/viewer`)**.
-- **Soạn công văn trả lời 1 chạm**: Nhấn **Trả lời** trên một công văn đến để tự động sinh mẫu công văn phúc đáp NĐ 30 tham chiếu đúng số hiệu đến và mở sang `/editor`.
-- **Xuất Sổ Công văn (`.xlsx`)**: Xuất toàn bộ Sổ Đến và Sổ Đi ra Excel lưu vào `/library`.
-
----
-
-## 3. Đối chiếu Bảng giá E-HSMT vs E-HSDT (`/excel`)
-
-Tại mục **Excel & Chuẩn hóa VN (`/excel`)**, chọn tab **Đối chiếu E-HSMT / E-HSDT**:
-
-1. Tải lên bảng tiên lượng/mời thầu chuẩn (E-HSMT) và bảng giá dự thầu (E-HSDT), hoặc bấm **Nạp 2 bảng mẫu Demo** để thử ngay.
-2. Hệ thống tự nhận diện cột *Mã hiệu, Tên hạng mục, ĐVT, Khối lượng, Đơn giá, Thành tiền* và kiểm tra tự động 4 nhóm lỗi:
-   - `Lệch khối lượng` (`SL E-HSDT != SL E-HSMT`)
-   - `Lỗi phép tính` (`Thành tiền khai báo != SL × Đơn giá`)
-   - `Thiếu dòng` (có trong E-HSMT nhưng nhà thầu bỏ sót)
-   - `Phát sinh thêm` (dòng ngoài E-HSMT)
-3. Xuất báo cáo **Đối chiếu Giá thầu (`.xlsx`)** có tổng hợp chênh lệch và chi tiết từng dòng bất thường.
+- **Similar Contracts**: Store contract number, investor, sector, role (independent / lead JV / JV member / subcontractor), share `%`, value, and scanned acceptance certificates from `/library`. The app automatically calculates attributed value by share percentage.
+- **Key Personnel & Certificate Alerts**: Automatically highlights professional certificates **expiring within 30 days** or **already expired** so renewals happen before bid closing.
+- **Financial Capacity & Credit**: Summarize 3–5 years of revenue, net assets, after-tax profit, bank credit commitments, and tax compliance status.
+- **Instant Exports**:
+  - **Export E-HSDT Workbook (`.xlsx`)**: 4 sheets (*Overview*, *Similar Contracts*, *Key Personnel*, *Financial Capacity*).
+  - **Export Word (`.docx`)** or **Open in Editor** to insert directly into bid submissions.
 
 ---
 
-## 4. Giải ngân, Bảo hành & Phụ lục Hợp đồng (`/contracts`)
+## 2. Incoming / Outgoing Dispatch Book (`/dispatch`)
 
-Trong **Bộ Hợp đồng (`/contracts`)**, mỗi hồ sơ hợp đồng có thêm nút **Giải ngân (%)**:
+Manage administrative correspondence and E-HSMT/E-HSDT clarification letters under **Decree 30/2020/NĐ-CP**:
 
-- **Khởi tạo nhanh lịch thanh toán (30% / 50% / 20%)** hoặc tự thêm/sửa từng đợt tạm ứng, thanh toán giai đoạn, quyết toán.
-- Đánh dấu trạng thái từng đợt (`Dự kiến` / `Đã xuất HĐ` / `Đã thanh toán`) để tự động cộng dồn số tiền đã giải ngân.
-- Quản lý **Thời hạn bảo hành** (số tháng & ngày hết hạn bảo hành).
-- Khi **Tạo Phụ lục điều chỉnh**, hệ thống ghi nhận giá trị trước điều chỉnh để đối chiếu mức chênh lệch giá trị hợp đồng.
+- **Yearly Auto-Numbering**: Separate Incoming (`ĐẾN-01/2026`) and Outgoing (`ĐI-01/2026`) registers with suggested outgoing document numbers/symbols.
+- **SLA Deadline Monitoring**: Top banner alerts highlight overdue items or letters requiring a response within 7 days.
+- **3-Way Linking**: Link correspondence directly to **E-TBMT codes (`/bidding`)**, **Editor drafts (`/editor`)**, and **scanned PDFs (`/viewer`)**.
+- **One-Click Reply Drafting**: Click **Reply** on any incoming letter to generate a Decree 30 reply referencing the original code and open it in `/editor`.
+- **Export Dispatch Register (`.xlsx`)**: Export both Incoming and Outgoing books to Excel and save to `/library`.
 
 ---
 
-## 5. Chèn nhanh biến Gói thầu & Đối tác trong Editor (`/editor`)
+## 3. E-HSMT vs. E-HSDT Price Table Comparison (`/excel`)
 
-Trên thanh công cụ **Soạn thảo (`/editor`)**, nhấn **Chèn Gói thầu** để chọn nhanh một gói thầu từ `/bidding` và/hoặc đối tác từ `/contracts`, điền tự động *Cơ quan ban hành, Kính gửi, Trích yếu* và chèn khối thông tin gói thầu vào thân văn bản Nghị định 30.
+In **Excel & VN Normalization (`/excel`)**, select the **E-HSMT / E-HSDT Comparison** tab:
+
+1. Upload the reference BOQ / bidding schedule (E-HSMT) and the bidder's pricing sheet (E-HSDT), or click **Load 2 Demo Tables** to try immediately.
+2. Columns (*Code, Item Name, Unit, Quantity, Unit Price, Total*) are auto-detected and checked across 4 anomaly types:
+   - `Quantity Mismatch` (`E-HSDT Qty != E-HSMT Qty`)
+   - `Math Error` (`Declared Total != Qty × Unit Price`)
+   - `Missing in Bid` (present in E-HSMT but omitted by bidder)
+   - `Extra Row` (item outside E-HSMT scope)
+3. Export a **Bid Comparison Report (`.xlsx`)** containing variance summaries and detailed row-by-row flags.
+
+---
+
+## 4. Disbursement, Warranty & Contract Addenda (`/contracts`)
+
+Inside **Contract Studio (`/contracts`)**, every contract dossier includes a **Disbursement (%)** action:
+
+- **Initialize a standard schedule (30% / 50% / 20%)** or add/edit custom advance, interim, and final settlement milestones.
+- Track milestone status (`Planned` / `Invoiced` / `Paid`) to roll up disbursed amounts automatically.
+- Track **Warranty duration** (months & expiry date).
+- When creating an **Adjustment Addendum**, the app stores the original value to calculate the exact contract value delta.
+
+---
+
+## 5. Quick Bidding & Party Variable Insert in Editor (`/editor`)
+
+On the **Document Editor (`/editor`)** toolbar, click **Insert Bidding** to select a package from `/bidding` and/or a partner from `/contracts`, auto-filling *Issuing Agency, Recipient, and Subject* and inserting a formatted package summary block into the Decree 30 document body.

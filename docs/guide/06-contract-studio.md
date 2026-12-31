@@ -1,34 +1,34 @@
-# 06. Bộ Hợp đồng & Chứng từ Tự động (Contract Studio)
+# 06. Contract Studio (Automated Contract Bundles)
 
-Phân hệ **Bộ Hợp đồng** (`/contracts`) cho phép bạn nhập dữ liệu một lần duy nhất và tự động sinh trọn bộ 3–5 văn bản liên hoàn (Biên bản thương thảo, Hợp đồng kinh tế, Biên bản nghiệm thu bàn giao, Biên bản thanh lý, Bảng xác định giá trị Mẫu 08a / Phụ lục) ra các tệp `.docx` chuẩn khổ A4 (Nghị định 30/2020/NĐ-CP) hoặc nén trọn gói `.zip`.
+The **Contract Studio** module (`/contracts`) lets you enter data once and automatically generate a complete suite of 3–5 linked documents (Negotiation Minutes, Economic Contract, Handover & Acceptance Minutes, Liquidation Minutes, Form 08a Value Confirmation / Annexes) as A4 `.docx` files (Decree 30/2020/NĐ-CP) or a single `.zip` archive.
 
-## 1. Thư viện 9 Bộ Hợp đồng Đa ngành (37 tệp mẫu `.docx` chuẩn A4)
-Nhấn nút **Thư viện Bộ mẫu** ở góc trên (hoặc mở nhanh từ nút **Bộ Hợp đồng** ngay trên trang Tổng quan) để chọn nhanh theo lĩnh vực — toàn bộ 9 bộ đều đi kèm tệp mẫu Word XML chuẩn A4 (Nghị định 30/2020) và dữ liệu demo sạch:
-- **Mua sắm Hàng hóa & Thiết bị Trọn gói (5 văn bản):** *01. BB Thương thảo, 02. Hợp đồng KT, 03. BB Nghiệm thu, 04. BB Thanh lý, 05. Mẫu 08a*, hỗ trợ chuyển đổi bảng **7 cột ↔ 6 cột** (tự gộp Thông số kỹ thuật vào Tên hàng hóa), biến thể **7 Điều** và **14 Điều**.
-- **Hợp đồng Nguyên tắc & Mua bán Hàng hóa B2B (4 văn bản):** Hợp đồng nguyên tắc, Phụ lục bảng giá & PO, Biên bản giao nhận và Đối chiếu công nợ.
-- **Dịch vụ, Phần mềm & Thiết kế (4 văn bản):** Thỏa thuận phạm vi, Hợp đồng dịch vụ, Nghiệm thu bàn giao và Thanh lý.
-- **Thi công, Sửa chữa & Xây lắp nhỏ (5 văn bản):** Khảo sát thương thảo, Hợp đồng thi công, Nghiệm thu khối lượng, Thanh lý và Quyết toán A–B.
-- **Tư vấn Chuyên môn & Đào tạo (4 văn bản):** Thống nhất chương trình, Hợp đồng tư vấn/đào tạo, Nghiệm thu và Thanh lý.
-- **Lao động & Thuê khoán Chuyên môn (3 văn bản):** Hợp đồng khoán việc/CTV, Phụ lục KPI và Biên bản thanh lý.
-- **Thuê Văn phòng, Mặt bằng & Thiết bị (4 văn bản):** Hợp đồng thuê, Bàn giao hiện trạng, Phụ lục gia hạn và Thanh lý hoàn cọc.
-- **Hợp tác Kinh doanh (BCC) & Bảo mật NDA (4 văn bản):** Thỏa thuận NDA, Hợp đồng BCC, Phụ lục phân chia tỷ lệ và Quyết toán.
-- **Bảo trì Hệ thống Định kỳ & SLA (4 văn bản):** Hợp đồng bảo trì, Phụ lục cam kết SLA, Nghiệm thu kỳ bảo trì và Thanh lý.
+## 1. Library of 9 Multi-Industry Contract Packs (37 A4 `.docx` Templates)
+Click **Template Library** in the toolbar (or open **Contract Studio** from the Dashboard) to pick an industry pack — all 9 ship with standardized A4 Word XML templates and clean synthetic demo data:
+- **Lump-sum Goods & Equipment Procurement (5 docs):** *01. Negotiation, 02. Economic Contract, 03. Handover, 04. Liquidation, 05. Form 08a*, supporting **7-col ↔ 6-col** table switching (auto-merging Technical Specs into Item Name) and **7-Clause / 14-Clause** variants.
+- **B2B Framework Supply Contract (4 docs):** Framework agreement, price/PO annex, delivery receipt, and debt reconciliation.
+- **Services, Software & Design (4 docs):** Scope agreement, service contract, acceptance handover, and liquidation.
+- **Construction, Repair & Minor Works (5 docs):** Site negotiation, construction contract, quantity acceptance, liquidation, and A–B settlement.
+- **Professional Consulting & Training (4 docs):** Program agreement, consulting/training contract, acceptance, and liquidation.
+- **Labor & Specialist Contracting (3 docs):** Contractor agreement, KPI annex, and liquidation minutes.
+- **Office, Space & Equipment Lease (4 docs):** Lease agreement, condition handover, renewal annex, and deposit refund liquidation.
+- **Business Cooperation (BCC) & NDA (4 docs):** NDA, BCC agreement, revenue-share annex, and settlement.
+- **Periodic Maintenance & SLA (4 docs):** Maintenance contract, SLA annex, periodic acceptance, and liquidation.
 
-Ngoài ra bạn có thể **nhân bản bộ mẫu** hoặc **tải lên tệp `.docx` riêng của cơ quan/doanh nghiệp** có chứa biến `{{...}}` để dùng trực tiếp trong Engine.
+You can also **duplicate any pack** or **upload your own `.docx` templates** containing `{{...}}` placeholders to run directly inside the engine.
 
-## 2. Quy trình tạo nhanh bộ hồ sơ trong 5 bước & Trợ lý AI Pháp lý
-1. **Bước 1 — Thông tin chung, Mốc ngày & Định dạng (Tiền tệ / Ngày tháng):** Nhập số hợp đồng, tên gói thầu/dự án, địa điểm, các mốc ngày theo từng phần `Ngày / Tháng / Năm` — nếu để trống phần nào (ví dụ để trống ngày, chỉ nhập tháng/năm, hoặc để trống cả bộ) văn bản sẽ tự hiển thị `...` (ví dụ `ngày ... tháng 12 năm 2026` hoặc `.../.../...`). Nhấn nút **Đổi định dạng / Tiền tệ** để cấu hình chuẩn ngày (`dd/mm/yyyy`, `mm/dd/yyyy`, `yyyy-mm-dd`) và loại tiền tệ (`VNĐ`, `USD`, `EUR`, `JPY` hoặc tự nhập đơn vị).
-2. **Bước 2 — Bên A & Bên B:** Chọn nhanh 1 chạm từ **Danh bạ Đối tác** (có nút đánh dấu *Đơn vị của tôi* để tự điền sẵn cho mọi hợp đồng sau này, kèm nút hoán đổi vai trò Bên A ↔ Bên B).
-3. **Bước 3 — Căn cứ pháp lý:** Tick bật/tắt các Luật, Nghị định có sẵn hoặc thêm quyết định phê duyệt riêng của từng gói thầu.
-4. **Bước 4 — Bảng Hạng mục / Hàng hóa:** Chọn nhanh từ **Kho Hàng hóa** (hỗ trợ dán trực tiếp từ Excel/CSV để nhập hàng loạt), chuyển đổi tức thì bảng **7 cột ↔ 6 cột**. Hệ thống tự tính thành tiền, tổng giá trị và chuyển đổi chính xác số tiền sang chữ tiếng Việt.
-5. **Bước 5 — Điều khoản, Trợ lý AI Pháp lý & Văn bản thành phần:** Chọn bộ điều khoản rút gọn/chi tiết, nhấn **Trợ lý AI Pháp lý** để rà soát rủi ro, soạn mới hoặc chuẩn hóa văn phong điều khoản bằng AI Provider bạn đã cấu hình, và mở **Tiptap** để tinh chỉnh riêng từng văn bản nếu cần.
+## 2. 5-Step Quick Generation Workflow & Legal AI Assistant
+1. **Step 1 — General Info, Dates & Formats (Currency / Dates):** Enter contract number, package/project name, location, and split `Day / Month / Year` dates — any omitted segment automatically renders as `...` (e.g., `ngày ... tháng 12 năm 2026` or `.../.../...`). Click **Format / Currency** to select date format (`dd/mm/yyyy`, `mm/dd/yyyy`, `yyyy-mm-dd`) and currency (`VND`, `USD`, `EUR`, `JPY`, or custom).
+2. **Step 2 — Party A & Party B:** Select in 1 click from the **Partner Directory** (mark *My Organization* to auto-fill future contracts, with a Party A ↔ Party B swap button).
+3. **Step 3 — Legal Citations:** Toggle standard Laws and Decrees via checkboxes or add project-specific approval decisions.
+4. **Step 4 — Goods / Services Table:** Pick items from the **Catalog** (supports bulk Excel/CSV paste), toggle **7-col ↔ 6-col** layout, and compute line totals, grand totals, and amount-in-words automatically.
+5. **Step 5 — Clauses, Legal AI Assistant & Output Docs:** Choose compact or detailed clauses, run the **Legal AI Assistant** to review risks or draft/polish clauses with your configured AI provider, and optionally fine-tune individual files in **Tiptap**.
 
-## 3. Xem trước trực tiếp, Kiểm tra thiếu trường & Xuất `.docx` / `.zip` / PDF Ký đóng dấu
-- Cột phải hiển thị **Xem trước khổ A4** cho từng văn bản thành phần theo thời gian thực.
-- **Bộ kiểm tra hoàn thiện (Completeness Guard)** cảnh báo ngay nếu còn thiếu số hợp đồng, tên đối tác, mã số thuế hoặc bảng hàng chưa có dữ liệu.
-- Nhấn **Tải lẻ `.docx`** hoặc **Xuất trọn bộ `.zip`**: toàn bộ tệp được xuất ngay tại trình duyệt và tự động lưu vào **Thư viện tệp** (`/library`).
-- Nhấn **PDF & Ký đóng dấu**: hệ thống xuất bản PDF khổ A4 đầy đủ dấu tiếng Việt, lưu vào Thư viện và mở ngay phân hệ **PDF Studio → Ký tên & Đóng dấu** (`/pdf?tab=sign-stamp`) với tệp hợp đồng đã được nạp sẵn để bạn chèn chữ ký tay, dấu đỏ cơ quan hoặc mã QR xác thực.
+## 3. Live Preview, Completeness Guard & Export (`.docx` / `.zip` / Signed PDF)
+- The right pane renders a live **A4 Preview** for each component document.
+- **Completeness Guard** warns immediately about missing contract numbers, party names, tax IDs, or empty item rows.
+- Click **Download `.docx`** or **Export Full `.zip`**: all files generate client-side and automatically save a copy to the **Library** (`/library`).
+- Click **PDF & Sign/Stamp**: exports an A4 PDF with full Vietnamese diacritics, saves it to the Library, and opens **PDF Studio → Sign & Stamp** (`/pdf?tab=sign-stamp`) preloaded for handwritten signatures, red seals, or verification QR codes.
 
-## 4. Lưu trữ Cục bộ & Đồng bộ Đám mây
-- **Chế độ không đăng nhập (Offline-First):** Toàn bộ Danh bạ, Kho hàng, Bộ mẫu tùy chỉnh và Hồ sơ hợp đồng được tự động lưu trên trình duyệt (`IndexedDB` & `localStorage`), tải lại trang vẫn giữ nguyên dữ liệu.
-- **Chế độ đã đăng nhập Google:** Nhấn **Đồng bộ Cloud** (hoặc bật sao lưu tự động trong `/settings?tab=backup`) để đồng bộ an toàn toàn bộ không gian làm việc hợp đồng theo tài khoản cá nhân lên đám mây và tiếp tục làm việc trên nhiều thiết bị.
+## 4. Local Storage & Cloud Sync
+- **Offline-First (No Sign-In):** Directories, catalogs, custom packs, and contract dossiers save automatically in the browser (`IndexedDB` & `localStorage`), surviving page reloads.
+- **Signed In with Google:** Click **Cloud Sync** (or enable auto-backup under `/settings?tab=backup`) to securely synchronize your contract workspace across devices.

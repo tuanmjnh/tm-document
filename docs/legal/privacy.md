@@ -1,32 +1,32 @@
-# Chính sách Bảo mật — TM Document
+# Privacy Policy — TM Document
 
-**Cập nhật lần cuối:** 28/11/2026  
-**Ứng dụng:** TM Document  
-**Trang chủ:** `/`
+**Last updated:** November 28, 2026  
+**Application:** TM Document  
+**Home page:** `/`
 
 ---
 
-## 1. Giới thiệu
-TM Document cam kết bảo vệ quyền riêng tư và dữ liệu cá nhân của người dùng. Chính sách này giải thích cách ứng dụng thu thập, xử lý, lưu trữ và bảo vệ thông tin khi bạn sử dụng TM Document trên trình duyệt web, PWA hoặc thông qua tích hợp Google Cloud / Google APIs.
+## 1. Introduction
+TM Document is committed to protecting user privacy and personal data. This policy explains how the application collects, processes, stores, and protects information when you use TM Document in a web browser, as a PWA, or through Google Cloud / Google APIs integrations.
 
-## 2. Nguyên tắc xử lý dữ liệu cục bộ (Local-First)
-Phần lớn các tác vụ cốt lõi của TM Document hoạt động **trực tiếp trên trình duyệt** của bạn:
-- **Soạn thảo, kiểm tra thể thức NĐ 30/2020, chuyển đổi DOCX/PDF/Excel, xử lý ảnh/icon**: Thực thi 100% ở phía client, không gửi tệp tin lên máy chủ bên thứ ba.
-- **Lưu trữ cục bộ**: Bản thảo tài liệu, bộ quy chuẩn (Style Profiles), tệp thư viện và cấu hình nhà cung cấp được lưu trong **IndexedDB** và **localStorage** trên thiết bị của bạn.
-- **Khóa phiên (Session Secrets)**: API key do bạn nhập cho nhà cung cấp bên thứ ba chỉ được lưu tạm thời trong **sessionStorage** của tab hiện tại và không lưu xuống cơ sở dữ liệu máy chủ.
+## 2. Local-First Data Processing
+Most core workflows in TM Document execute **directly inside your browser**:
+- **Document editing, Decree 30/2020 validation, DOCX/PDF/Excel conversion, and image/icon editing**: Processed 100% client-side without uploading files to third-party servers.
+- **Local storage**: Draft documents, Style Profiles, library files, and provider preferences are stored in **IndexedDB** and **localStorage** on your device.
+- **Session secrets**: API keys you enter for third-party AI providers are kept only in **sessionStorage** for the current tab and are never stored in our server database.
 
-## 3. Dữ liệu khi sử dụng tính năng AI & API máy chủ
-- Khi bạn chủ động kích hoạt tác vụ AI (phân tích, rà soát văn phong, OCR trang tài liệu), nội dung bạn chọn sẽ được gửi qua endpoint `/api/v1/ai/tasks` tới nhà cung cấp AI mà bạn đã cấu hình (Google Gemini, OpenAI-compatible, Anthropic hoặc Ollama cục bộ).
-- TM Document **không** bán, chia sẻ hoặc sử dụng nội dung tài liệu của bạn để huấn luyện mô hình.
+## 3. Data When Using AI & Server API Features
+- When you explicitly trigger an AI task (analysis, tone review, page OCR, etc.), the selected content is sent via `/api/v1/ai/tasks` to the AI provider you configured (Google Gemini, OpenAI-compatible, Anthropic, or local Ollama).
+- TM Document does **not** sell, share, or use your document contents to train AI models.
 
-## 4. Quyền truy cập Google APIs (Google Cloud Console)
-Nếu bạn kết nối các dịch vụ Google (như Google Drive hoặc Google Workspace) thông qua OAuth 2.0:
-- Ứng dụng chỉ yêu cầu phạm vi quyền (scopes) tối thiểu cần thiết để thực hiện tác vụ bạn yêu cầu.
-- Việc sử dụng và truyền dữ liệu nhận được từ Google APIs của TM Document tuân thủ **Google API Services User Data Policy**, bao gồm các yêu cầu về **Limited Use**.
+## 4. Google API Access (Google Cloud Console)
+If you connect Google services (such as Google Drive or Google Workspace) via OAuth 2.0:
+- The application requests only the minimum OAuth scopes required to perform actions you initiate.
+- TM Document's use and transfer of information received from Google APIs adheres to the **Google API Services User Data Policy**, including **Limited Use** requirements.
 
-## 5. Bảo mật & Quyền kiểm soát của người dùng
-- Bạn có thể xem, xuất sao lưu (JSON) hoặc xóa toàn bộ dữ liệu cục bộ bất kỳ lúc nào trong mục **AI, Storage & PWA** hoặc **Cài đặt nhanh hệ thống**.
-- Mọi kết nối ra ngoài máy chủ đều áp dụng kiểm tra HTTPS và chặn địa chỉ nội bộ (SSRF protection).
+## 5. Security & User Control
+- You can inspect, export a JSON backup, or wipe all local data at any time under **AI, Storage & PWA** or **Quick System Settings**.
+- All outbound server requests enforce HTTPS validation and private-network blocking (SSRF protection).
 
-## 6. Liên hệ
-Nếu có câu hỏi về Chính sách Bảo mật hoặc yêu cầu liên quan đến dữ liệu, vui lòng liên hệ quản trị viên qua trang dự án hoặc email hỗ trợ được khai báo trên Google Cloud Console.
+## 6. Contact
+If you have questions about this Privacy Policy or data requests, please contact the administrator via the project page or the support email listed on the Google Cloud Console OAuth consent screen.

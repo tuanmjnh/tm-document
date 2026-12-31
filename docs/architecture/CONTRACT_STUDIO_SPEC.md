@@ -1,157 +1,157 @@
-# Đặc tả Kiến trúc Module: Contract Studio (Thư viện & Tạo nhanh Bộ Hợp đồng Đa ngành)
+# Module Architecture Specification: Contract Studio (Multi-Industry Contract Pack Library & Generator)
 
-> **Phạm vi:** Dự án `tm-document` (Next.js App Router + Cloudflare/Vercel/Netlify Multi-Deploy + Offline-First).
-> **Nguyên tắc dữ liệu công khai:** Toàn bộ mẫu template mặc định và dữ liệu ví dụ trong hệ thống sử dụng **100% dữ liệu demo giả lập**, tuyệt đối không chứa thông tin doanh nghiệp, cá nhân, mã số thuế, số tài khoản hay quyết định thật.
-
----
-
-## 1. Mục tiêu & Bài toán thực tế
-
-### 1.1. Bối cảnh từ bộ hồ sơ mẫu
-Qua phân tích bộ 5 chứng từ mua sắm hàng hóa sử dụng ngân sách nhà nước, một "hợp đồng" trong thực tế thường **không phải 1 file đơn lẻ**, mà là **một bộ hồ sơ liên hoàn gồm nhiều văn bản dùng chung dữ liệu gốc**:
-1. `01-bien-ban-thuong-thao-hop-dong.docx` — Biên bản thương thảo hợp đồng
-2. `02-hop-dong-kinh-te.docx` — Hợp đồng kinh tế
-3. `03-bien-ban-nghiem-thu-ban-giao.docx` — Biên bản nghiệm thu, bàn giao đưa vào sử dụng (+ Phụ lục chi tiết)
-4. `04-bien-ban-thanh-ly-hop-dong.docx` — Biên bản thanh lý hợp đồng
-5. `05-bang-xac-dinh-gia-tri-hoan-thanh-mau-08a.docx` — Bảng xác định giá trị khối lượng công việc hoàn thành (thanh toán Kho bạc/ngân sách)
-
-Khi thực hiện thủ công bằng copy-paste trên Word:
-- Dễ bỏ sót file hoặc sót placeholder (`…/2026/HĐKT`, ngày ký, tên đơn vị cũ ở Mẫu 08a).
-- Khó đồng bộ bảng danh mục hàng hóa (khi tăng/giảm số dòng, hoặc chuyển giữa **bảng 6 cột** gộp mô tả và **bảng 7 cột** tách riêng cột *Thông số kỹ thuật*).
-- Khó tùy biến các phần không tĩnh như **danh sách Căn cứ pháp lý** hoặc **bộ Điều khoản hợp đồng** (ví dụ chuyển đổi giữa cấu trúc *7 Điều rút gọn* và *14 Điều chi tiết*).
-- Các file `.doc` nhị phân cũ (97–2003) không chỉnh sửa/trích xuất trực tiếp được trên trình duyệt và dính lệch khổ giấy (Letter vs A4) hoặc lỗi chính tả vặt.
-
-### 1.2. Mục tiêu mở rộng đa ngành nghề (Public Template Library)
-Module **Contract Studio** được thiết kế như một **Thư viện Bộ Hợp đồng đa ngành** cho phép người dùng công khai:
-- Chọn sẵn hoặc tự tạo **nhiều Loại Bộ Hợp đồng (Contract Pack)** theo ngành nghề:
-  - Mua sắm hàng hóa / thiết bị (ngân sách công & doanh nghiệp tư nhân)
-  - Cung cấp dịch vụ / Phần mềm / Thiết kế / Marketing
-  - Thi công sửa chữa / Xây lắp nhỏ
-  - Tư vấn / Đào tạo / Thuê khoán / Lao động
-- **Đơn vị của người dùng (Bên B mặc định hoặc Bên A mặc định)** được chính người dùng tự khai báo trên trình duyệt (lưu cục bộ & đồng bộ tài khoản khi đăng nhập), không gắn cứng thông tin của tác giả app.
+> **Scope:** `tm-document` project (Next.js App Router + Cloudflare/Vercel/Netlify Multi-Deploy + Offline-First).
+> **Public Data Principle:** All default templates and sample data in the system use **100% synthetic demo data** and must never contain real company names, personal information, tax IDs, bank accounts, or official decisions.
 
 ---
 
-## 2. Kiến trúc 4 Tầng & Mô hình Dữ liệu
+## 1. Goals & Real-World Problem Statement
 
-### Tầng 1: Master Data (Kho Hồ sơ & Danh mục tái sử dụng)
-Người dùng nhập 1 lần, tái sử dụng cho mọi bộ hợp đồng về sau:
+### 1.1. Context from Reference Procurement Dossiers
+Analysis of a 5-document public-budget procurement dossier shows that in practice a "contract" is **not a single standalone file**, but a **linked suite of documents sharing the same master data**:
+1. `01-bien-ban-thuong-thao-hop-dong.docx` — Contract Negotiation Minutes
+2. `02-hop-dong-kinh-te.docx` — Economic Contract
+3. `03-bien-ban-nghiem-thu-ban-giao.docx` — Acceptance & Handover Minutes (+ detailed annex)
+4. `04-bien-ban-thanh-ly-hop-dong.docx` — Contract Liquidation Minutes
+5. `05-bang-xac-dinh-gia-tri-hoan-thanh-mau-08a.docx` — Completed Work Value Confirmation Table (Form 08a for Treasury/budget settlement)
 
-1. **`PartyProfile` (Hồ sơ Đối tác / Đơn vị)**
-   - `id`, `role`: `'self' | 'client' | 'contractor'` (`self` = đơn vị mặc định của người dùng, thường là Bên B hoặc Bên A).
+When assembled manually via copy-paste in Word:
+- It is easy to miss a file or leave stale placeholders (`…/2026/HĐKT`, signing date, old organization name in Form 08a).
+- Synchronizing line-item tables is error-prone when adding/removing rows or switching between a **6-column table** (merged description) and a **7-column table** (separate *Technical Specifications* column).
+- Dynamic sections such as **Legal Citations** or **Clause Sets** (e.g., switching between *Compact 7 Clauses* and *Detailed 14 Clauses*) are tedious to adjust consistently across files.
+- Legacy binary `.doc` files (Word 97–2003) cannot be edited/extracted directly in the browser and often suffer from page-size mismatches (Letter vs. A4) or typos.
+
+### 1.2. Multi-Industry Expansion Goal (Public Template Library)
+The **Contract Studio** module is designed as a **multi-industry Contract Pack Library** enabling public users to:
+- Select or create **multiple Contract Packs** tailored by industry:
+  - Goods / equipment procurement (public budget & private enterprise)
+  - Services / Software / Design / Marketing
+  - Minor construction / repair works
+  - Consulting / Training / Independent contractor / Labor
+- **Declare their own organization (default Party B or Party A)** directly in the browser (stored locally and synced to their account when signed in), with zero hardcoded author details.
+
+---
+
+## 2. 4-Layer Architecture & Data Model
+
+### Layer 1: Master Data (Reusable Records & Catalogs)
+Users enter records once and reuse them across every future contract bundle:
+
+1. **`PartyProfile` (Partner / Organization Profile)**
+   - `id`, `role`: `'self' | 'client' | 'contractor'` (`self` = the user's default organization, typically Party B or Party A).
    - `name`, `shortName`, `address`, `taxCode`, `phone`, `email`.
-   - `representativeName`, `representativeTitle` (vd: `Giám đốc`, `Hiệu trưởng`, `Trưởng phòng`, `Chủ tịch UBND`).
-   - `bankAccount`, `bankName`, `treasuryUnitCode` (mã đơn vị KBNN), `budgetSourceCode` (mã nguồn), `programCode` (mã CTMTQG).
-   - `businessLicense` (số GPKD/ĐKDN + nơi cấp + ngày cấp/thay đổi), `additionalAttendees` (người giao nhận mặc định cho BBNT).
-   - `isDefaultSelf`: tự động điền vào vai trò tương ứng khi tạo hợp đồng mới.
+   - `representativeName`, `representativeTitle` (e.g., Director, Principal, Department Head, Chairperson).
+   - `bankAccount`, `bankName`, `treasuryUnitCode` (State Treasury unit code), `budgetSourceCode`, `programCode`.
+   - `businessLicense` (business registration number, issuer, issue/amendment date), `additionalAttendees` (default handover attendees).
+   - `isDefaultSelf`: automatically populates the matching role when creating a new contract.
 
-2. **`CatalogItem` (Kho Hàng hóa / Dịch vụ mẫu)**
-   - `id`, `category`, `sku`, `name` (tên hàng hóa/hạng mục).
-   - `spec` (thông số kỹ thuật / quy chuẩn / ISO / kích thước chi tiết).
-   - `unit` (ĐVT: `Chiếc`, `Bộ`, `Mét`, `Gói`, `Tháng`...).
-   - `defaultPrice` (đơn giá mặc định), `vatRate`, `notes`.
-   - Hỗ trợ nhập/dán hàng loạt từ Excel/CSV (tận dụng bộ parser trong `shared/templates/template-engine.ts`).
+2. **`CatalogItem` (Goods / Services Catalog)**
+   - `id`, `category`, `sku`, `name`.
+   - `spec` (technical specifications / standards / ISO / dimensions).
+   - `unit` (e.g., Unit, Set, Meter, Package, Month).
+   - `defaultPrice`, `vatRate`, `notes`.
+   - Supports bulk paste/import from Excel/CSV (reusing parsers in `shared/templates/template-engine.ts`).
 
-3. **`LegalCitation` (Thư viện Căn cứ pháp lý)**
-   - Phân nhóm: `chung` (Luật, Nghị định, Thông tư — bật/tắt nhanh theo checkbox) và `du-an` (Quyết định chủ trương, dự toán, KHLCNT, KQLCNT, Kế hoạch riêng của từng gói thầu).
-   - Cho phép cập nhật văn bản pháp luật mới (ví dụ Luật Đấu thầu, Nghị định, Thông tư sửa đổi) mà không cần sửa từng file Word.
+3. **`LegalCitation` (Legal Citations Library)**
+   - Grouped into `chung` (Laws, Decrees, Circulars — quickly toggled via checkboxes) and `du-an` (project-specific investment approval, estimate, procurement plan, award decision).
+   - Allows updating legal references centrally without manually editing each Word file.
 
-4. **`ClauseBlock` (Thư viện Khối Điều khoản tùy biến)**
-   - Mỗi khối gồm `id`, `industryTag`, `title` (vd: *Điều 2: Quy cách và phẩm chất*), `bodyHtml` / `bodyText` (hỗ trợ `{{variables}}`), `variantGroup` (vd: `compact-7` vs `detailed-14`).
-   - Người dùng có thể **bật/tắt**, **kéo-thả sắp xếp lại thứ tự Điều**, **chuyển đổi biến thể điều khoản**, hoặc **chỉnh câu chữ riêng cho từng hợp đồng** ngay trong trình soạn thảo.
+4. **`ClauseBlock` (Customizable Clause Block Library)**
+   - Each block contains `id`, `industryTag`, `title` (e.g., *Article 2: Specifications and Quality*), `bodyHtml` / `bodyText` (supporting `{{variables}}`), and `variantGroup` (e.g., `compact-7` vs. `detailed-14`).
+   - Users can **toggle**, **reorder**, **switch clause variants**, or **customize wording per contract** directly inside the editor.
 
-### Tầng 2: `ContractPack` (Định nghĩa Bộ Mẫu Hợp đồng theo Ngành)
-Mỗi ngành nghề là một `ContractPack`:
+### Layer 2: `ContractPack` (Industry Template Bundle Definition)
+Each industry template is represented as a `ContractPack`:
 - `id`, `slug`, `name`, `industry` (`mua-sam`, `dich-vu`, `xay-lap`, `tu-van`, `nhan-su`, `tuy-chinh`), `description`, `isSystem`.
-- `defaultRoleOfSelf`: `'partyA' | 'partyB'` (nhà cung cấp chọn `partyB`, chủ đầu tư chọn `partyA`).
-- `fieldSchema`: danh sách các trường nhập liệu riêng (ngoài nhóm trường chuẩn Bên A, Bên B, Hàng hóa, Căn cứ, Mốc ngày).
-- `tablePreset`: cấu hình bảng hạng mục mặc định:
-  - `mode: '6-col' | '7-col' | 'custom'` (6 cột gộp mô tả, hoặc 7 cột tách riêng cột *Thông số kỹ thuật*).
-  - Cột ẩn/hiện, nhãn cột tùy chỉnh, bật/tắt dòng thuế VAT, chiết khấu, tạm ứng.
-- `clausePresets`: các bộ điều khoản gợi ý (vd: *Bộ chuẩn rút gọn 7 Điều* và *Bộ chi tiết 14 Điều*).
-- `documents`: danh sách `1..N` văn bản thành phần (`ContractDocTemplate`):
-  - `id`, `order`, `code` (`bbtt`, `hop-dong`, `bbnt`, `thanh-ly`, `mau-08a`, ...), `fileNamePattern` (vd: `02-hop-dong-kinh-te-{{so_hop_dong_slug}}.docx`).
-  - `enabledByDefault`: boolean (người dùng có thể tick chỉ xuất 1 số văn bản cần thiết).
+- `defaultRoleOfSelf`: `'partyA' | 'partyB'` (suppliers pick `partyB`; investors/buyers pick `partyA`).
+- `fieldSchema`: pack-specific extra fields (beyond standard Party A, Party B, Items, Citations, Dates).
+- `tablePreset`: default line-item table configuration:
+  - `mode: '6-col' | '7-col' | 'custom'` (6-col merged description or 7-col separate *Technical Specifications* column).
+  - Visible/hidden columns, custom headers, optional VAT/discount/advance rows.
+- `clausePresets`: suggested clause sets (e.g., *Compact 7 Clauses* and *Detailed 14 Clauses*).
+- `documents`: ordered list of `1..N` component documents (`ContractDocTemplate`):
+  - `id`, `order`, `code` (`bbtt`, `hop-dong`, `bbnt`, `thanh-ly`, `mau-08a`, ...), `fileNamePattern` (e.g., `02-hop-dong-kinh-te-{{so_hop_dong_slug}}.docx`).
+  - `enabledByDefault`: boolean allowing users to export only selected documents.
   - `engineMode`: `'docx-xml' | 'tiptap-blocks'`:
-    - `docx-xml`: Dùng file `.docx` gốc do hệ thống/người dùng upload (giữ nguyên 100% layout Word, bảng biểu phức tạp, header/footer riêng), engine tự thay biến + nhân bản dòng bảng + lặp đoạn căn cứ.
-    - `tiptap-blocks`: Sinh văn bản từ cấu trúc khối + Tiptap HTML chuẩn A4 Nghị định 30/2020 (tùy biến câu chữ điều khoản tối đa).
+    - `docx-xml`: Uses the original system or user-uploaded `.docx` (preserving 100% of Word layout, complex tables, headers/footers) while replacing variables, cloning table rows, and repeating citation paragraphs.
+    - `tiptap-blocks`: Generates documents from structured blocks + Decree 30/2020 A4 Tiptap HTML for maximum clause customization.
 
-### Tầng 3: `ContractCase` (Hồ sơ Gói thầu / Hợp đồng đang soạn)
-Mỗi lần người dùng tạo nhanh một bộ hợp đồng, hệ thống tạo một `ContractCase`:
+### Layer 3: `ContractCase` (Active Contract Dossier)
+Each created contract bundle becomes a `ContractCase`:
 - `id`, `packId`, `title`, `status` (`draft` | `ready` | `exported`), `createdAt`, `updatedAt`.
-- `partyA`, `partyB` (snapshot từ `PartyProfile` để nếu sau này sửa danh bạ thì hợp đồng cũ không bị đổi ngoài ý muốn, kèm nút "Đồng bộ lại từ Danh bạ").
-- `dates` & `meta`: Số hợp đồng, ngày BBTT, giờ kết thúc, ngày ký HĐ, thời hạn thực hiện (tự tính ngày hoàn thành dự kiến), ngày nghiệm thu, ngày thanh lý, số bản in & phân bổ mỗi bên giữ.
-- `citations`: danh sách căn cứ pháp lý đã chọn + các QĐ riêng của gói thầu (có gắn cờ hiển thị ở file nào: BBTT, HĐ...).
-- `items[]`: danh sách hàng hóa/hạng mục -> tự động tính `thanhTien = soLuong * donGia`, `tongCong`, `conPhaiThanhToan = tongCong - daThanhToan`, và tự sinh `tongGiaTriBangChu` qua `vietnameseCurrencyToWords` (`shared/templates/vn-number-words.ts`).
-- `tableLayoutMode`: `'6-col' | '7-col'` (đổi qua lại chỉ với 1 click).
-- `selectedClausePreset` & `docOverrides`: nếu người dùng sửa riêng câu chữ ở 1 trong 5 văn bản của gói thầu này, bản sửa được lưu cục bộ trong `docOverrides[docId]` mà không làm hỏng mẫu gốc.
+- `partyA`, `partyB` (snapshotted from `PartyProfile` so later directory edits do not unexpectedly mutate historical contracts, paired with a "Sync from Directory" button).
+- `dates` & `meta`: contract number, negotiation date, end time, sign date, execution duration (auto-calculates expected completion date), handover date, liquidation date, copy counts & distribution.
+- `citations`: selected legal citations plus package-specific decisions (with per-document visibility flags).
+- `items[]`: line items automatically computing `thanhTien = soLuong * donGia`, `tongCong`, `conPhaiThanhToan = tongCong - daThanhToan`, and `tongGiaTriBangChu` via `vietnameseCurrencyToWords` (`shared/templates/vn-number-words.ts`).
+- `tableLayoutMode`: `'6-col' | '7-col'` (1-click toggle).
+- `selectedClausePreset` & `docOverrides`: manual edits to any single document in a dossier are saved locally in `docOverrides[docId]` without mutating the base template.
 
-### Tầng 4: Template Engine Nâng cấp (`shared/templates/template-engine.ts`)
-Nâng cấp engine hiện tại (hiện mới chỉ thay `{{key}}` phẳng) để hỗ trợ bộ hồ sơ đa chứng từ:
-1. **Giữ nguyên & mở rộng `replacePlaceholdersAcrossXmlNodes`**: Thay biến kể cả khi Word tách `<w:t>`.
-2. **Hỗ trợ lặp dòng bảng Word (`{{#items}} ... {{/items}}`)**:
-   - Tìm `<w:tr>` chứa tag `{{#items}}` và `{{/items}}` trong `word/document.xml`.
-   - Clone `<w:tr>` theo số phần tử của `items[]`, giữ nguyên định dạng border/font/alignment/width của dòng mẫu, thay biến từng dòng (`{{stt}}`, `{{ten_hang_hoa}}`, `{{thong_so_ky_thuat}}`, `{{dvt}}`, `{{so_luong}}`, `{{don_gia}}`, `{{thanh_tien}}`), xóa marker tag.
-   - Hỗ trợ tự động gộp hoặc ẩn cột *Thông số kỹ thuật* khi ở chế độ `6-col`.
-3. **Hỗ trợ lặp đoạn / khối (`{{#can_cu}} ... {{/can_cu}}`) & điều kiện (`{{#if key}} ... {{/if}}`)**:
-   - Clone `<w:p>` chứa khối lặp cho danh sách căn cứ pháp lý hoặc danh sách điều khoản.
-   - Xóa đoạn/khối nếu điều kiện `false` hoặc chuỗi rỗng.
-4. **Kiểm tra thiếu biến (Completeness Guard) & Chuẩn hóa NĐ 30/2020**:
-   - Quét các văn bản đầu ra để cảnh báo nếu còn placeholder chưa điền hoặc ký tự `…` / `...` còn sót.
-   - Tận dụng `shared/profiles/vn-profiles.ts` (khổ A4, lề 20/20/30/15mm, `Times New Roman`) và `shared/spellcheck/` để rà soát lỗi chính tả trước khi xuất.
-5. **Xuất bản 1-click**:
-   - Tải lẻ từng `.docx` hoặc tải 1 file `.zip` chứa đủ bộ 5 file chuẩn (`01-bien-ban-thuong-thao-hop-dong.docx` ... `05-bang-xac-dinh-gia-tri-hoan-thanh-mau-08a.docx`), lưu lịch sử vào `LibraryActivityView` (`saveJob` / `saveLibraryFile`).
-
----
-
-## 3. Chiến lược Lưu trữ Cục bộ (`localStorage` / `IndexedDB`) & Đồng bộ DB khi Đăng nhập
-
-Để đảm bảo dùng được ngay (không bắt buộc đăng nhập, hoạt động cả offline PWA) và tự động đồng bộ khi người dùng đăng nhập Google:
-
-### 3.1. Lưu trữ phía Client (Offline-First)
-* **`localStorage`** (nhanh, dung lượng nhỏ < 5MB):
-  - Lưu **Cấu hình nhanh của Đơn vị mình (`selfProfile`)** và **Tùy chọn giao diện Contract Studio** (pack hay dùng nhất, chế độ bảng 6/7 cột mặc định, bộ lọc ngành, trạng thái auto-sync).
-  - Key đề xuất: `tm_doc_contract_prefs_v1` (theo cùng quy ước của `lib/storage/page-options.ts`).
-* **`IndexedDB` (`tm-document-db`, qua `lib/cache/offline-db.ts`)**:
-  - Lưu dữ liệu nghiệp vụ dung lượng lớn:
-    - `contract_packs_v1`: Thư viện bộ mẫu hợp đồng tùy chỉnh + file `.docx` base64 (nếu là file user upload).
-    - `contract_parties_v1`: Danh bạ Bên A / Bên B.
-    - `contract_catalog_v1`: Kho hàng hóa / thông số kỹ thuật / đơn giá.
-    - `contract_citations_v1`: Thư viện căn cứ pháp lý & điều khoản mẫu.
-    - `contract_cases_v1`: Danh sách các bộ hợp đồng đã tạo + lịch sử bản nháp tự lưu 30s (`lib/storage/autosave-drafts.ts`).
-
-### 3.2. Đồng bộ lên Database (`MongoDB`) khi đã Đăng nhập
-Tận dụng hạ tầng xác thực **Firebase Google Auth (`components/auth/FirebaseAuthProvider.tsx`)** + **MongoDB (`lib/mongo/connection.ts`)** hiện có của `tm-document`:
-1. **Cách 1 (Mở rộng cơ chế Cloud Backup hiện có — đồng bộ nhanh, ít đụng hạ tầng):**
-   - Bổ sung section mới vào `VALID_SECTIONS` trong `app/api/v1/backups/route.ts`, `lib/mongo/connection.ts` (`TmBackupCounts`) và `lib/backup/backup-engine.ts` (`BACKUP_SECTIONS`):
-     - `contractLibrary` (`parties`, `catalog`, `citations`, `packs` tùy chỉnh)
-     - `contractCases` (danh sách gói thầu/hợp đồng đã lập)
-   - `runAutoCloudBackupIfNeeded` trong `lib/backup/auto-cloud-backup.ts` tự động đưa dữ liệu Contract Studio vào fingerprint để tự đồng bộ định kỳ khi người dùng đã đăng nhập.
-2. **Cách 2 (API Sync chuyên biệt theo từng bản ghi — khuyến nghị ở Phase nâng cao):**
-   - Tạo endpoint `/api/v1/contracts/sync` (xác thực `verifyFirebaseBearerToken`), lưu vào collection MongoDB riêng `tm_contract_workspaces` theo `{ uid, entityType, entityId, updatedAt, deletedAt, payload }` để sync từng gói thầu/đối tác tức thì theo chiến lược *Last-Write-Wins (updatedAt)* + *Soft-Delete (`deletedAt`)* khi người dùng đổi máy hoặc mở trên nhiều trình duyệt.
-   - **An toàn dữ liệu:** Toàn bộ dữ liệu đồng bộ được gắn `uid` từ Firebase ID Token đã verify ở server; dữ liệu mẫu mặc định khi reset/khởi tạo luôn là dữ liệu demo.
+### Layer 4: Upgraded Template Engine (`shared/templates/template-engine.ts`)
+Extends the flat `{{key}}` replacement engine to support full multi-document contract bundles:
+1. **Preserved & extended `replacePlaceholdersAcrossXmlNodes`**: Replaces placeholders even when Word splits them across multiple `<w:t>` runs.
+2. **Word table row loops (`{{#items}} ... {{/items}}`)**:
+   - Finds `<w:tr>` elements containing `{{#items}}` and `{{/items}}` in `word/document.xml`.
+   - Clones `<w:tr>` for each element in `items[]`, preserving borders/fonts/alignment/column widths, substitutes row variables (`{{stt}}`, `{{ten_hang_hoa}}`, `{{thong_so_ky_thuat}}`, `{{dvt}}`, `{{so_luong}}`, `{{don_gia}}`, `{{thanh_tien}}`), and strips loop markers.
+   - Automatically merges/hides the *Technical Specifications* column in `6-col` mode.
+3. **Paragraph/block loops (`{{#can_cu}} ... {{/can_cu}}`) & conditionals (`{{#if key}} ... {{/if}}`)**:
+   - Clones `<w:p>` blocks for legal citations or clause lists.
+   - Removes paragraphs/blocks when a condition evaluates to `false` or empty string.
+4. **Completeness Guard & Decree 30/2020 Normalization**:
+   - Scans generated outputs to warn about unfilled placeholders or leftover `…` / `...` markers.
+   - Reuses `shared/profiles/vn-profiles.ts` (A4, 20/20/30/15mm margins, `Times New Roman`) and `shared/spellcheck/` before export.
+5. **1-Click Export**:
+   - Download individual `.docx` files or a single `.zip` containing the full bundle, recording history in `LibraryActivityView` (`saveJob` / `saveLibraryFile`).
 
 ---
 
-## 4. Quy chuẩn UI & Tích hợp trong `tm-document`
+## 3. Local Storage (`localStorage` / `IndexedDB`) & Authenticated Cloud Sync
 
-Tuân thủ tuyệt đối `AGENTS.md` và `docs/architecture/UI_ARCHITECTURE_GUIDE.md`:
-- **Route riêng:** `/contracts` (khai báo `ViewId = 'contracts'` trong `components/TmDocumentShell.tsx`, `app/[view]/page.tsx` hoặc route tương ứng để F5 giữ nguyên trang).
-- **Layout 2 vùng chuẩn (`BentoCard`):**
-  - **Cột trái / Wizard từng bước:**
-    1. Chọn Loại Hợp đồng (Thư viện đa ngành)
-    2. Chọn/Nhập Bên A & Bên B (1 chạm từ Danh bạ)
-    3. Nhập Gói thầu & Căn cứ pháp lý
-    4. Bảng Hàng hóa / Dịch vụ (chọn kho + chọn kiểu bảng 6/7 cột + tự tính tiền & bằng chữ)
-    5. Tùy biến Điều khoản & Văn bản xuất (bật/tắt 5 file, chọn 7 điều / 14 điều, sửa nhanh trên Tiptap)
-  - **Cột phải / Live Preview & Export:** Tab chuyển nhanh 5 văn bản (`1. BBTT`, `2. Hợp đồng`, `3. BBNT`, `4. Thanh lý`, `5. Mẫu 08a`), cảnh báo trường còn thiếu, tải lẻ `.docx` hoặc tải trọn bộ `.zip`.
-- **UI Components bắt buộc:** `Button` / `CompactButton` (`.btn-glass*`, `font-normal`), `TextInput` / `TextArea` (`components/ui/FormControls.tsx`), `AppSelect` (`components/ui/select.tsx`), `Modal` / `ConfirmModal` (`components/ui/Overlays.tsx`), font `Be Vietnam Pro` + `JetBrains Mono` cho số tiền/mã số thuế/số hợp đồng.
+To work immediately without requiring sign-in (including offline PWA use) and automatically sync when signed in with Google:
+
+### 3.1. Client-Side Storage (Offline-First)
+* **`localStorage`** (fast, lightweight < 5MB):
+  - Stores **quick organization preferences (`selfProfile`)** and **Contract Studio UI preferences** (preferred pack, default 6/7-column mode, industry filter, auto-sync toggle).
+  - Key: `tm_doc_contract_prefs_v1` (matching `lib/storage/page-options.ts`).
+* **`IndexedDB` (`tm-document-db`, via `lib/cache/offline-db.ts`)**:
+  - Stores larger business data:
+    - `contract_packs_v1`: Custom contract packs + uploaded `.docx` base64 payloads.
+    - `contract_parties_v1`: Party A / Party B directory.
+    - `contract_catalog_v1`: Goods catalog, specs, and default unit prices.
+    - `contract_citations_v1`: Legal citation and clause libraries.
+    - `contract_cases_v1`: Created contract dossiers + 30s autosave draft history (`lib/storage/autosave-drafts.ts`).
+
+### 3.2. Database Sync (`MongoDB`) When Signed In
+Reuses the existing **Firebase Google Auth (`components/auth/FirebaseAuthProvider.tsx`)** + **MongoDB (`lib/mongo/connection.ts`)** infrastructure:
+1. **Option 1 (Extend existing Cloud Backup):**
+   - Add sections to `VALID_SECTIONS` in `app/api/v1/backups/route.ts`, `lib/mongo/connection.ts` (`TmBackupCounts`), and `lib/backup/backup-engine.ts` (`BACKUP_SECTIONS`):
+     - `contractLibrary` (`parties`, `catalog`, `citations`, custom `packs`)
+     - `contractCases` (list of created contracts)
+   - `runAutoCloudBackupIfNeeded` in `lib/backup/auto-cloud-backup.ts` automatically includes Contract Studio data in the sync fingerprint.
+2. **Option 2 (Dedicated record-level Sync API — recommended for multi-device collaboration):**
+   - Expose `/api/v1/contracts/sync` (authenticated with `verifyFirebaseBearerToken`), storing records in the `tm_contract_workspaces` collection keyed by `{ uid, entityType, entityId, updatedAt, deletedAt, payload }` using *Last-Write-Wins (`updatedAt`)* + *Soft-Delete (`deletedAt`)*.
+   - **Data Safety:** All synced records are strictly scoped to the server-verified Firebase ID token `uid`; default/reset datasets are always synthetic demo data.
 
 ---
 
-## 5. Bộ Dữ liệu Demo Chuẩn (Không chứa thông tin thật)
+## 4. UI Standards & Integration Inside `tm-document`
 
-Toàn bộ 5 file mẫu chuẩn tại `public/templates/contracts/mua-sam-thiet-bi-tron-goi/` chỉ chứa biến `{{...}}` và cấu trúc chuẩn hóa. Khi chạy thử hoặc nhấn **"Nạp dữ liệu Demo"**, hệ thống sử dụng bộ dữ liệu giả lập sau (file `demo-data.json`):
-- **Bên A (Demo):** `Phòng Văn hóa - Thông tin Huyện Demo`, địa chỉ `Số 10 Đường Hoa Bình, Thị trấn Mẫu, Tỉnh Demo`, MST `0100000001`, đại diện `Ông Nguyễn Văn A` — `Trưởng phòng`, STK `1234.5.6789012` tại `Kho bạc Nhà nước Demo`.
-- **Bên B (Demo):** `Công ty TNHH Giải pháp Thiết bị Minh Khang` (đơn vị demo giả lập), địa chỉ `Số 25 Phố Công Nghệ, Phường Demo, Tỉnh Demo`, MST `0200000002`, đại diện `Bà Trần Thị B` — `Giám đốc`, STK `998877665544` tại `Ngân hàng TMCP Demo - Chi nhánh Demo`.
-- **Hàng hóa (Demo):** 02–03 mặt hàng bàn ghế văn phòng / thiết bị tin học giả lập với đơn giá tròn để dễ kiểm tra phép nhân và hàm đọc tiền bằng chữ.
+Strictly follows `AGENTS.md` and `docs/architecture/UI_ARCHITECTURE_GUIDE.md`:
+- **Dedicated route:** `/contracts` (`ViewId = 'contracts'` in `components/TmDocumentShell.tsx` and `app/[view]/page.tsx`, so refreshing preserves the page).
+- **2-Column `BentoCard` Workspace:**
+  - **Left column / Step wizard:**
+    1. Select Contract Pack (multi-industry library)
+    2. Select/Edit Party A & Party B (1-click from directory)
+    3. Enter package metadata & legal citations
+    4. Goods / Services table (pick from catalog, toggle 6/7-col layout, auto totals & words)
+    5. Customize clauses & output files (toggle 1..5 docs, switch 7/14 clauses, edit in Tiptap)
+  - **Right column / Live Preview & Export:** Quick tabs across the 5 documents (`1. Negotiation`, `2. Contract`, `3. Handover`, `4. Liquidation`, `5. Form 08a`), completeness warnings, single `.docx` or full `.zip` export.
+- **Required UI Components:** `Button` / `CompactButton` (`.btn-glass*`, `font-normal`), `TextInput` / `TextArea` (`components/ui/FormControls.tsx`), `AppSelect` (`components/ui/select.tsx`), `Modal` / `ConfirmModal` (`components/ui/Overlays.tsx`), `Be Vietnam Pro` + `JetBrains Mono` for amounts, tax IDs, and contract numbers.
+
+---
+
+## 5. Standard Demo Dataset (No Real Information)
+
+All 5 base templates in `public/templates/contracts/mua-sam-thiet-bi-tron-goi/` contain only `{{...}}` placeholders and normalized layout markup. Clicking **"Load Demo Data"** populates synthetic values from `demo-data.json`:
+- **Party A (Demo):** `Phòng Văn hóa - Thông tin Huyện Demo`, synthetic address, tax ID `0100000001`, representative `Nguyễn Văn A` — Department Head, synthetic State Treasury account.
+- **Party B (Demo):** `Công ty TNHH Giải pháp Thiết bị Minh Khang`, synthetic address, tax ID `0200000002`, representative `Trần Thị B` — Director, synthetic bank account.
+- **Items (Demo):** 2–3 office furniture / IT equipment items with round prices to make multiplication and Vietnamese currency-to-words output easy to verify.

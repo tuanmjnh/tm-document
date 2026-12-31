@@ -1,23 +1,23 @@
-# 05. Cấu hình AI, Chrome Built-in AI (Offline), Storage & PWA
+# 05. AI Providers, Chrome Built-in AI (Offline), Storage & PWA
 
-## Quản lý đa nhà cung cấp AI (`/settings?tab=ai`)
-- Hỗ trợ sẵn **Google AI (Gemini - Máy chủ)** sử dụng `GEMINI_API_KEY` từ biến môi trường, **Chrome Built-in AI (Gemini Nano — Offline)** không cần API key, cùng hơn 20 nhà cung cấp chuẩn OpenAI-compatible, Anthropic và **Ollama cục bộ** (`http://127.0.0.1:11434/v1`).
-- Nhấn **Kiểm tra** hoặc **Kiểm tra tất cả** để đo độ trễ (`ms`), tải danh sách model khả dụng và phát hiện sớm lỗi hết hạn mức (`HTTP 429 Quota Exceeded`).
-- Sử dụng **Bộ chọn Model** trên thanh tiêu đề để chuyển nhanh giữa các model đang bật.
+## Multi-Provider AI Management (`/settings?tab=ai`)
+- Includes built-in support for **Google AI (Gemini - Server)** via `GEMINI_API_KEY`, **Chrome Built-in AI (Gemini Nano — Offline)** requiring no API key, plus 20+ OpenAI-compatible providers, Anthropic, and local **Ollama** (`http://127.0.0.1:11434/v1`).
+- Click **Test** or **Test All** to measure latency (`ms`), fetch available models, and detect quota exhaustion (`HTTP 429 Quota Exceeded`) early.
+- Use the **Model Selector** in the header to switch quickly between enabled models.
 
-## Chrome Built-in AI (Gemini Nano & Small Expert Models — 100% Ngoại tuyến)
-- Hoạt động trực tiếp trên **Chrome Desktop 138+** có hỗ trợ Gemini Nano: miễn phí hoàn toàn, không cần API key và dữ liệu tài liệu/hợp đồng nhạy cảm **không rời khỏi thiết bị**.
-- Vào **Cài đặt → Nhà cung cấp AI** để xem bảng trạng thái 6 API cục bộ (`Gemini Nano`, `Dịch vi ↔ en`, `Tóm tắt`, `Viết lại`, `Soát lỗi`, `Soạn thảo`) và bấm **Tải model Chrome AI** (theo thao tác click của người dùng).
-- Khi đã tải xong, TM Document tự động kích hoạt:
-  - **Dự phòng ngoại tuyến (Offline Fallback):** Tự chạy Gemini Nano cục bộ khi mất mạng.
-  - **Soát lỗi chính tả cục bộ (`Proofreader`)**, **Tóm tắt nhanh (`Summarizer`)**, **Viết lại văn phong (`Rewriter`)**.
-  - **Dịch song ngữ Việt ↔ Anh (`Translator`)** giữ nguyên tuyệt đối các biến `{{...}}` trong mẫu Word và Contract Studio.
-  - **Trích xuất dữ liệu (`extractJSON`)** để điền nhanh Bên A/Bên B & hàng hóa từ Email/Tin nhắn vào Contract Studio.
+## Chrome Built-in AI (Gemini Nano & Small Expert Models — 100% Offline)
+- Runs directly on **Chrome Desktop 138+** with Gemini Nano support: completely free, no API key required, and sensitive documents/contracts **never leave your device**.
+- Open **Settings → AI Providers** to view status across 6 local APIs (`Gemini Nano`, `vi ↔ en Translator`, `Summarizer`, `Rewriter`, `Proofreader`, `Writer`) and click **Download Chrome AI Models** (user-triggered).
+- Once downloaded, TM Document automatically enables:
+  - **Offline Fallback**: Runs local Gemini Nano automatically when offline.
+  - **Local Proofreader**, **Summarizer**, and **Rewriter** utilities.
+  - **Bilingual Translator (`vi ↔ en`)** preserving `{{...}}` template placeholders in Word and Contract Studio.
+  - **Structured Extraction (`extractJSON`)** to populate Party A/B and line items from emails or messages into Contract Studio.
 
-## Quản lý Storage & Bộ nhớ đệm PWA (`/settings?tab=storage` & `pwa`)
-- Theo dõi dung lượng IndexedDB đang sử dụng, hiệu suất L1 Cache và trạng thái Service Worker.
-- Hỗ trợ **Tải sẵn toàn bộ ứng dụng ngoại tuyến** (bao gồm `/editor`, `/contracts`, `/pdf`, `/templates`...) và chỉ lưu tài sản tĩnh, tuyệt đối không cache dữ liệu API tài khoản cá nhân.
-- Bạn có thể **Sao lưu toàn bộ dữ liệu** ra tệp `.json` hoặc **Xóa dữ liệu cục bộ** khi cần làm mới hoàn toàn.
+## Storage & PWA Cache Management (`/settings?tab=storage` & `pwa`)
+- Inspect IndexedDB usage, L1 cache efficiency, and Service Worker status.
+- Supports **pre-caching the app for offline use** (including `/editor`, `/contracts`, `/pdf`, `/templates`, etc.) while caching only static assets — never personal account API responses.
+- You can **export a full JSON backup** or **clear local data** whenever you want a fresh start.
 
-## Cài đặt PWA về thiết bị
-- Trên Chrome/Edge/Cốc Cốc: nhấn nút **Cài đặt ứng dụng** ở góc dưới thanh bên trái để chạy TM Document như một ứng dụng độc lập và sử dụng mượt mà khi mất mạng.
+## Installing as a PWA
+- On Chrome, Edge, or compatible browsers, click **Install App** at the bottom of the left sidebar to launch TM Document as a standalone offline-ready app.

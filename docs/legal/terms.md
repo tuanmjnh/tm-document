@@ -1,31 +1,31 @@
-# Điều khoản Dịch vụ — TM Document
+# Terms of Service — TM Document
 
-**Cập nhật lần cuối:** 28/11/2026  
-**Ứng dụng:** TM Document
+**Last updated:** November 28, 2026  
+**Application:** TM Document
 
 ---
 
-## 1. Chấp nhận điều khoản
-Khi truy cập và sử dụng **TM Document**, bạn đồng ý tuân thủ các điều khoản dịch vụ dưới đây. Nếu bạn không đồng ý với bất kỳ điều khoản nào, vui lòng ngừng sử dụng ứng dụng.
+## 1. Acceptance of Terms
+By accessing and using **TM Document**, you agree to comply with these Terms of Service. If you do not agree with any provision, please discontinue use of the application.
 
-## 2. Phạm vi dịch vụ
-TM Document cung cấp bộ công cụ xử lý tài liệu bao gồm:
-- Soạn thảo và kiểm tra thể thức văn bản hành chính Việt Nam (tham khảo Nghị định 30/2020/NĐ-CP và Hướng dẫn 05-HD/VPTW).
-- Chuyển đổi định dạng tài liệu (DOCX, PDF, Markdown, HTML, CSV, JSON, XML, Excel).
-- Công cụ tách, ghép, xoay, đóng dấu trang PDF và xử lý ảnh/icon cục bộ.
-- Trợ lý AI văn thư và quản lý kết nối đa nhà cung cấp AI/Storage.
+## 2. Scope of Service
+TM Document provides a suite of document productivity tools including:
+- Editing and formatting validation for Vietnamese administrative documents (referencing Decree 30/2020/NĐ-CP and Guideline 05-HD/VPTW).
+- Document format conversion (DOCX, PDF, Markdown, HTML, CSV, JSON, XML, Excel).
+- Local PDF merge, split, rotate, stamping, and image/icon processing utilities.
+- AI writing assistance and multi-provider AI/Storage management.
 
-## 3. Trách nhiệm của người dùng
-- Bạn chịu trách nhiệm toàn bộ đối với nội dung văn bản, tệp tin tải lên, tính hợp pháp và bản quyền của tài liệu bạn xử lý trên TM Document.
-- Các gợi ý kiểm tra thể thức và kết quả từ AI chỉ mang tính hỗ trợ tham khảo; bạn cần rà soát lại trước khi ban hành văn bản chính thức.
-- Bạn tự bảo quản API Key / Token cá nhân khi cấu hình nhà cung cấp bên thứ ba.
+## 3. User Responsibilities
+- You retain full responsibility for document contents, uploaded files, legality, and copyright compliance for everything processed in TM Document.
+- Formatting checks and AI-generated suggestions are advisory only; always review documents carefully before official issuance.
+- You are responsible for safeguarding any personal API keys or tokens configured for third-party providers.
 
-## 4. Giới hạn trách nhiệm
-- TM Document được cung cấp theo nguyên trạng ("as-is"). Vì dữ liệu làm việc được lưu cục bộ trên trình duyệt (IndexedDB), bạn nên sử dụng tính năng **Sao lưu dữ liệu** định kỳ để tránh mất dữ liệu khi xóa cache trình duyệt.
-- Chúng tôi không chịu trách nhiệm đối với gián đoạn dịch vụ phát sinh từ nhà cung cấp AI/Storage bên thứ ba hoặc hạn mức API (quota) của tài khoản người dùng.
+## 4. Limitation of Liability
+- TM Document is provided "as-is" without warranties of any kind. Because workspace data is stored locally in your browser (IndexedDB), we recommend creating periodic **JSON backups** to avoid data loss when clearing browser storage.
+- We are not liable for service interruptions caused by third-party AI/Storage providers or user API quota limits.
 
-## 5. Quyền sở hữu trí tuệ & Giấy phép mã nguồn mở
-Mã nguồn ứng dụng TM Document được phát hành theo giấy phép **Apache License 2.0** (xem tệp `LICENSE` tại thư mục gốc dự án). Dữ liệu tài liệu và hợp đồng do bạn tạo hoặc xử lý hoàn toàn thuộc quyền sở hữu của bạn.
+## 5. Intellectual Property & Open-Source License
+The TM Document source code is licensed under the **Apache License 2.0** (see `LICENSE` in the repository root). Documents and contracts you create or process remain entirely yours.
 
-## 6. Thay đổi điều khoản
-Điều khoản dịch vụ có thể được cập nhật theo phiên bản ứng dụng. Phiên bản mới nhất luôn được công bố tại đường dẫn `/terms`.
+## 6. Changes to These Terms
+These Terms of Service may be updated with future application releases. The latest version is always published at `/terms`.

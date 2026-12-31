@@ -1,15 +1,15 @@
 # TM Studio Adaptive UI Shell Architecture (Desktop & Mobile)
 
-Tài liệu đặc tả cấu trúc giao diện tổng thể (**AppShell**, **Header**, **3-Mode Sidebar + Hover Flyout**, **Layered Content Width**, **Quick Settings SlideOver**, **One-Hand Mobile Bottom Bar & Bottom Sheets**) được áp dụng trong `tm-studio-gemini`, làm chuẩn thiết kế cho các ứng dụng web/PWA khác trong hệ sinh thái (`tm-document`, `tm-admin`, v.v.).
+Specification for the overall application shell architecture (**AppShell**, **Header**, **3-Mode Sidebar + Hover Flyout**, **Layered Content Width**, **Quick Settings SlideOver**, **One-Hand Mobile Bottom Bar & Bottom Sheets**) applied in `tm-studio-gemini` and used as a reference standard across web/PWA apps in the ecosystem (`tm-document`, `tm-admin`, etc.).
 
 ---
 
-## 1. Tổng quan Bố cục (Viewport Layout)
+## 1. Viewport Layout Overview
 
-Ứng dụng sử dụng shell toàn màn hình `h-[100dvh] w-full overflow-hidden flex` với breakpoint phân tách chính tại **`lg` (`1024px`)**:
+The application uses a full-viewport shell `h-[100dvh] w-full overflow-hidden flex` with its primary responsive split at **`lg` (`1024px`)**:
 
-- **Desktop (`>= 1024px`):** Sidebar trái (3 chế độ) + cột chính gồm Header toàn cục phía trên và vùng Viewport cuộn độc lập bên dưới (`main`).
-- **Mobile / Tablet (`< 1024px`):** Ẩn hoàn toàn Sidebar trái, loại bỏ nút Hamburger khỏi Header trên cùng; điều hướng và thao tác trang được đưa xuống **Bottom Bar tối ưu dùng một tay** kèm **Bottom Sheet** trượt từ dưới lên.
+- **Desktop (`>= 1024px`):** Left sidebar (3 modes) + main column containing the global top header and an independently scrolling viewport (`main`).
+- **Mobile / Tablet (`< 1024px`):** Completely hides the left sidebar and removes the top-left hamburger button; navigation and page actions move down to a **one-hand-optimized Bottom Bar** with slide-up **Bottom Sheets**.
 
 ```mermaid
 flowchart LR
@@ -24,176 +24,176 @@ flowchart LR
 
 ---
 
-## 2. Cấu trúc Header Toàn cục (`<header>`)
+## 2. Global Header Structure (`<header>`)
 
-Header có chiều cao cố định **`h-14` (`56px`)**, chia thành **2 vùng** (`justify-between gap-2 px-3 sm:px-4`):
+The header has a fixed height of **`h-14` (`56px`)**, divided into **2 regions** (`justify-between gap-2 px-3 sm:px-4`):
 
-### 2.1. Bên trái — Định danh trang (2 dòng)
-- **Không** đặt nút Hamburger Menu ở góc trái mobile (`lg:hidden`).
-- Khi Desktop đang ở chế độ Sidebar **Ẩn hoàn toàn (`hidden`)**, hiển thị duy nhất nút `PanelLeft` (`hidden lg:flex`, shortcut `Ctrl+B`) để mở lại Sidebar.
-- **Vùng Tiêu đề + Mô tả (`min-w-0 flex-1`):**
-  1. **Dòng 1 (`<h1>`):** Tên trang (`titles.<view>`), `truncate` tối đa 1 dòng. Trên màn hình `md+` có thể kèm chip dự án đang mở / tập phim (`hidden md:flex`).
-  2. **Dòng 2 (`<p>`):** Mô tả ngắn gọn của trang (`viewDescriptions.<view>`), font `11px`, `truncate` 1 dòng trên cả mobile lẫn desktop.
+### 2.1. Left — Page Identity (2 Lines)
+- **Do not** place a mobile hamburger button in the top-left corner (`lg:hidden`).
+- When the Desktop sidebar is in **hidden (`hidden`)** mode, show only the `PanelLeft` button (`hidden lg:flex`, shortcut `Ctrl+B`) to restore the sidebar.
+- **Title + Description (`min-w-0 flex-1`):**
+  1. **Line 1 (`<h1>`):** Page title (`titles.<view>`), truncated to 1 line. On `md+` screens, an optional active project/episode chip may appear (`hidden md:flex`).
+  2. **Line 2 (`<p>`):** Concise page description (`viewDescriptions.<view>`), `11px`, truncated to 1 line on both mobile and desktop.
 
-### 2.2. Bên phải — Cụm công cụ & Tài khoản (ngoài cùng bên phải)
-- **Loại bỏ khỏi Header:**
-  - Nút `Export` (thuộc ngữ cảnh từng trang, chuyển vào Page Actions / Bottom Sheet).
-  - Nút pill `Connected` / trạng thái MCP dài (chuyển chi tiết vào Quick Settings SlideOver).
-  - Nút chọn ngôn ngữ Globe & PWA Install riêng lẻ (đưa vào Quick Settings SlideOver để giải phóng không gian cho tiêu đề trên mobile).
-- **Thành phần giữ lại (theo thứ tự từ trái sang phải):**
-  1. Cảnh báo ngữ cảnh nếu có (`Stale Gates`, `Rendering %`).
-  2. Công cụ nhanh Desktop/Tablet (`Search Ctrl+K`, `Shortcuts ?`, `Activity`, `AI Director`, `Undo/Redo/Save` khi đang mở dự án — ẩn gọn ở `< sm` hoặc `< md` để mobile không bị chật).
-  3. **Nút Quick Settings (`<Settings />`):** luôn hiển thị ở mọi kích thước màn hình, có **chấm trạng thái MCP** ở góc trên phải icon:
-     - Xanh lá (`bg-emerald-400`): Kết nối tốt.
-     - Xanh dương nhấp nháy (`bg-sky-400 animate-pulse`): Đang thực thi tác vụ MCP.
-     - Đỏ (`bg-red-500`): Mất kết nối / cần kiểm tra lại.
-  4. **Nút Tài khoản Google / Avatar (ngoài cùng bên phải):** luôn hiển thị trên cả Desktop & Mobile (`rounded-full`):
-     - Chưa đăng nhập: icon `UserRound`.
-     - Đã đăng nhập: ảnh đại diện Google (`photoURL` hoặc chữ cái đầu) + chấm xanh ở góc dưới phải.
+### 2.2. Right — Utility & Account Cluster (Far Right)
+- **Removed from the Header:**
+  - `Export` button (belongs to page context — moved to Page Actions / Bottom Sheet).
+  - Verbose `Connected` / MCP status pill (moved into the Quick Settings SlideOver).
+  - Standalone Language globe & PWA Install buttons (moved into Quick Settings SlideOver to preserve mobile title space).
+- **Retained elements (left to right):**
+  1. Contextual warnings when present (`Stale Gates`, `Rendering %`).
+  2. Desktop/Tablet quick tools (`Search Ctrl+K`, `Shortcuts ?`, `Activity`, `AI Director`, `Undo/Redo/Save` when a project is open — collapsed on `< sm` or `< md`).
+  3. **Quick Settings button (`<Settings />`):** Always visible on every viewport, showing a **status dot** in the top-right corner of the icon:
+     - Green (`bg-emerald-400`): Healthy connection.
+     - Pulsing blue (`bg-sky-400 animate-pulse`): MCP task running.
+     - Red (`bg-red-500`): Disconnected / needs attention.
+  4. **Google Account / Avatar button (far right):** Always visible on Desktop & Mobile (`rounded-full`):
+     - Signed out: `UserRound` icon.
+     - Signed in: Google profile avatar (`photoURL` or initial) + green status dot at bottom right.
 
 ---
 
-## 3. Sidebar Điều hướng 3 Chế độ (Desktop `lg+`) & Hover Flyout Popover
+## 3. 3-Mode Navigation Sidebar (Desktop `lg+`) & Hover Flyout Popover
 
-Cài đặt được lưu persistent tại `localStorage` (`tm_studio_ui_prefs_v1` -> `sidebarMode`), chu kỳ chuyển đổi qua nút trên sidebar hoặc phím tắt `Ctrl+B`:
+Preferences persist in `localStorage` (`tm_studio_ui_prefs_v1` -> `sidebarMode`), cycled via the sidebar button or `Ctrl+B`:
 
-| Chế độ (`SidebarMode`) | Chiều rộng | Hiển thị trên Desktop | Hành vi tương tác |
+| Mode (`SidebarMode`) | Width | Desktop Appearance | Interaction |
 | --- | --- | --- | --- |
-| `expanded` | `244px` | Logo + tên app + tiêu đề nhóm + đầy đủ icon & nhãn từng route + badge đếm | Cuộn dọc tự do khi nhiều route |
-| `rail` (Icon-only) | `60px` | Logo đầu rail + nút Search nhanh (`Ctrl+K`) + **1 icon đại diện cho mỗi nhóm** điều hướng + chấm thông báo | **Hover / Focus icon nhóm** mở **Floating Flyout Popover** (`position: fixed`) sang bên phải (`left: rect.right + 8px`), hiển thị tên nhóm và danh sách toàn bộ route con |
-| `hidden` | `0px` (không render `<aside>`) | Giải phóng 100% bề ngang cho nội dung chính (Timeline, Canvas) | Nút `PanelLeft` ở góc trái Header (`lg+`), `Ctrl+B`, hoặc Quick Settings để khôi phục |
+| `expanded` | `244px` | Logo + app name + group headings + icons, route labels & counter badges | Free vertical scroll when many routes exist |
+| `rail` (Icon-only) | `60px` | Rail logo + quick search (`Ctrl+K`) + **1 icon per navigation group** + notification dot | **Hover / Focus group icon** opens a **Floating Flyout Popover** (`position: fixed`) to the right (`left: rect.right + 8px`), listing the group name and all child routes |
+| `hidden` | `0px` (`<aside>` unmounted) | Frees 100% horizontal space for primary canvas/timeline | Restore via Header `PanelLeft` button (`lg+`), `Ctrl+B`, or Quick Settings |
 
-### Quy chuẩn kỹ thuật cho Hover Flyout Popover (trong chế độ `rail`)
-- **Không** dùng `position: absolute` bên trong thẻ `<nav className="overflow-y-auto">` vì sẽ bị `overflow` cắt mất theo chiều ngang. Phải đo `getBoundingClientRect()` và render theo **`position: fixed; z-index: 50`**.
-- **Chống tràn cạnh dưới màn hình:** Tính `clampedTop = Math.max(8, Math.min(rect.top, window.innerHeight - estimatedHeight - 12))`.
-- **Chống nhấp nháy khi rê chuột:** Dùng debounce timer đóng (`~130ms`) khi `onMouseLeave` khỏi icon rail, và `clearTimeout` ngay khi `onMouseEnter` vào khối popover.
+### Technical Standard for Hover Flyout Popovers (`rail` Mode)
+- **Never** use `position: absolute` inside `<nav className="overflow-y-auto">`, because horizontal overflow clips the flyout. Measure `getBoundingClientRect()` and render with **`position: fixed; z-index: 50`**.
+- **Prevent bottom-edge clipping:** Compute `clampedTop = Math.max(8, Math.min(rect.top, window.innerHeight - estimatedHeight - 12))`.
+- **Prevent hover flicker:** Use a close debounce timer (`~130ms`) on `onMouseLeave` from the rail icon, and `clearTimeout` immediately on `onMouseEnter` inside the popover.
 
 ---
 
-## 4. Hệ thống Max-Width theo Tầng cho Màn hình Lớn (`ContentWidthMode`)
+## 4. Layered Max-Width System for Large Displays (`ContentWidthMode`)
 
-Không bỏ hoàn toàn giới hạn độ rộng gây khó đọc văn bản trên màn hình 2K/4K, thay vào đó áp dụng 2 biến CSS gắn trên root shell (`--studio-page-max-w` và `--studio-prose-max-w`):
+Rather than removing width constraints (which harms readability on 2K/4K monitors), apply 2 CSS variables on the shell root (`--studio-page-max-w` and `--studio-prose-max-w`):
 
-| Chế độ (`ContentWidthMode`) | Trang Dashboard / Grid / Bảng (`--studio-page-max-w`) | Trang Form / Duyệt / Đọc (`--studio-prose-max-w`) |
+| Mode (`ContentWidthMode`) | Dashboard / Grid / Table (`--studio-page-max-w`) | Form / Review / Reading (`--studio-prose-max-w`) |
 | --- | --- | --- |
-| `standard` (Chuẩn) | `1280px` | `1024px` |
-| `wide` (Rộng — **Mặc định**) | `1800px` | `1280px` |
-| `full` (Toàn màn hình) | `100%` | `100%` |
+| `standard` | `1280px` | `1024px` |
+| `wide` (**Default**) | `1800px` | `1280px` |
+| `full` | `100%` | `100%` |
 
-- Các trang workspace toàn màn hình (Timeline Editor, AI Cut, Compositions, Voice Studio) luôn bung hết vùng viewport sẵn có.
-- Tất cả view con sử dụng `w-full min-w-0 max-w-[var(--studio-page-max-w,1800px)]` (hoặc `--studio-prose-max-w`).
+- Full-bleed workspace pages (Timeline Editor, AI Cut, Compositions, Voice Studio) always use all available viewport space.
+- All child views apply `w-full min-w-0 max-w-[var(--studio-page-max-w,1800px)]` (or `--studio-prose-max-w`).
 
 ---
 
-## 5. Chống tràn ngang trên Mobile (`Zero Horizontal Overflow`)
+## 5. Zero Horizontal Overflow on Mobile
 
-Để đảm bảo mọi màn hình `320px–430px` không bao giờ bị lệch trái/phải hoặc xuất hiện thanh cuộn ngang toàn trang:
+To guarantee no `320px–430px` viewport ever shifts horizontally or shows a page-level horizontal scrollbar:
 
-1. **Container Viewport (`AppShell`):**
+1. **Viewport Container (`AppShell`):**
    - `<main className="relative flex min-h-0 w-full flex-1 overflow-hidden">`
-   - Lớp bọc `{children}` luôn có `h-full w-full min-w-0 flex-1 overflow-x-hidden overflow-y-hidden`.
-2. **Container cuộn của từng Page View:**
-   - Mọi vùng cuộn dọc (`overflow-y-auto`) **bắt buộc** đi kèm **`min-w-0 overflow-x-hidden`** (tránh đặc tính CSS mặc định biến `overflow-x: visible` thành `overflow-x: auto` khi đặt `overflow-y: auto`).
-   - Padding responsive: `p-3.5 sm:p-6` thay cho `p-6` cố định.
+   - The `{children}` wrapper always includes `h-full w-full min-w-0 flex-1 overflow-x-hidden overflow-y-hidden`.
+2. **Page View Scroll Container:**
+   - Every vertical scroll container (`overflow-y-auto`) **must** also specify **`min-w-0 overflow-x-hidden`** (CSS otherwise coerces `overflow-x: visible` to `auto` when `overflow-y: auto` is set).
+   - Responsive padding: `p-3.5 sm:p-6` instead of fixed `p-6`.
 3. **Flex & CSS Grid Children:**
-   - Mọi cột CSS Grid (`lg:col-span-*`, `md:col-span-*`) **phải** có `min-w-0` (vì grid item mặc định có `min-width: auto`).
-   - Cụm tab nhiều nút hoặc nhóm nút `whitespace-nowrap` phải bọc `flex-wrap max-w-full min-w-0` hoặc `overflow-x-auto no-scrollbar max-w-full`.
-   - Ô tìm kiếm không dùng `min-w-[240px]` cứng trên mobile mà dùng `w-full min-w-0 sm:w-auto sm:min-w-[240px]`.
-   - **Không dùng `<table>` HTML thô:** Mọi danh sách/bảng dữ liệu đều bắt buộc sử dụng **`StudioGridList` (`StudioDataTable.tsx`)** theo chuẩn `tm-admin/GridList` — hiển thị CSS Grid rows trên desktop (`viewMode === 'list'`), lưới **Card responsive** trên mobile (`< breakpoint`) và ở chế độ `viewMode === 'grid'`, kèm `StudioViewModeToggle` (`List` / `LayoutGrid`) và `StudioModal` xem chi tiết dòng.
-   - **Header card có cụm nút thao tác:** Bắt buộc dùng `flex-col gap-3 lg:flex-row lg:items-start lg:justify-between` (tránh đặt `min-w-0 flex-1` cạnh `shrink-0` trong `flex-wrap` gây bóp chữ thành cột dọc hẹp trên mobile).
+   - Every CSS Grid column (`lg:col-span-*`, `md:col-span-*`) **must** include `min-w-0` (grid items default to `min-width: auto`).
+   - Multi-button tab strips or `whitespace-nowrap` button rows must wrap with `flex-wrap max-w-full min-w-0` or `overflow-x-auto no-scrollbar max-w-full`.
+   - Search inputs must use `w-full min-w-0 sm:w-auto sm:min-w-[240px]` instead of a hard `min-w-[240px]`.
+   - **No raw HTML `<table>`:** Data lists/tables use **`StudioGridList` (`StudioDataTable.tsx`)** — CSS Grid rows on desktop (`viewMode === 'list'`), **responsive card grid** on mobile (`< breakpoint`) or `viewMode === 'grid'`, paired with `StudioViewModeToggle` and `StudioModal` detail views.
+   - **Card headers with action clusters:** Use `flex-col gap-3 lg:flex-row lg:items-start lg:justify-between` (avoid placing `min-w-0 flex-1` next to `shrink-0` inside `flex-wrap`, which can crush headings into narrow vertical columns on mobile).
 
 ---
 
-## 6. Mobile Bottom Bar Tối ưu Một Tay & Bottom Sheets (`< 1024px`)
+## 6. One-Hand Mobile Bottom Bar & Bottom Sheets (`< 1024px`)
 
-Thanh điều hướng dưới cùng gắn `pb-safe` (`padding-bottom: env(safe-area-inset-bottom, 0px)`). Hỗ trợ đảo bố cục **Tay trái (`left` — mặc định)** và **Tay phải (`right`)** bằng `flex-row` / `flex-row-reverse`:
+The bottom navigation bar includes `pb-safe` (`padding-bottom: env(safe-area-inset-bottom, 0px)`). Supports mirroring between **Left-hand (`left` — default)** and **Right-hand (`right`)** via `flex-row` / `flex-row-reverse`:
 
 ```text
-Tay trái (mặc định):
-[ ☰ Menu ] [ Trang chủ ] [ AI Studio ] [ Timeline ]  |  [ Action chính / ⋯ Thao tác ]
+Left-hand (default):
+[ ☰ Menu ] [ Home ] [ AI Studio ] [ Timeline ]  |  [ Primary Action / ⋯ Actions ]
 
-Tay phải (đảo chiều):
-[ Action chính / ⋯ Thao tác ]  |  [ Timeline ] [ AI Studio ] [ Trang chủ ] [ ☰ Menu ]
+Right-hand (mirrored):
+[ Primary Action / ⋯ Actions ]  |  [ Timeline ] [ AI Studio ] [ Home ] [ ☰ Menu ]
 ```
 
-1. **Cụm điều hướng tối giản (tối đa 4 nút):**
-   - Nút đầu tiên luôn là **`☰ Menu`**: mở **Navigation Bottom Sheet** (`MobileBottomSheet`) hiển thị đầy đủ tất cả phân hệ theo lưới 2 cột dễ bấm bằng ngón cái, kèm thao tác nhanh (Undo/Redo, Save).
-   - **Tối ưu đóng/quay lại bằng ngón cái ngay dưới đáy Bottom Sheet:**
-     - **Không** đặt nút `X` đóng ở góc trên phải của `MobileBottomSheet` (`showHeaderClose = false`), vì vị trí trên cao khó với khi cầm một tay trên màn hình lớn.
-     - Đưa nút **Back (`ArrowLeft`)** xuống thanh footer dưới cùng của Bottom Sheet, đặt ngay **trước nút Đăng nhập Google** (và tự động đảo chiều/căn lề theo `mobileHandMode` `left` / `right`): `[ ← ] [ Đăng nhập Google ] [ Cài đặt ]` ở tay trái, hoặc `[ Cài đặt ] [ Đăng nhập Google ] [ → ]` ở tay phải.
-   - 3 tab tần suất cao nhất kế bên: `Trang chủ`, `AI Studio`, `Timeline`.
-2. **Cụm Page Actions (mép ngoài đối diện):**
-   - Trang có **1 thao tác chính** (vd: `Providers`, `Settings`): hiển thị 1 nút CTA trực tiếp.
-   - Trang có **2+ thao tác theo ngữ cảnh** (vd: `Editor`, `Export`, `Home`, `Projects`): hiển thị thông tin gọn (`Rev #...`) + nút **`⋯ Thao tác`** mở **Actions Bottom Sheet** (dùng Bottom Sheet cao rộng kèm nút Back dưới đáy thay cho popover nhỏ để tránh bấm nhầm).
+1. **Minimal Navigation Cluster (max 4 buttons):**
+   - First button is always **`☰ Menu`**, opening the **Navigation Bottom Sheet** (`MobileBottomSheet`) with a thumb-friendly 2-column grid of all modules plus quick actions (Undo/Redo, Save).
+   - **Thumb-zone Back button at bottom of Bottom Sheet:**
+     - **Do not** render a top-right `X` close button on `MobileBottomSheet` (`showHeaderClose = false`), which is hard to reach one-handed on large phones.
+     - Place the **Back (`ArrowLeft`)** button in the Bottom Sheet footer immediately **before the Google Sign-In button**, mirroring automatically with `mobileHandMode` (`left` / `right`): `[ ← ] [ Sign in with Google ] [ Settings ]` on left-hand mode, or `[ Settings ] [ Sign in with Google ] [ → ]` on right-hand mode.
+   - Adjacent slots hold the 3 most-used routes: `Home`, `AI Studio`, `Timeline`.
+2. **Page Actions Cluster (opposite outer edge):**
+   - Views with **1 primary action** (e.g., `Providers`, `Settings`): display 1 direct CTA button.
+   - Views with **2+ contextual actions** (e.g., `Editor`, `Export`, `Home`, `Projects`): show compact info (`Rev #...`) + **`⋯ Actions`** opening the **Actions Bottom Sheet**.
 
 ---
 
-## 7. Quy chuẩn Responsive Overlays Toàn App (`StudioModal` & `StudioSlideOver`)
+## 7. Responsive Overlays Standard (`StudioModal` & `StudioSlideOver`)
 
-Toàn bộ Modal và SlideOver trong app bắt buộc đi qua component dùng chung để đảm bảo thao tác một tay tự nhiên trên mobile và giữ trải nghiệm quen thuộc trên desktop:
+All modals and slide-overs share unified components for natural one-handed mobile ergonomics and familiar desktop interaction:
 
-### 7.1. Shared Modal (`StudioModal.tsx`, gồm `StudioConfirmDialog` & `GoogleAuthModal`)
+### 7.1. Shared Modal (`StudioModal.tsx`, including `StudioConfirmDialog` & `GoogleAuthModal`)
 ```text
-Mobile (< 1024px):   [ ← Back ]  Title + Subtitle           (ẩn icon, ẩn nút X)
-Desktop (>= 1024px): [ Icon ]    Title + Subtitle       [ X ] (ẩn nút Back)
+Mobile (< 1024px):   [ ← Back ]  Title + Subtitle           (icon hidden, X hidden)
+Desktop (>= 1024px): [ Icon ]    Title + Subtitle       [ X ] (Back button hidden)
 ```
-- **Mobile (`< lg`):** Đặt nút **Back (`ArrowLeft`) ngay trước tiêu đề**, **ẩn `icon`** trang trí (`hidden lg:block`) và **ẩn nút `X`** góc trên phải (`hidden lg:flex`). Khi đang xử lý (`disableBackdropClose`), nút Back tự động khóa đồng bộ.
-- **Desktop (`>= lg`):** Giữ nguyên `icon`, `title`, `subtitle`, nút `X` góc trên phải (`hidden lg:flex`) và ẩn nút Back.
+- **Mobile (`< lg`):** Render **Back (`ArrowLeft`) immediately before the title**, **hide decorative `icon`** (`hidden lg:block`), and **hide top-right `X`** (`hidden lg:flex`). When locked (`disableBackdropClose`), the Back button locks automatically.
+- **Desktop (`>= lg`):** Keep `icon`, `title`, `subtitle`, and top-right `X` (`hidden lg:flex`); hide Back button.
 
-### 7.2. Shared SlideOver (`StudioSlideOver.tsx`, gồm `QuickSettingsSlideover` & mọi drawer)
+### 7.2. Shared SlideOver (`StudioSlideOver.tsx`, including `QuickSettingsSlideover` & all drawers)
 ```text
 Desktop (>= 1024px):
   Header: [ Icon ] Title + Subtitle                   [ X ]
-  Footer: [ CTA / Hành động (nếu có) ]                        (ẩn nút Back dưới đáy)
+  Footer: [ CTA / Action (optional) ]                          (bottom Back hidden)
 
-Mobile (< 1024px — ẩn nút X trên Header):
-  Tay trái (left):   Footer: [ ← ] [ CTA (flex-1) ]  (hoặc [ ← Quay lại ])
-  Tay phải (right):  Footer: [ CTA (flex-1) ] [ → ]  (hoặc [ Quay lại → ])
+Mobile (< 1024px — header X hidden):
+  Left-hand (left):   Footer: [ ← ] [ CTA (flex-1) ]  (or [ ← Back ])
+  Right-hand (right): Footer: [ CTA (flex-1) ] [ → ]  (or [ Back → ])
 ```
-- **Mobile (`< lg`):** **Ẩn nút `X`** ở header trên cùng (`hidden lg:flex`); mặc định (`mobileBackButton = true`) luôn render thanh footer dưới cùng gắn `pb-safe` chứa **nút Back (`ArrowLeft`)** tự động đảo chiều/vị trí theo `mobileHandMode` (`left` / `right`) để đóng bằng một tay.
-- **Desktop (`>= lg`):** Hiển thị nút `X` góc trên phải header và **ẩn hoàn toàn nút Back ở dưới** (`lg:hidden`).
+- **Mobile (`< lg`):** **Hide top header `X`** (`hidden lg:flex`); by default (`mobileBackButton = true`), render a `pb-safe` footer containing a **Back (`ArrowLeft`)** button mirrored automatically for `mobileHandMode`.
+- **Desktop (`>= lg`):** Show top-right `X` and completely **hide the bottom Back button** (`lg:hidden`).
 
-### 7.3. Quy chuẩn Ngôn ngữ Giao diện Thân thiện (Không lộ tên công nghệ nội bộ)
-- Mọi tiêu đề, mô tả, badge và thông báo hướng tới người dùng cuối (nhất là màn hình Tài khoản, Đồng bộ, Cài đặt, Hộp thoại xác nhận) **không** hiển thị tên công nghệ backend/auth nội bộ như `MongoDB`, `(Firebase Auth)`, `NEXT_PUBLIC_FIREBASE_*`, `Node.js` hay tên database kỹ thuật; thay bằng ngôn ngữ tự nhiên (*"Tài khoản Google"*, *"Đồng bộ đám mây"*, *"Lưu cục bộ trên thiết bị"*).
+### 7.3. User-Friendly UI Copy (Do Not Expose Internal Stack Names)
+- End-user headings, descriptions, badges, and notices (especially Account, Sync, Settings, and Confirmation dialogs) must **not** expose internal backend/auth names like `MongoDB`, `(Firebase Auth)`, `NEXT_PUBLIC_FIREBASE_*`, `Node.js`, or database collection names; use natural phrasing (*"Google Account"*, *"Cloud Sync"*, *"Stored locally on this device"*).
 
 ---
 
-## 8. Cấu trúc Quick Settings SlideOver (`QuickSettingsSlideover.tsx`)
+## 8. Quick Settings SlideOver Structure (`QuickSettingsSlideover.tsx`)
 
-Ngăn trượt phải thống nhất toàn bộ cài đặt hệ thống và quản lý dữ liệu trình duyệt làm một chỗ (áp dụng đầy đủ quy chuẩn ẩn `X` trên + nút Back 1 tay dưới đáy ở mobile của `StudioSlideOver`):
+Unified right-hand drawer consolidating system settings and browser storage management (following the mobile no-`X` + bottom one-hand Back rule of `StudioSlideOver`):
 
-1. **Kết nối & Đồng bộ:** Trạng thái `Online/Offline`, chi tiết MCP (`Connected / Executing / Disconnected`, `/api/mcp`, `Live Relay`), nút Kiểm tra / Kết nối lại, liên kết **Tài khoản Google & Đồng bộ đám mây**.
-2. **Giao diện & Màn hình:** Chuyển nhanh **Sidebar 3 chế độ**, **Độ rộng nội dung (Chuẩn / Rộng / Toàn màn hình)**, **Mobile một tay (Tay trái / Tay phải)**.
-3. **Quản lý Dữ liệu Trình duyệt (`LocalStorage` + `IndexedDB` + `PWA Cache`):**
-   - Đo quota thực tế bằng `navigator.storage.estimate()` và vẽ thanh dung lượng.
-   - Thống kê số lượng + byte cho từng kho (`IndexedDB` từng store, `LocalStorage`, `CacheStorage`).
-   - Nút xóa từng phần hoặc xóa toàn bộ kèm **xác nhận 2 bước** qua `StudioConfirmDialog` (cảnh báo riêng khi chạm tới kho chứa dự án/media/API key).
-   - **Export / Import Backup `.json`**.
-4. **PWA & Offline:** Trạng thái cài đặt App, nút Cài app / hướng dẫn iOS, Chuẩn bị cache Offline (`warmOfflineCache`), Kiểm tra cập nhật Service Worker (`reg.update()`).
-5. **Ngôn ngữ:** Chuyển đổi tức thì `Tiếng Việt (VI)` / `English (EN)`.
+1. **Connectivity & Sync:** `Online/Offline` status, MCP details (`Connected / Executing / Disconnected`, `/api/mcp`, `Live Relay`), Test / Reconnect button, and **Google Account & Cloud Sync** link.
+2. **Appearance & Display:** Toggle **3-Mode Sidebar**, **Content Width (Standard / Wide / Full)**, and **Mobile One-Hand Mode (Left / Right)**.
+3. **Browser Data Management (`LocalStorage` + `IndexedDB` + `PWA Cache`):**
+   - Measure real quota via `navigator.storage.estimate()` with a usage bar.
+   - Show entry counts + bytes per store (`IndexedDB`, `LocalStorage`, `CacheStorage`).
+   - Selective or full wipe actions guarded by **2-step confirmation** via `StudioConfirmDialog` (with extra warnings for projects/media/API keys).
+   - **Export / Import `.json` Backup**.
+4. **PWA & Offline:** App install status, Install button / iOS instructions, Offline cache pre-warming (`warmOfflineCache`), Service Worker update check (`reg.update()`).
+5. **Language:** Instant toggle between `Tiếng Việt (VI)` and `English (EN)`.
 
 ---
 
 ## 9. Shared Confirmation Dialog (`StudioConfirmDialog.tsx`)
 
-Mọi thao tác phá hủy hoặc thay đổi quan trọng (xóa dự án, xóa media/export, xóa bản lưu đám mây, gỡ AI/Storage provider, xóa API key trên thiết bị, xóa cache trình duyệt, đặt lại phím tắt, xóa tập/nhân vật/bối cảnh) đều dùng chung **1 component duy nhất** `StudioConfirmDialog` (export kèm alias `ConfirmModal` trong `src/components/ui/StudioConfirmDialog.tsx`), bọc trên `StudioModal` (`size="sm"`):
+Every destructive or high-impact action (deleting projects, media/exports, cloud backups, removing AI/Storage providers, clearing local API keys, wiping browser cache, resetting shortcuts, deleting episodes/characters/scenes) uses the single shared component `StudioConfirmDialog` (aliased as `ConfirmModal`), built on `StudioModal` (`size="sm"`):
 
-- **5 biến thể ngữ nghĩa (`StudioConfirmVariant`):** `danger` (`Trash2` / đỏ), `warning` (`AlertTriangle` / vàng hổ phách), `info` (`Info` / xanh dương), `success` (`CheckCircle2` / xanh ngọc), `question` (`HelpCircle` / chàm).
-- **Tùy biến theo ngữ cảnh:** Cho phép truyền `icon` Lucide riêng (vd: `KeyRound`, `Database`, `HardDrive`, `RotateCcw`, `Cloud`), mô tả chi tiết đặt trong callout box, và tự động khóa Cancel + backdrop + nút Back mobile khi `onConfirm` trả về Promise đang chạy (`Loader2`).
+- **5 Semantic Variants (`StudioConfirmVariant`):** `danger` (`Trash2` / red), `warning` (`AlertTriangle` / amber), `info` (`Info` / blue), `success` (`CheckCircle2` / emerald), `question` (`HelpCircle` / indigo).
+- **Contextual Customization:** Accepts a custom Lucide `icon` (`KeyRound`, `Database`, `HardDrive`, `RotateCcw`, `Cloud`), renders details in a callout box, and locks Cancel + backdrop + mobile Back while an async `onConfirm` Promise is pending (`Loader2`).
 
 ---
 
-## 10. File tham chiếu trong `tm-studio-gemini`
+## 10. Reference Files in `tm-studio-gemini`
 
-- Shell, Header, Sidebar 3 chế độ + Hover Popover, Mobile Bottom Bar: `src/components/AppShell.tsx`
-- Mobile Bottom Sheet tái sử dụng: `src/components/ui/MobileBottomSheet.tsx`
-- Shared Modal (nút Back trước title ở mobile / X ở desktop): `src/components/ui/StudioModal.tsx`
-- Shared SlideOver (nút Back 1 tay dưới đáy ở mobile / X ở desktop): `src/components/ui/StudioSlideOver.tsx`
+- Shell, Header, 3-Mode Sidebar + Hover Popover, Mobile Bottom Bar: `src/components/AppShell.tsx`
+- Reusable Mobile Bottom Sheet: `src/components/ui/MobileBottomSheet.tsx`
+- Shared Modal (mobile Back before title / desktop X): `src/components/ui/StudioModal.tsx`
+- Shared SlideOver (mobile one-hand bottom Back / desktop X): `src/components/ui/StudioSlideOver.tsx`
 - Shared Table-Free GridList (Responsive Cards + CSS Grid List + Detail Modal): `src/components/ui/StudioDataTable.tsx`
 - ViewMode Toggle (`List` / `Grid` + Tooltip): `src/components/ui/StudioViewModeToggle.tsx`
 - Shared Confirmation Dialog: `src/components/ui/StudioConfirmDialog.tsx`
-- Tài khoản Google & Đồng bộ đám mây: `src/components/GoogleAuthModal.tsx`
+- Google Account & Cloud Sync: `src/components/GoogleAuthModal.tsx`
 - Quick Settings SlideOver: `src/components/QuickSettingsSlideover.tsx`
-- Quản lý Preferences & CSS Width Variables: `src/lib/ui-preferences.ts`
-- Thống kê dung lượng, Backup & Dọn dẹp dữ liệu trình duyệt: `src/lib/offline-db.ts`
+- Preferences & CSS Width Variables: `src/lib/ui-preferences.ts`
+- Storage Stats, Backup & Cleanup: `src/lib/offline-db.ts`
 - Global Layout Store: `src/store/studioStore.ts`
