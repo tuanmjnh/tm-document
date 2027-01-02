@@ -331,22 +331,52 @@ export function buildReplyDocModelFromDispatch(
   return { title: docTitle, model };
 }
 
-export function createDemoDispatchRecords(): DispatchRecord[] {
-  const now = new Date();
-  const year = now.getFullYear();
+export function createDemoDispatchRecords(nowDate: Date = new Date()): DispatchRecord[] {
+  const now = nowDate;
   const isoOffset = (days: number) =>
     new Date(now.getTime() + days * 86_400_000).toISOString().slice(0, 10);
+  const yearOf = (iso: string) => Number(iso.slice(0, 4)) || now.getFullYear();
+
+  const incoming1Date = isoOffset(-4);
+  const incoming2Date = isoOffset(-9);
+  const incoming3Date = isoOffset(-18);
+  const outgoing1Date = isoOffset(-7);
+  const outgoing2Date = isoOffset(-2);
+
+  // Assign register numbers chronologically within each (direction, year) bucket so
+  // registerCode / documentSymbol always match receivedOrSentDate even on Jan 1–20.
+  const seqCounters = new Map<string, number>();
+  const allocateSeq = (direction: DispatchDirection, dateIso: string) => {
+    const recYear = yearOf(dateIso);
+    const key = `${direction}:${recYear}`;
+    const seq = (seqCounters.get(key) || 0) + 1;
+    seqCounters.set(key, seq);
+    const padded = String(seq).padStart(2, '0');
+    return {
+      year: recYear,
+      seq,
+      padded,
+      registerCode:
+        direction === 'incoming' ? `ĐẾN-${padded}/${recYear}` : `ĐI-${padded}/${recYear}`,
+    };
+  };
+
+  const in3Meta = allocateSeq('incoming', incoming3Date);
+  const in2Meta = allocateSeq('incoming', incoming2Date);
+  const in1Meta = allocateSeq('incoming', incoming1Date);
+  const out1Meta = allocateSeq('outgoing', outgoing1Date);
+  const out2Meta = allocateSeq('outgoing', outgoing2Date);
 
   return [
     {
       id: 'disp-in-01',
       direction: 'incoming',
-      registerSeq: 1,
-      registerCode: `ĐẾN-01/${year}`,
+      registerSeq: in1Meta.seq,
+      registerCode: in1Meta.registerCode,
       documentSymbol: `104/CV-VHTT`,
       docTypeLabel: 'Công văn',
       documentDate: isoOffset(-5),
-      receivedOrSentDate: isoOffset(-4),
+      receivedOrSentDate: incoming1Date,
       title: 'Yêu cầu làm rõ thông số kỹ thuật thiết bị scan tốc độ cao trong E-HSDT',
       senderOrReceiver: 'Phòng Văn hóa - Thông tin Huyện Demo',
       signer: 'Trần Văn B',
@@ -363,12 +393,12 @@ export function createDemoDispatchRecords(): DispatchRecord[] {
     {
       id: 'disp-in-02',
       direction: 'incoming',
-      registerSeq: 2,
-      registerCode: `ĐẾN-02/${year}`,
+      registerSeq: in2Meta.seq,
+      registerCode: in2Meta.registerCode,
       documentSymbol: `88/TB-BQLDA`,
       docTypeLabel: 'Thông báo',
       documentDate: isoOffset(-10),
-      receivedOrSentDate: isoOffset(-9),
+      receivedOrSentDate: incoming2Date,
       title: 'Thông báo kế hoạch kiểm tra thực tế mặt bằng thi công phòng họp trực tuyến',
       senderOrReceiver: 'Ban QLDA Đầu tư Xây dựng Khu vực Demo',
       assignee: 'Nguyễn Quốc Anh',
@@ -384,12 +414,12 @@ export function createDemoDispatchRecords(): DispatchRecord[] {
     {
       id: 'disp-in-03',
       direction: 'incoming',
-      registerSeq: 3,
-      registerCode: `ĐẾN-03/${year}`,
+      registerSeq: in3Meta.seq,
+      registerCode: in3Meta.registerCode,
       documentSymbol: `45/QĐ-UBND`,
       docTypeLabel: 'Quyết định',
       documentDate: isoOffset(-20),
-      receivedOrSentDate: isoOffset(-18),
+      receivedOrSentDate: incoming3Date,
       title: 'Quyết định phê duyệt Kế hoạch lựa chọn nhà thầu dự án số hóa 2026',
       senderOrReceiver: 'UBND Huyện Demo',
       assignee: 'Phòng Đấu thầu',
@@ -403,12 +433,12 @@ export function createDemoDispatchRecords(): DispatchRecord[] {
     {
       id: 'disp-out-01',
       direction: 'outgoing',
-      registerSeq: 1,
-      registerCode: `ĐI-01/${year}`,
-      documentSymbol: `01/${year}/CV-MK`,
+      registerSeq: out1Meta.seq,
+      registerCode: out1Meta.registerCode,
+      documentSymbol: `${out1Meta.padded}/${out1Meta.year}/CV-MK`,
       docTypeLabel: 'Công văn',
-      documentDate: isoOffset(-7),
-      receivedOrSentDate: isoOffset(-7),
+      documentDate: outgoing1Date,
+      receivedOrSentDate: outgoing1Date,
       title: 'Đề nghị gia hạn thời gian khảo sát hiện trường và cung cấp bản vẽ CAD',
       senderOrReceiver: 'Phòng Văn hóa - Thông tin Huyện Demo',
       signer: 'Trần Minh Khang',
@@ -423,12 +453,12 @@ export function createDemoDispatchRecords(): DispatchRecord[] {
     {
       id: 'disp-out-02',
       direction: 'outgoing',
-      registerSeq: 2,
-      registerCode: `ĐI-02/${year}`,
-      documentSymbol: `02/${year}/TTr-MK`,
+      registerSeq: out2Meta.seq,
+      registerCode: out2Meta.registerCode,
+      documentSymbol: `${out2Meta.padded}/${out2Meta.year}/TTr-MK`,
       docTypeLabel: 'Tờ trình',
-      documentDate: isoOffset(-2),
-      receivedOrSentDate: isoOffset(-2),
+      documentDate: outgoing2Date,
+      receivedOrSentDate: outgoing2Date,
       title: 'Đề xuất danh sách nhân sự chủ chốt và tiến độ thi công phòng họp rút gọn',
       senderOrReceiver: 'Ban QLDA Đầu tư Xây dựng Khu vực Demo',
       signer: 'Trần Minh Khang',

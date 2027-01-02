@@ -177,8 +177,9 @@ test('contractor capacity summary, cert expiry alerts & E-HSDT export schemas wo
 // ============================================================================
 
 test('dispatch auto-numbering, deadline alerts, reply DocModel, and Excel sheets work properly', () => {
-  const records = createDemoDispatchRecords();
-  const year = new Date().getFullYear();
+  const fixedNow = new Date('2027-06-15T08:00:00Z');
+  const year = 2027;
+  const records = createDemoDispatchRecords(fixedNow);
 
   const nextIn = formatNextDispatchNumber(records, 'incoming', year, 'MK');
   assert.equal(nextIn.nextSeq, 4);
@@ -188,12 +189,12 @@ test('dispatch auto-numbering, deadline alerts, reply DocModel, and Excel sheets
   assert.equal(nextOut.nextSeq, 3);
   assert.equal(nextOut.suggestedSymbol, `03/${year}/CV-MK`);
 
-  const summary = computeDispatchSummary(records);
+  const summary = computeDispatchSummary(records, fixedNow);
   assert.equal(summary.incomingCount, 3);
   assert.equal(summary.outgoingCount, 2);
   assert.equal(summary.overdueCount, 1);
 
-  const deadlines = collectDispatchDeadlines(records);
+  const deadlines = collectDispatchDeadlines(records, fixedNow);
   assert.ok(deadlines.length >= 2);
   assert.equal(deadlines[0].isOverdue, true);
 
@@ -205,4 +206,40 @@ test('dispatch auto-numbering, deadline alerts, reply DocModel, and Excel sheets
   const replyDraft = buildReplyDocModelFromDispatch(records[0], nextOut.suggestedSymbol);
   assert.doesNotThrow(() => DocModelSchema.parse(replyDraft.model));
   assert.equal(replyDraft.model.meta.vn?.soKyHieu, nextOut.suggestedSymbol);
+});
+
+test('dispatch demo records and auto-numbering stay consistent across year boundaries', () => {
+  // Case 1: Early January (2027-01-02) where all offsets (-2 to -18 days) fall in December 2026
+  const jan2 = new Date('2027-01-02T08:00:00Z');
+  const jan2Records = createDemoDispatchRecords(jan2);
+  for (const r of jan2Records) {
+    assert.ok(
+      r.registerCode.endsWith(`/${r.receivedOrSentDate.slice(0, 4)}`),
+      `registerCode ${r.registerCode} should match year of ${r.receivedOrSentDate}`
+    );
+    if (r.direction === 'outgoing') {
+      assert.ok(r.documentSymbol.includes(`/${r.receivedOrSentDate.slice(0, 4)}/`));
+    }
+  }
+  assert.equal(formatNextDispatchNumber(jan2Records, 'incoming', 2026, 'MK').nextSeq, 4);
+  assert.equal(formatNextDispatchNumber(jan2Records, 'incoming', 2027, 'MK').nextSeq, 1);
+  assert.equal(formatNextDispatchNumber(jan2Records, 'outgoing', 2026, 'MK').nextSeq, 3);
+  assert.equal(formatNextDispatchNumber(jan2Records, 'outgoing', 2027, 'MK').nextSeq, 1);
+
+  // Case 2: Mid-early January (2027-01-05) splitting records across 2026 and 2027
+  const jan5 = new Date('2027-01-05T08:00:00Z');
+  const jan5Records = createDemoDispatchRecords(jan5);
+  for (const r of jan5Records) {
+    assert.ok(r.registerCode.endsWith(`/${r.receivedOrSentDate.slice(0, 4)}`));
+  }
+  // incoming: -18 (2026-12-18), -9 (2026-12-27), -4 (2027-01-01)
+  assert.equal(formatNextDispatchNumber(jan5Records, 'incoming', 2026, 'MK').nextSeq, 3);
+  assert.equal(formatNextDispatchNumber(jan5Records, 'incoming', 2027, 'MK').nextSeq, 2);
+  // outgoing: -7 (2026-12-29), -2 (2027-01-03)
+  assert.equal(formatNextDispatchNumber(jan5Records, 'outgoing', 2026, 'MK').nextSeq, 2);
+  assert.equal(formatNextDispatchNumber(jan5Records, 'outgoing', 2027, 'MK').nextSeq, 2);
+
+  // No duplicate register codes across the generated set
+  const codes = jan5Records.map((r) => r.registerCode);
+  assert.equal(new Set(codes).size, codes.length);
 });
