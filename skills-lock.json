@@ -1,0 +1,40 @@
+{
+  "skills": {
+    "next-bundle-optimizer": {
+      "commit": "0b56f76373d1f59862b4a19c720fc37fe611a267",
+      "computedHash": "2533bd0b0834f4e7ea1c31999d82c19b6ed6fb5ae50eead35e0348b55555e7a8",
+      "skillPath": "skills/next-bundle-optimizer/SKILL.md",
+      "source": "vercel/next.js",
+      "sourceType": "github"
+    },
+    "next-dev-loop": {
+      "commit": "0b56f76373d1f59862b4a19c720fc37fe611a267",
+      "computedHash": "6a6adc024e1ce774c17c01dfdf59a3495c52a30d46e8ce0e7d9a3e24ec1108bd",
+      "skillPath": "skills/next-dev-loop/SKILL.md",
+      "source": "vercel/next.js",
+      "sourceType": "github"
+    },
+    "next-performance": {
+      "commit": "0b56f76373d1f59862b4a19c720fc37fe611a267",
+      "computedHash": "a55d186d52c23ec13b567690f537e70486d13a388d9aab8c63384dae226289eb",
+      "skillPath": "skills/next-performance/SKILL.md",
+      "source": "vercel/next.js",
+      "sourceType": "github"
+    },
+    "nextjs-app-router-patterns": {
+      "commit": "6bd882757248cbe78282d8625b61fec169bf3045",
+      "computedHash": "39b84480d3a62355fd1199173dc70b97efe1daf6dbfae560cc7b85e127934a98",
+      "skillPath": "plugins/frontend-mobile-development/skills/nextjs-app-router-patterns/SKILL.md",
+      "source": "wshobson/agents",
+      "sourceType": "github"
+    },
+    "vercel-react-best-practices": {
+      "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+      "computedHash": "5b2570ca07db182833ba721f0f2c4482370a91a2d4b494050c3388fb8efe6a05",
+      "skillPath": "skills/react-best-practices/SKILL.md",
+      "source": "vercel-labs/agent-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
